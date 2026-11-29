@@ -53,12 +53,20 @@
   const isoDay = (s) => { const m = String(s || '').match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])) : null; };
 
   /** หมายที่ส่งแล้วในรอบนี้: รายงานแล้ว หรือมีประวัติส่งหมายเลขคดีเดียวกัน (บ้านเดียวกันถ้ามีบ้านเลขที่) ตั้งแต่วันจ่ายหมาย */
+  // ดัชนีเลขคดี → แถวประวัติ (สร้างครั้งเดียวต่อชุดข้อมูล)
+  let idxRows = null; let idxLen = -1; let idx = new Map();
+  function historyIndex(rows) {
+    if (idxRows === rows && idxLen === rows.length) return idx;
+    idx = new Map();
+    for (const r of rows) { const k = caseKey(r['เลขคดี']); if (!k) continue; const l = idx.get(k); if (l) l.push(r); else idx.set(k, [r]); }
+    idxRows = rows; idxLen = rows.length;
+    return idx;
+  }
   function servedInHistory(it, rows) {
     const ck = caseKey(caseOf(it)); if (!ck) return false;
     const from = isoDay(it.entry_date) || isoDay(it.period_start);
     const h = house(it.house_no);
-    return rows.some((r) => {
-      if (caseKey(r['เลขคดี']) !== ck) return false;
+    return (historyIndex(rows).get(ck) || []).some((r) => {
       if (h) { const rh = house(r['บ้านเลขที่'] || '') || house(String(r['ที่ตั้งส่งหมาย (เต็ม)'] || r['ที่ตั้งส่งหมาย'] || '').split(/\s/)[0]); if (rh && rh !== h) return false; }
       if (!from) return true;
       const d = rowDate(r); return !d || d >= new Date(from.getTime() - 864e5);

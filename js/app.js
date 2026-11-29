@@ -128,6 +128,36 @@ function sltsReadCachedRows() {
   }
   return [];
 }
+/**
+ * v2.7.7: ดึงข้อมูลหมายล่าสุดแบบเบา (ไม่วาดตารางประวัติใหม่) — ใช้ในหน้าค้นหาบนมือถือ
+ * ตรวจเวอร์ชันก่อน ไม่เปลี่ยน → ไม่โหลด; เปลี่ยน → อัปเดต state + แคช (บันทึกแคชหลังเฟรมถัดไป)
+ */
+async function sltsQuietRefreshRows() {
+  const base = state.appsScriptUrl;
+  const cachedVersion = localStorage.getItem('slts_sheet_data_version_v23') || '';
+  const haveRows = Array.isArray(state.allSheetRows) && state.allSheetRows.length > 0;
+  try {
+    const v = await (await fetch(`${base}?action=data_version&_t=${Date.now()}`, { cache: 'no-store' })).json();
+    if (v && v.status === 'success' && v.version && v.version === cachedVersion && haveRows) return false;
+  } catch (_) {}
+  let j = null;
+  try { j = await (await fetch(`${base}?action=get_data&_t=${Date.now()}`, { cache: 'no-store' })).json(); } catch (_) { return false; }
+  if (!j || j.status !== 'success' || !Array.isArray(j.data) || !sltsIsValidSheetRows(j.data)) return false;
+  sltsNormalizeRowPhotoLinks(j.data);
+  state.allSheetRows = j.data;
+  window.__sltsTableDirty = true;
+  setTimeout(() => {
+    try {
+      localStorage.setItem(CACHE_KEY_SHEET_DATA, JSON.stringify(j.data));
+      localStorage.setItem(CACHE_KEY_SHEET_TIME, String(Date.now()));
+      if (j.version) localStorage.setItem('slts_sheet_data_version_v23', j.version);
+      localStorage.removeItem('slts_cached_sheet_data');
+    } catch (_) {}
+  }, 300);
+  return true;
+}
+window.sltsQuietRefreshRows = sltsQuietRefreshRows;
+
 // ล้างแคชขยะที่ค้างจากเวอร์ชันก่อน (เปิดแอปครั้งแรกหลังอัปเดต)
 try { const _c = JSON.parse(localStorage.getItem('slts_cached_sheet_data') || '[]'); if (!sltsIsValidSheetRows(_c)) localStorage.removeItem('slts_cached_sheet_data'); } catch (_) { try { localStorage.removeItem('slts_cached_sheet_data'); } catch (__) {} }
 const CACHE_KEY_SHEET_TIME = 'slts_sheet_data_last_fetch';
@@ -530,8 +560,18 @@ async function syncOfflineQueue(isManual = false) {
   processBackgroundQueue();
 }
 
+// v2.7.7: จำผลการแปลงข้อความ (ฟังก์ชันบริสุทธิ์) — การจับคู่จุดส่งหมายกับประวัติเรียกซ้ำนับหมื่นครั้งจนมือถือค้าง
+const __sltsNormCache = { c: new Map(), l: new Map() };
+function sltsMemo(map, key, fn) {
+  let v = map.get(key);
+  if (v === undefined) { if (map.size > 40000) map.clear(); v = fn(key); map.set(key, v); }
+  return v;
+}
 function normalizeCaseForMatching(c) {
   if (!c) return '';
+  return sltsMemo(__sltsNormCache.c, String(c), normalizeCaseForMatchingRaw);
+}
+function normalizeCaseForMatchingRaw(c) {
   let s = String(c).trim();
   // ตัดคำนำหน้า เช่น "หมาย", "คดีหมายเลขดำที่", "คดีดำที่", "คดีหมายเลขแดงที่"
   s = s.replace(/^หมาย\s*/i, '').replace(/^คดี(หมายเลข)?(ดำ|แดง)?(ที่)?\s*/i, '');
@@ -567,6 +607,9 @@ window.matchCaseNumbers = matchCaseNumbers;
 
 function normalizeLocationString(str) {
   if (!str) return '';
+  return sltsMemo(__sltsNormCache.l, String(str), normalizeLocationStringRaw);
+}
+function normalizeLocationStringRaw(str) {
   return String(str)
     .trim()
     .toLowerCase()
@@ -8026,10 +8069,12 @@ window.openMobileCaseSearchModal = async function(initialQuery = '', forceLock =
           const c = ((it.kind === 'T' && it.t_no ? it.t_no : it.black_no) || '').toLowerCase().replace(/\s+/g, '');
           const other = [it.black_no, it.t_no, it.recipient, IRs.issuedLocText(it)].join(' ').toLowerCase();
           return c.includes(nq) || other.includes(q);
-        }).slice(0, 30);
+        }).slice(0, 10);
       };
+      const issuedStopCache = new Map();
       const issuedCardsHtml = (hits) => hits.map((it) => {
-        const st = IRs.stopFromIssued(it);
+        if (!issuedStopCache.has(it.id)) issuedStopCache.set(it.id, IRs.stopFromIssued(it));
+        const st = issuedStopCache.get(it.id);
         const caseNo = (it.kind === 'T' && it.t_no ? it.t_no : it.black_no) || '-';
         const pin = st.lat && st.lng;
         return `<div class="bg-white rounded-2xl border ${pin ? 'border-violet-200' : 'border-red-200 border-dashed'} p-3 shadow-sm space-y-1.5 text-left">
@@ -8044,6 +8089,19 @@ window.openMobileCaseSearchModal = async function(initialQuery = '', forceLock =
         </div>`;
       }).join('');
       if (IRs && navigator.onLine) IRs.fetchPending().then((l) => { issuedPending = l || []; if (searchInput && searchInput.value.trim()) renderList(searchInput.value); }).catch(() => {});
+
+      let searchIdxRows = null; let searchIdx = [];
+      const ensureSearchIndex = () => {
+        const rows = state.allSheetRows || [];
+        if (searchIdxRows === rows && searchIdx.length === rows.length) return;
+        searchIdxRows = rows;
+        searchIdx = rows.map((r) => ({
+          r,
+          prov: r._resolvedProvince || (r._resolvedProvince = getRowProvince(r)),
+          c: String(r['เลขคดี'] || '').toLowerCase(),
+          d: String(r['ที่ตั้งส่งหมาย (เต็ม)'] || r['ที่ตั้งส่งหมาย'] || '').toLowerCase(),
+        }));
+      };
 
       const renderList = (query = '') => {
         const q = query.trim().toLowerCase();
@@ -8066,20 +8124,12 @@ window.openMobileCaseSearchModal = async function(initialQuery = '', forceLock =
           return;
         }
 
-        const allRows = state.allSheetRows || [];
-
-        // 1. กรองเป็นข้อมูลของจังหวัดนั้นเท่านั้น เพื่อลดการดึงข้อมูลทั้งหมด
-        const provRows = allRows.filter(r => {
-          const rProv = r._resolvedProvince || getRowProvince(r);
-          return rProv === activeProv;
-        });
-
-        // 2. กรองการค้นหาเฉพาะจังหวัดนั้นเท่านั้น
-        const filtered = provRows.filter(r => {
-          const c = (r['เลขคดี'] || '').toLowerCase();
-          const d = (r['ที่ตั้งส่งหมาย (เต็ม)'] || r['ที่ตั้งส่งหมาย'] || '').toLowerCase();
-          return c.includes(q) || d.includes(q);
-        });
+        // v2.7.7: ดัชนีค้นหาสร้างครั้งเดียวต่อชุดข้อมูล (ไม่คำนวณจังหวัด/ข้อความใหม่ทุกตัวอักษร)
+        ensureSearchIndex();
+        const filtered = [];
+        for (const e of searchIdx) {
+          if (e.prov === activeProv && (e.c.includes(q) || e.d.includes(q))) filtered.push(e.r);
+        }
 
         // จัดกลุ่มตามเลขคดี (Group by Case Number) เพื่อแสดงรายการที่ไม่ซ้ำ
         const groupMap = new Map();
@@ -8113,7 +8163,10 @@ window.openMobileCaseSearchModal = async function(initialQuery = '', forceLock =
           return;
         }
 
-        const displayKeys = uniqueCases;
+        // v2.7.7: แสดงสูงสุด 30 คดี (เดิมสร้างการ์ดทุกคดี — พิมพ์ตัวเดียวได้หลายร้อยใบ ทำให้มือถือค้าง)
+        const MAX_CARDS = 30;
+        const displayKeys = uniqueCases.slice(0, MAX_CARDS);
+        const frag = document.createDocumentFragment();
 
         displayKeys.forEach(caseNo => {
           const records = groupMap.get(caseNo);
@@ -8196,14 +8249,23 @@ window.openMobileCaseSearchModal = async function(initialQuery = '', forceLock =
             `}
           `;
 
-          container.appendChild(card);
+          frag.appendChild(card);
         });
+        container.appendChild(frag);
+        if (uniqueCases.length > MAX_CARDS) container.insertAdjacentHTML('beforeend', `<div class="p-3 text-center text-[11px] text-gray-500 bg-gray-50 rounded-xl border border-dashed border-gray-200">แสดง ${MAX_CARDS} จาก ${uniqueCases.length} คดี — พิมพ์เลขคดีให้ละเอียดขึ้นเพื่อกรองผลลัพธ์</div>`);
         if (issuedHits.length) container.insertAdjacentHTML('beforeend', `<div class="pt-1 text-[11px] font-bold text-violet-700"><i class="fa-solid fa-file-import"></i> รายการจ่ายหมายที่ยังไม่ส่ง</div>${issuedCardsHtml(issuedHits)}`);
       };
 
       // แสดงรายการเดิมที่มีอยู่ทันทีก่อน
       renderList(initialQuery || '');
-      searchInput.addEventListener('input', (e) => renderList(e.target.value));
+      // v2.7.7: รอให้หยุดพิมพ์ 180ms ก่อนค้นหา (พิมพ์ต่อเนื่องไม่ค้าง)
+      let searchTimer = null;
+      searchInput.addEventListener('input', (e) => {
+        const v = e.target.value;
+        clearTimeout(searchTimer);
+        if (!v.trim()) { renderList(''); return; }
+        searchTimer = setTimeout(() => renderList(v), 180);
+      });
 
       /**
        * ฟังก์ชันอัปเดตข้อมูลเบื้องหลังอัตโนมัติ (Silent Background Update ตามข้อ 2)
@@ -8218,13 +8280,9 @@ window.openMobileCaseSearchModal = async function(initialQuery = '', forceLock =
         try {
           // v2.7.6: ดึงข้อมูลหมายจาก API ของระบบ (Neon) — เดิมโหลด CSV จาก Google Sheet ซึ่ง URL ว่างแล้ว
           // ทำให้แอป APK ได้หน้า index.html มาแทนข้อมูล และเขียนทับข้อมูลหมายทั้งหมดจนค้นหาไม่เจอ
-          const before = state.allSheetRows;
-          if (typeof window.loadGoogleSheetData === 'function') await window.loadGoogleSheetData(true, true);
-          if (!sltsIsValidSheetRows(state.allSheetRows)) state.allSheetRows = sltsIsValidSheetRows(before) ? before : [];
-          if (state.allSheetRows && state.allSheetRows.length) {
-            try { localStorage.setItem('slts_cached_sheet_data', JSON.stringify(state.allSheetRows)); } catch (errCache) {}
-          }
-          renderList(searchInput ? searchInput.value : '');
+          // v2.7.7: ดึงแบบเบา ไม่วาดตารางประวัติใหม่ (เดิมทำให้หน้าจอค้างบนมือถือ)
+          const changed = await sltsQuietRefreshRows();
+          if (changed && searchInput && searchInput.value.trim()) renderList(searchInput.value);
         } catch (err) {
           console.warn('Silent background search update error:', err);
         } finally {
@@ -25925,6 +25983,13 @@ window.renderRouteBatchTab = function() {
   const stops = (activeRoute && Array.isArray(activeRoute.stops)) ? deduplicateRouteStops(activeRoute.stops) : [];
   state.routeBatchStops = stops;
   // แยกข้อมูลออกจาก state.currentRouteStops อย่างเด็ดขาด เพื่อไม่ให้กระทบแผนที่ที่กำลังจัดอยู่
+
+  // v2.7.7: บนมือถือแท็บนี้ไม่แสดง — ไม่ต้องวาด (เดิมคำนวณภาพ/สถานะทุกจุดทุกครั้งที่มีข้อความเส้นทาง ทำให้หน้าจอค้าง)
+  const batchPane = document.getElementById('tabContentRouteBatch');
+  if (typeof sltsMobileLogic === 'function' && sltsMobileLogic() && (!batchPane || batchPane.offsetParent === null)) {
+    window.__routeBatchDirty = true;
+    return;
+  }
 
   const batchStart = activeRoute?.startLocation || { name: 'ศาลจังหวัดอุดรธานี (ค่าเริ่มต้น)' };
   const batchDistanceKm = activeRoute?.totalDistanceKm || 0;

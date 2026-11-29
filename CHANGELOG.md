@@ -2,6 +2,15 @@
 
 สร้างอัตโนมัติจาก `version.json` ด้วย `npm run version:bump`
 
+## [2.7.7] - 2026-11-29
+### แก้ไข (ประสิทธิภาพบนมือถือ)
+- ค้นหาข้อมูลหมาย: ดัชนีค้นหา (จังหวัด/ข้อความ) สร้างครั้งเดียวต่อชุดข้อมูล, debounce 180ms, การ์ดสูงสุด 30 คดี (+10 รายการจ่ายหมาย), DocumentFragment
+- `sltsQuietRefreshRows`: ตรวจ `data_version` ก่อน, อัปเดต state/แคชโดยไม่เรียก `renderDataTable`
+- `normalizeCaseForMatching` / `normalizeLocationString` จำผลด้วย Map (เรียกซ้ำนับหมื่นครั้งจาก `matchStopWithSheetRow`)
+- `renderRouteBatchTab` ไม่วาดบนมือถือเมื่อแท็บไม่แสดง
+- `SLTS.issuedRoute`: ดัชนีเลขคดี → แถวประวัติ
+- ผลวัด (CPU ช้า 4 เท่า, 713 รายการ): ค้างรวม 15.4 วินาที → 0.05 วินาที, ต่อการกดแป้น 2–8 วินาที → ~20–30 ms
+
 ## [2.7.6] - 2026-11-29
 ### แก้ไข
 - ค้นหาข้อมูลหมาย (มือถือ): `performSilentBackgroundUpdate` เคยใช้ `Papa.parse(googleSheetCsvUrl)` ซึ่งว่าง → Capacitor ตอบ index.html → แถวขยะทับ `state.allSheetRows` + แคช → เปลี่ยนเป็น `loadGoogleSheetData(true,true)`; `sltsIsValidSheetRows` / `sltsReadCachedRows` กันและล้างแคชเสีย
