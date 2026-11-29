@@ -19,15 +19,30 @@
     success: ['fa-circle-check', '#059669'], error: ['fa-circle-xmark', '#dc2626'], warning: ['fa-triangle-exclamation', '#d97706'],
     info: ['fa-circle-info', '#2563eb'], question: ['fa-circle-question', '#2563eb'],
   };
-  const SKIP_FS = /transparent-swal|slts-image-preview|slts-photo-detail/;
-  // หน้าที่มีแถบหัวอยู่ใน title ของตัวเอง (ค้นหาข้อมูลหมาย / รายการย่อย) → หน้าเต็มจอ ใช้ title เป็นแถบหัว
-  const OWN_TITLE = /slts-mobile-search/;
+  const SKIP_FS = /transparent-swal/;
+  // หน้าที่มีแถบหัวอยู่ใน title ของตัวเอง (ค้นหาข้อมูลหมาย / รายการย่อย / รายละเอียดภาพ) → หน้าเต็มจอ ใช้ title เป็นแถบหัว
+  const OWN_TITLE = /slts-mobile-search|slts-photo-detail/;
+  // ดูภาพขนาดเต็ม → หน้าเต็มจอพื้นดำ + ปุ่มย้อนกลับ
+  const VIEWER = /slts-image-preview/;
   const HEAVY = /<(input|select|textarea|table|img|ul|ol|canvas|iframe|video|form|button)\b|class="[^"]*(grid|space-y|overflow)/i;
   const esc = (v) => String(v == null ? '' : v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const cls = (cc, k) => (cc && typeof cc === 'object' && cc[k]) ? String(cc[k]) : '';
   const el = (tag, className, html) => { const e = document.createElement(tag); if (className) e.className = className; if (html != null) e.innerHTML = html; return e; };
 
-  let cur = null;       // หน้าต่างปัจจุบัน (มีได้ครั้งละ 1 เหมือน SweetAlert)
+  let cur = null;       // หน้าต่างบนสุด
+  // v2.9.2: หน้าซ้อน (แบบแอปมือถือ) — เปิดหน้าย่อย (รายละเอียด/ภาพ) ซ้อนบนหน้าเดิม หน้าเดิมคงอยู่ (ผลค้นหา/ตำแหน่งเลื่อน)
+  //         ย้อนกลับ = ปิดหน้าบนสุดแล้วเผยหน้าเดิม (ไม่สร้างหน้าเดิมใหม่)
+  const under = [];     // หน้าที่ถูกซ้อนอยู่ข้างใต้ (ล่างสุด → บน)
+  let lastRevealAt = 0;
+  // จำการแตะล่าสุด: แตะในหน้าไหน (ไม่นับปุ่มยืนยัน/ยกเลิกของหน้านั้น ซึ่งเป็นการปิดหน้า)
+  const lastTap = { t: 0, c: null, action: false };
+  document.addEventListener('pointerdown', (e) => {
+    const t = e.target;
+    lastTap.t = Date.now();
+    lastTap.c = t && t.closest ? t.closest('.slts-dlg-c') : null;
+    lastTap.action = Boolean(t && t.closest && t.closest('.swal2-actions, .slts-fs-back, .slts-tb-back'));
+  }, true);
+  const mmsLen = () => (Array.isArray(window.mobileModalStack) ? window.mobileModalStack.length : 0);
   let coverOffTimer = 0;
   const SLTS_COVER = (on) => { try { if (window.SLTS && typeof SLTS.cameraCover === 'function') SLTS.cameraCover(on); } catch (_) {} };
   let toastHost = null;
@@ -41,7 +56,7 @@
   function modeOf(o) {
     const all = [cls(o.customClass, 'popup'), cls(o.customClass, 'container')].join(' ');
     if (SKIP_FS.test(all)) return 'plain';
-    if (OWN_TITLE.test(all)) return 'page';
+    if (OWN_TITLE.test(all) || VIEWER.test(all)) return 'page';
     if (o.input || o.imageUrl || o.html instanceof HTMLElement) return 'page';
     const html = typeof o.html === 'string' ? o.html : '';
     if (html && (html.length > 420 || HEAVY.test(html))) return 'page';
@@ -134,9 +149,28 @@
     }
   }
 
+  /** ปิดหน้าบนสุด (ผู้ใช้กดปุ่ม/ย้อนกลับ) — มีหน้าข้างใต้ → เผยหน้านั้น */
   function close(reason, result) {
     const d = cur; if (!d) return;
     cur = null;
+    if (under.length) {
+      const p = under.pop();
+      clearTimeout(d.timerId);
+      try { if (typeof d.o.willClose === 'function') d.o.willClose(d.popup); } catch (_) {}
+      document.removeEventListener('keydown', d.onKey, true);
+      d.container.classList.add('slts-dlg-out');
+      setTimeout(() => d.container.remove(), 150);
+      // ตัดรายการ "ย้อนกลับไปหน้าเดิม" ที่โค้ดเดิมใส่ไว้ (หน้าเดิมยังอยู่ ไม่ต้องสร้างใหม่)
+      if (Array.isArray(window.mobileModalStack) && typeof d.mmsBase === 'number' && window.mobileModalStack.length > d.mmsBase) window.mobileModalStack.length = d.mmsBase;
+      p.container.classList.remove('slts-dlg-under');
+      p.container.removeAttribute('aria-hidden');
+      cur = p;
+      document.addEventListener('keydown', p.onKey, true);
+      lastRevealAt = Date.now();
+      try { if (typeof d.o.didClose === 'function') d.o.didClose(); } catch (_) {}
+      d.resolve(result || { isConfirmed: false, isDenied: false, isDismissed: true, dismiss: reason || DismissReason.close });
+      return;
+    }
     clearTimeout(d.timerId);
     try { if (typeof d.o.willClose === 'function') d.o.willClose(d.popup); } catch (_) {}
     document.removeEventListener('keydown', d.onKey, true);
@@ -203,12 +237,42 @@
   }
 
   function backAction() {
+    if (under.length) { close(DismissReason.close); return; }
     if (window.mobileModalStack && window.mobileModalStack.length && typeof window.handleMobileModalBackOrClose === 'function') window.handleMobileModalBackOrClose();
     else close(DismissReason.close);
   }
 
+  // ปุ่มย้อนกลับเดิมของระบบ (handleMobileModalBackOrClose): มีหน้าซ้อน → ปิดหน้าบนสุดเท่านั้น
+  function wrapBack() {
+    const orig = window.handleMobileModalBackOrClose;
+    if (typeof orig !== 'function' || orig.__sltsStack) return;
+    const w = function () {
+      if (Date.now() - lastRevealAt < 450) return true;      // เพิ่งย้อนกลับไปแล้ว (กันโค้ดเดิมสั่งย้อนซ้ำ)
+      if (under.length && cur) { close(DismissReason.close); return true; }
+      return orig.apply(this, arguments);
+    };
+    w.__sltsStack = true;
+    window.handleMobileModalBackOrClose = w;
+  }
+  document.addEventListener('DOMContentLoaded', wrapBack);
+  window.addEventListener('load', wrapBack);
+
   function fire(o) {
     if (o.toast) return toast(o);
+    // หน้าย่อยจากหน้าเต็มจอ (โค้ดเดิมบันทึก "ย้อนกลับมาหน้านี้" ไว้ หรือระบุ sltsPush) → ซ้อนบนหน้าเดิม
+    // หรือผู้ใช้แตะปุ่มในหน้าปัจจุบันแล้วเปิดหน้าใหม่ (ทุกส่วนของระบบ: เปิดเป็นหน้าใหม่ + ปุ่มย้อนกลับ)
+    const tappedInside = cur && lastTap.c === cur.container && Date.now() - lastTap.t < 1500 && !lastTap.action;
+    const wantStack = cur && !o.toast && cur.mode !== 'sheet' && modeOf(o) !== 'sheet' && (o.sltsPush || tappedInside || mmsLen() > (cur.mmsLen || 0));
+    let mmsBase = null;
+    if (wantStack) {
+      const p = cur; cur = null;
+      clearTimeout(p.timerId);
+      document.removeEventListener('keydown', p.onKey, true);
+      p.container.classList.add('slts-dlg-under');
+      p.container.setAttribute('aria-hidden', 'true');
+      under.push(p);
+      mmsBase = p.mmsLen || 0;
+    }
     // เหมือน SweetAlert: หน้าต่างใหม่แทนที่หน้าต่างเดิม (คำสั่งเดิมไม่ได้รับผล)
     if (cur) {
       const old = cur; cur = null; clearTimeout(old.timerId);
@@ -226,9 +290,10 @@
     const htmlEl = el('div', 'swal2-html-container ' + cls(cc, 'htmlContainer')); htmlEl.id = 'swal2-html-container';
     const valEl = el('div', 'swal2-validation-message ' + cls(cc, 'validationMessage')); valEl.style.display = 'none'; valEl.id = 'swal2-validation-message';
     const actions = el('div', 'swal2-actions ' + cls(cc, 'actions'));
-    const d = { o, mode, container, popup, titleEl, htmlEl, valEl, actions, loading: false };
+    const d = { o, mode, container, popup, titleEl, htmlEl, valEl, actions, loading: false, mmsBase };
 
     const ownTitle = mode === 'page' && OWN_TITLE.test(cls(cc, 'popup') + ' ' + cls(cc, 'container'));
+    if (mode === 'page' && VIEWER.test(cls(cc, 'popup'))) { popup.classList.add('slts-viewer'); container.classList.add('slts-viewer-c'); o = Object.assign({}, o, { title: o.title || '' }); }
     if (ownTitle) {
       titleEl.classList.add('slts-fs-titlebar');
     } else if (mode === 'page') {
@@ -274,6 +339,19 @@
 
     setContent(d, o);
     syncActions(d);
+    if (ownTitle) {
+      // แถบหัวแบบแอป: เอาปุ่มกากบาทออก, ปุ่มย้อนกลับอยู่ซ้ายเสมอ
+      titleEl.querySelectorAll('button').forEach((b) => { if (b.querySelector('.fa-xmark')) b.remove(); });
+      const hasBack = titleEl.querySelector('button .fa-arrow-left, button .fa-chevron-left');
+      if (hasBack) hasBack.closest('button').classList.add('slts-tb-back');
+      else {
+        const b = el('button', 'slts-tb-back', '<i class="fa-solid fa-arrow-left"></i>'); b.type = 'button'; b.setAttribute('aria-label', 'ย้อนกลับ');
+        b.addEventListener('click', backAction);
+        const row = titleEl.firstElementChild && titleEl.firstElementChild.tagName === 'DIV' ? titleEl.firstElementChild : titleEl;
+        row.insertBefore(b, row.firstChild);
+      }
+      if (o.allowEscapeKey === false && o.allowOutsideClick === false) { const b = titleEl.querySelector('.slts-tb-back'); if (b && !hasBack) b.remove(); } // หน้าล็อก (นอกพื้นที่รับผิดชอบ)
+    }
     if (mode === 'page' && !ownTitle) {
       // หน้าที่มีแถบหัวของตัวเอง (เช่น ฟอร์มบันทึกส่งหมาย) → ใส่ปุ่มย้อนกลับในแถบนั้น ไม่ซ้อน 2 แถบ
       const own = !titleEl.textContent.trim() && htmlEl.querySelector('.slts-modal-header, [data-fs-header]');
@@ -308,6 +386,7 @@
 
     const p = new Promise((resolve) => { d.resolve = resolve; });
     cur = d;
+    d.mmsLen = mmsLen();
     document.body.appendChild(container);
     document.documentElement.classList.add('slts-dlg-open');
     document.body.classList.add('swal2-shown'); // โค้ดเดิมใช้ตรวจว่ามีหน้าต่างเปิด (เช่น ฟื้นกล้องเมื่อปิด)
@@ -328,7 +407,13 @@
     const api = function () {};
     api.fire = function (...args) { return fire(Object.assign({}, base || {}, normalize(args))); };
     api.mixin = (params) => makeApi(Object.assign({}, base || {}, params || {}));
-    api.close = (result) => { if (cur) close(DismissReason.close, result && typeof result === 'object' && 'isConfirmed' in result ? result : undefined); };
+    // Swal.close() จากโค้ด = ปิดทุกชั้น (เช่น ก่อนเปิดกล้อง) — ย้อนกลับทีละหน้าใช้ปุ่มย้อนกลับ/handleMobileModalBackOrClose
+    api.close = (result) => {
+      while (under.length) { const u = under.shift(); try { u.container.remove(); } catch (_) {} }
+      if (cur) close(DismissReason.close, result && typeof result === 'object' && 'isConfirmed' in result ? result : undefined);
+    };
+    api.depth = () => under.length + (cur ? 1 : 0);
+    api.back = () => { if (cur) { close(DismissReason.close); return true; } return false; };
     api.isVisible = () => Boolean(cur);
     api.getPopup = () => (cur ? cur.popup : null);
     api.getContainer = () => (cur ? cur.container : null);
@@ -370,6 +455,22 @@
     if (base && base.toast) { api.__sltsMixinToast = true; api.__sltsMixinParams = base; }
     return api;
   }
+
+  // v2.9.2: เปิดหน้าค้นหา → แป้นพิมพ์ขึ้นทันที
+  // (มือถือเปิดแป้นพิมพ์ได้เฉพาะตอนผู้ใช้แตะ — โฟกัสช่องชั่วคราวในจังหวะแตะ แล้วส่งโฟกัสต่อให้ช่องค้นหาเมื่อหน้าเปิด)
+  document.addEventListener('click', (e) => {
+    const b = e.target && e.target.closest && e.target.closest('[onclick*="openMobileCaseSearchModal"]');
+    if (!b) return;
+    let px = document.getElementById('sltsKbProxy');
+    if (!px) {
+      px = document.createElement('input'); px.id = 'sltsKbProxy'; px.type = 'search'; px.setAttribute('aria-hidden', 'true'); px.tabIndex = -1;
+      px.style.cssText = 'position:fixed;top:0;left:0;width:1px;height:1px;opacity:0;font-size:16px;border:0;padding:0;z-index:-1;';
+      document.body.appendChild(px);
+    }
+    try { px.focus({ preventScroll: true }); } catch (_) {}
+    const hand = () => { const i = document.getElementById('mobileSearchInput'); if (i) { try { i.focus({ preventScroll: true }); i.select(); } catch (_) {} return true; } return false; };
+    let n = 0; const t = setInterval(() => { if (hand() || ++n > 40) { clearInterval(t); setTimeout(() => { if (document.activeElement === px) px.blur(); }, 100); } }, 50);
+  }, true);
 
   window.Swal = window.Sweetalert2 = makeApi(null);
   window.Swal.__sltsFs = true; // slts-fullscreen.js ไม่ต้องหุ้มซ้ำ

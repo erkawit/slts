@@ -182,6 +182,8 @@
     const S = APP();
     const loggedIn = S && S.currentUser && S.currentUser.role && S.currentUser.role !== 'guest';
     if (!loggedIn) return origShow ? origShow.apply(this, arguments) : undefined; // หน้าแจ้งให้เข้าสู่ระบบเดิม
+    // v2.9.2: กลับมาหน้าแผนที่ = ปิดหน้าต่าง/หน้าซ้อนที่ค้างอยู่ (เช่น รายละเอียดภาพที่เปิดจากรายการ)
+    try { if (window.Swal && Swal.__sltsLite && Swal.isVisible()) Swal.close(); } catch (_) {}
     const fresh = !screen;
     buildScreen();
     const first = !visible;

@@ -179,6 +179,7 @@
     if (!soft) return;
     const was = soft; soft = false;
     if (!camVisible() || document.hidden) return;
+    if (window.sltsRouteScreenVisible && window.sltsRouteScreenVisible()) return; // หน้าแผนที่บังกล้องอยู่ (หน้าแผนที่จัดการกล้องเอง)
     if (was === 'hard') { if (typeof window.resumeCameraStream === 'function') window.resumeCameraStream(); return; }
     try { if (v) { v.style.display = ''; const p = v.play(); if (p && p.catch) p.catch(() => {}); } } catch (_) {}
     try { if (typeof startLiveCameraHUD === 'function') startLiveCameraHUD(); } catch (_) {}

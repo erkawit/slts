@@ -2,6 +2,12 @@
 
 สร้างอัตโนมัติจาก `version.json` ด้วย `npm run version:bump`
 
+## [2.9.2] - 2026-11-29
+### เพิ่ม
+- `js/slts-dialog.js`: หน้าซ้อน (`under` stack) — ซ้อนเมื่อแตะในหน้าแล้วเปิดหน้าใหม่ / มี `pushMobileModalState` / `sltsPush`; ย้อนกลับเผยหน้าเดิม; `Swal.close()` ปิดทุกชั้น; `Swal.depth()`, `Swal.back()`; ห่อ `handleMobileModalBackOrClose`
+- หน้า title-bar ของตัวเอง (ค้นหา/รายการย่อย/รายละเอียดภาพ): เอาปุ่มกากบาทออก ปุ่มย้อนกลับซ้าย; โหมดดูภาพ `slts-viewer`
+- หน้าค้นหา: แป้นพิมพ์ทันที (โฟกัสช่องชั่วคราวในจังหวะแตะ), `type=search`, ซ่อนปุ่มรีเฟรช, ช่องค้นหา sticky
+
 ## [2.9.1] - 2026-11-29
 ### แก้ไข (ภาพไปติด/แทนที่รายการของคดีอื่น)
 - `findTargetRow` (api/slts.js): case-only ต้องตรง `location_text` ด้วย; quick upload ไม่ส่ง `isManualUpload`

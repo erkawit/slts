@@ -8058,7 +8058,7 @@ window.openMobileCaseSearchModal = async function(initialQuery = '', forceLock =
 
         <!-- ช่องค้นหาเลขคดี + ปุ่มรีเฟรชข้อมูล (บีบระยะห่างชิดด้านบนตามข้อ 1) -->
         <div class="flex gap-1.5 items-center">
-          <input type="text" id="mobileSearchInput" value="${initialQuery || ''}" placeholder="พิมพ์เลขคดี หรือ ที่ตั้งส่งหมาย..." class="flex-1 bg-white border border-gray-300 rounded-xl px-3 py-2 text-xs sm:text-sm font-semibold text-gray-800 placeholder-gray-400 focus:border-blue-500 focus:ring-2 focus:ring-blue-100 transition">
+          <input type="search" enterkeyhint="search" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" id="mobileSearchInput" value="${initialQuery || ''}" placeholder="พิมพ์เลขคดี หรือ ที่ตั้งส่งหมาย..." class="flex-1 bg-white border border-gray-300 rounded-xl px-3 py-2 text-xs sm:text-sm font-semibold text-gray-800 placeholder-gray-400 focus:border-blue-500 focus:ring-2 focus:ring-blue-100 transition">
           ${isOnline ? `
             <button type="button" id="btnRefreshMobileSearch" class="px-3 py-2 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 active:scale-95 text-white font-bold rounded-xl text-xs shadow flex items-center gap-1.5 transition cursor-pointer" title="รีเฟรชตรวจสอบข้อมูลใหม่">
               <i class="fa-solid fa-rotate-right" id="iconRefreshMobileSearch"></i>
@@ -8719,8 +8719,10 @@ window.openFullScreenImage = function(imgSrc, originalUrl = '', caseNo = '', loc
       popup: 'border-0 rounded-2xl slts-image-preview-popup',
       image: 'slts-preview-image-constrained'
     },
-    allowOutsideClick: true
+    allowOutsideClick: true,
+    sltsPush: true // v2.9.2 (มือถือ): เปิดซ้อนบนหน้ารายละเอียด ย้อนกลับแล้วกลับหน้าเดิมทันที
   }).then(() => {
+    if (window.Swal && Swal.__sltsLite) return; // หน้าเดิมยังอยู่ใต้ภาพ ไม่ต้องสร้างใหม่
     handleFsClose();
   });
 };
