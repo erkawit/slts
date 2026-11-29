@@ -170,6 +170,15 @@
     }
     const hasCoords = Boolean(mt && mt.hasCoords && mt.lat && mt.lng);
     const near = hasCoords && mt.matchType === 'near';
+    // v2.9.1: ใช้ "ภาพ" จากประวัติเฉพาะเมื่อเป็นหมายเดียวกันจริง (เลขคดีเดียวกัน + บ้านเดียวกัน)
+    // พิกัดจากที่อยู่ใกล้เคียง/คดีอื่นใช้ปักหมุดได้ แต่ภาพของคดีอื่นห้ามแสดงเป็นภาพของหมายนี้
+    const sameCaseRow = (() => {
+      const r = mt && mt.matchedRow; if (!r || near) return false;
+      const rc = String(r['เลขคดี'] || r['หมายเลขคดี'] || r['caseNumber'] || '').replace(/\s+/g, '');
+      if (!rc || rc !== String(caseNumber).replace(/\s+/g, '')) return false;
+      const rh = house(r['บ้านเลขที่'] || '') || house(String(r['ที่ตั้งส่งหมาย (เต็ม)'] || r['ที่ตั้งส่งหมาย'] || '').replace(/^บ้านเลขที่\s*/, '').split(/\s/)[0]);
+      return !h || !rh || rh === h;
+    })();
     return {
       id: 'issued_' + it.id,
       issuedId: it.id,
@@ -185,7 +194,7 @@
       recipient: it.recipient || '', summonType: it.summon_type || '', seq: it.seq || '',
       lat: hasCoords ? Number(mt.lat) : null,
       lng: hasCoords ? Number(mt.lng) : null,
-      imageUrl: hasCoords ? (mt.imageUrl || '') : '',
+      imageUrl: hasCoords && sameCaseRow ? (mt.imageUrl || '') : '',
       dateTime: '',
       deliveryStatus: 'pending',
       capturedPhotoUrl: null, uploadedAt: null, capturedAt: null,
@@ -251,6 +260,9 @@
       const fp = placeFields(it);
       let wrong = false;
       for (const k of PLACE_KEYS) if ((s[k] == null ? '' : s[k]) !== (fp[k] == null ? '' : fp[k])) { s[k] = fp[k]; changed = true; wrong = true; }
+      // v2.9.1: ภาพอ้างอิงจากประวัติที่เคยติดมาจากคดีอื่น → คำนวณใหม่ครั้งเดียว (ผลถูกจำไว้ ไม่หนัก)
+      if (!wrong && !s.__imgV291 && s.imageUrl) { const f0 = stopFromIssued(it); if ((f0.imageUrl || '') !== s.imageUrl) { s.imageUrl = f0.imageUrl || ''; changed = true; } }
+      s.__imgV291 = 1;
       if (wrong && !done && !s.userPinned) {
         const f = stopFromIssued(it);
         for (const k of PIN_KEYS) if ((s[k] == null ? null : s[k]) !== (f[k] == null ? null : f[k])) { s[k] = f[k]; changed = true; }
@@ -469,7 +481,7 @@
         const small = typeof window.compressImageToMax1MB === 'function' ? await window.compressImageToMax1MB(dataUrl) : dataUrl;
         const id = 'up_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8);
         const fileName = (caseNumber || 'summons').replace(/\//g, '-') + '.jpg';
-        const uploadPayload = Object.assign({ action: 'upload_image' }, payloadData, { clientUploadId: id, fileName, imageBase64: small, isManualUpload: true });
+        const uploadPayload = Object.assign({ action: 'upload_image' }, payloadData, { clientUploadId: id, fileName, imageBase64: small });  // v2.9.1: เป็นรายการใหม่เสมอ (ไม่แทนที่รายการอื่นของเลขคดีเดียวกัน)
         const enq = typeof window.enqueueBackgroundUpload === 'function' ? window.enqueueBackgroundUpload : null;
         if (!enq) throw new Error('ไม่พบคิวอัปโหลด');
         const idx = typeof stopIndex === 'number' ? stopIndex : null;

@@ -628,10 +628,14 @@ async function findTargetRow(data, { allowCaseOnly = false } = {}) {
     const r = rows[0];
     if (r && ((fileId && r.drive_file_id === fileId) || (caseNo && r.case_number === caseNo) || (ts && r.recorded_at_text === ts))) return r;
   }
-  if (allowCaseOnly && caseNo) {
+  // v2.9.1: ไม่มีรหัสรายการ/ไฟล์/เวลา → แทนที่ได้เฉพาะรายการที่ "เลขคดีและที่ตั้งตรงกันทั้งคู่"
+  // (เดิมจับด้วยเลขคดีอย่างเดียว → คดีเดียวหลายที่อยู่ ภาพของที่อยู่หนึ่งไปทับอีกที่อยู่หนึ่ง)
+  const loc = str(data.locationText).replace(/\s+/g, '');
+  if (allowCaseOnly && caseNo && loc) {
     const { rows } = await db.query(
       `SELECT * FROM summons WHERE deleted_at IS NULL AND lower(regexp_replace(case_number, '\\s+', '', 'g')) = lower(regexp_replace($1, '\\s+', '', 'g'))
-       ORDER BY id DESC LIMIT 1`, [caseNo]);
+         AND regexp_replace(coalesce(location_text, ''), '\\s+', '', 'g') = $2
+       ORDER BY id DESC LIMIT 1`, [caseNo, loc]);
     if (rows[0]) return rows[0];
   }
   return null;

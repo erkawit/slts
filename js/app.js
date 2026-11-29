@@ -651,6 +651,61 @@ function matchLocations(loc1, loc2) {
 }
 window.matchLocations = matchLocations;
 
+// =========================================================================
+// v2.9.1: ตัวตนของจุดส่งหมาย (ใช้ร่วมกันทุกที่: สถานะ / ภาพ / คิว / ประวัติ)
+//  - มีรหัสจุดทั้งคู่ → ต้องรหัสเดียวกันเท่านั้น
+//  - เลขคดีต่างกัน → ไม่ใช่หมายเดียวกันเด็ดขาด (แม้ที่อยู่ตรงกัน)
+//  - เลขคดีเดียวกัน และคดีนี้มีหลายที่อยู่ในเส้นทาง → ที่อยู่ต้องตรงกันด้วย
+// =========================================================================
+function sltsNormCase(c) {
+  const t = String(c || '').trim();
+  if (!t || t === 'หมายส่ง' || t === '-' || t === 'undefined') return '';
+  return (typeof normalizeCaseForMatching === 'function') ? normalizeCaseForMatching(t) : t.replace(/\s+/g, '').toLowerCase();
+}
+function sltsCaseSame(a, b) {
+  const na = sltsNormCase(a), nb = sltsNormCase(b);
+  if (!na || !nb) return false;
+  return na === nb || (typeof matchCaseNumbers === 'function' && matchCaseNumbers(a, b));
+}
+/** เลขคดีนี้มีมากกว่า 1 จุดในเส้นทางปัจจุบันหรือไม่ */
+function sltsCaseShared(caseNumber, stops) {
+  const list = Array.isArray(stops) ? stops : (Array.isArray(state.currentRouteStops) ? state.currentRouteStops : []);
+  let n = 0;
+  for (const x of list) { if (x && sltsCaseSame(x.caseNumber, caseNumber) && ++n > 1) return true; }
+  return false;
+}
+/** ที่อยู่เดียวกันระดับบ้าน (บ้านเลขที่ + หมู่ ต้องตรงกัน — หมู่บ้านเดียวกันยังไม่พอ) */
+function sltsAddrKey(t) {
+  const x = String(t || '').replace(/[๐-๙]/g, (d) => String('๐๑๒๓๔๕๖๗๘๙'.indexOf(d)))
+    .replace(/^\s*(บ้านเลขที่|เลขที่)\s*/, '').replace(/\s*(จ\.|จังหวัด)\s*\S+\s*$/, '').trim();
+  const house = (x.match(/^([0-9]+(?:\/[0-9]+)?)/) || [])[1] || '';
+  const moo = (x.match(/(?:ม\.|หมู่(?:ที่)?)\s*([0-9]+)/) || [])[1] || '';
+  return { flat: x.replace(/\s+/g, ''), house, moo };
+}
+function sltsLocSame(a, b) {
+  const x = String(a || '').trim(), y = String(b || '').trim();
+  if (!x || !y) return false;
+  const A = sltsAddrKey(x), B = sltsAddrKey(y);
+  if (A.flat && A.flat === B.flat) return true;
+  if (A.house || B.house) return A.house === B.house && (!A.moo || !B.moo || A.moo === B.moo);
+  return typeof matchLocations === 'function' && matchLocations(x, y);   // ไม่มีบ้านเลขที่ (เช่น ที่ทำการ อบต.)
+}
+/** จุด stop กับข้อมูลอ้างอิง ref ({id, stopId, caseNumber, originalCaseNumber, locationText}) เป็นหมายเดียวกันหรือไม่ */
+function sltsStopIs(stop, ref, stops) {
+  if (!stop || !ref) return false;
+  const rid = ref.id || ref.stopId;
+  if (rid && stop.id) return rid === stop.id;
+  const rc = ref.originalCaseNumber || ref.caseNumber;
+  const sc = stop.caseNumber;
+  if (sltsNormCase(sc) && (sltsNormCase(ref.caseNumber) || sltsNormCase(ref.originalCaseNumber))) {
+    if (!(sltsCaseSame(sc, ref.caseNumber) || sltsCaseSame(sc, ref.originalCaseNumber))) return false;
+    return sltsCaseShared(sc, stops) ? sltsLocSame(stop.locationText, ref.locationText) : true;
+  }
+  return sltsLocSame(stop.locationText, ref.locationText);
+}
+window.sltsStopIs = sltsStopIs;
+window.sltsCaseShared = sltsCaseShared;
+
 function matchStopWithSheetRow(stop, row) {
   if (!stop || !row) return false;
 
@@ -659,18 +714,18 @@ function matchStopWithSheetRow(stop, row) {
   const isGenericCase = !sCase || sCase === 'หมายส่ง' || sCase === '-' || sCase === 'undefined';
   const isGenericRowCase = !rCase || rCase === 'หมายส่ง' || rCase === '-' || rCase === 'undefined';
 
-  // 1. ตรวจสอบ Case Number ก่อนหากไม่ใช่ค่าว่างหรือค่า generic
+  // 1. v2.9.1: มีเลขคดีทั้งคู่ → เลขคดีต้องตรงกัน (ต่างคดี = ไม่ใช่หมายเดียวกัน แม้ที่อยู่ตรงกัน)
+  //    คดีนี้มีหลายที่อยู่ในเส้นทาง → ต้องตรวจที่อยู่ต่อด้านล่างด้วย
   if (!isGenericCase && !isGenericRowCase) {
-    if (typeof matchCaseNumbers === 'function') {
-      if (matchCaseNumbers(rCase, sCase)) return true;
-    } else if (rCase.replace(/\s+/g, '') === sCase.replace(/\s+/g, '')) {
-      return true;
-    }
+    if (!sltsCaseSame(rCase, sCase)) return false;
+    if (!sltsCaseShared(sCase)) return true;
   }
 
   // 2. ตรวจสอบข้อความที่ตั้งส่งหมาย (Full location text)
   const rLoc = String(row['ที่ตั้งส่งหมาย (เต็ม)'] || row['ที่ตั้งส่งหมาย'] || row['ที่อยู่'] || row['ที่ตั้ง'] || row['locationText'] || row['สถานที่'] || '').trim();
   const sLoc = String(stop.locationText || '').trim();
+  // v2.9.1: คดีเดียวกันหลายที่อยู่ → ต้องตรงระดับบ้าน (บ้านเลขที่ + หมู่), ไม่มีเลขคดี → เทียบแบบเดิม
+  if (!isGenericCase && !isGenericRowCase) return Boolean(rLoc && sLoc && sltsLocSame(rLoc, sLoc));
   if (rLoc && sLoc && matchLocations(rLoc, sLoc)) {
     return true;
   }
@@ -706,9 +761,11 @@ function matchStopWithSheetRow(stop, row) {
       const dLng = Math.abs(Number(stop.lng) - rLng);
       // delta < 0.00045 ประมาณ ~50 เมตร
       if (dLat < 0.00045 && dLng < 0.00045) {
-        if (sSub && (rSub === sSub || rLoc.includes(sSub))) return true;
+        // ถึงตรงนี้ได้ = ไม่มีเลขคดี หรือคดีเดียวกันหลายที่อยู่ → ต้องบ้านเลขที่ตรงกัน (ตำบลเดียวกันไม่พอ)
+        const caseKnown = !isGenericCase && !isGenericRowCase;
+        if (!caseKnown && sSub && (rSub === sSub || rLoc.includes(sSub))) return true;
         if (sHouse && (rHouse === sHouse || rLoc.includes(sHouse))) return true;
-        if (!sSub && !sHouse) return true;
+        if (!caseKnown && !sSub && !sHouse) return true;
       }
     }
   }
@@ -15817,6 +15874,22 @@ async function captureAndProcessPhoto() {
     btnCap.classList.add('pointer-events-none', 'opacity-40');
   }
 
+  // v2.9.1: ด่านสุดท้าย — หมายที่เลือกจากแผนที่ต้องตรงกับฟอร์มที่จะบันทึก
+  // ถ้าฟอร์มถูกเปลี่ยนโดยระบบ (ไม่ใช่ผู้ใช้พิมพ์เอง) หลังเลือกหมาย → คืนค่าของหมายที่เลือก
+  try {
+    const tgt = state.activeRouteStopTarget;
+    if (tgt && tgt.caseNumber && state.tempModalValues && !(state.formTouchedAt && tgt.loadedAt && state.formTouchedAt > tgt.loadedAt)) {
+      const formCase = typeof getFormattedCaseNumber === 'function' ? getFormattedCaseNumber() : '';
+      const formLoc = typeof getFullLocationText === 'function' ? getFullLocationText() : '';
+      const caseOk = !formCase || sltsCaseSame(formCase, tgt.caseNumber);
+      const locOk = !formLoc || !tgt.locationText || sltsLocSame(formLoc, tgt.locationText);
+      if (!caseOk || !locOk) {
+        console.warn('[Capture] ฟอร์มไม่ตรงกับหมายที่เลือก → คืนค่าหมายที่เลือก', { formCase, formLoc, tgt });
+        applyModalFormValues(state.tempModalValues);
+      }
+    }
+  } catch (e) { console.warn('[Capture] target check', e); }
+
   try {
     if (typeof isUserOutsideAssignedProvince === 'function' && isUserOutsideAssignedProvince()) {
       Swal.fire({
@@ -16953,6 +17026,8 @@ function getStopDisplayPhotoData(stop) {
   }
 
   // 2. ตรวจสอบรูปภาพจาก matchedRow (หากมีเก็บไว้ใน stop จากการจับคู่ประวัติ)
+  // v2.9.1: ภาพที่เคยจับคู่ไว้ต้องเป็นของหมายนี้จริง (เดิมจำภาพของคดีอื่นที่ที่อยู่คล้ายกันไว้)
+  if (stop.matchedRow && !matchStopWithSheetRow(stop, stop.matchedRow)) delete stop.matchedRow;
   if (stop.matchedRow) {
     const matchedImg = typeof extractRowImageUrl === 'function' ? extractRowImageUrl(stop.matchedRow) : '';
     if (matchedImg) {
@@ -16991,8 +17066,8 @@ function getStopDisplayPhotoData(stop) {
       }
     }
 
-    // 3.2 หากยังไม่พบ ให้ค้นหาด้วยเลขคดีโดยตรง (Exact Case Number Match)
-    if (!matchedRow && stop.caseNumber) {
+    // 3.2 หากยังไม่พบ ให้ค้นหาด้วยเลขคดีโดยตรง — เฉพาะคดีที่มีที่อยู่เดียวในเส้นทาง (หลายที่อยู่ → ไม่เดาภาพ)
+    if (!matchedRow && stop.caseNumber && !sltsCaseShared(stop.caseNumber)) {
       const sCase = String(stop.caseNumber).trim();
       if (sCase && sCase !== 'หมายส่ง' && sCase !== '-' && sCase !== 'undefined') {
         for (let i = allRows.length - 1; i >= 0; i--) {
@@ -23520,7 +23595,8 @@ window.loadRouteStopIntoSummonsFormAndCamera = async function(stopIndex) {
     index: typeof stopIndex === 'number' ? stopIndex : 0,
     caseNumber: stop.caseNumber,
     id: stop.id,
-    locationText: stop.locationText
+    locationText: stop.locationText,
+    loadedAt: Date.now()
   };
 
   // 1. ปิด Modals อื่นๆ ที่เปิดอยู่
@@ -24677,22 +24753,9 @@ function applyReceivedHandoff(handoff) {
     // อัปเดตสถานะและจำนวนจุดส่งหมายบนปุ่มแผนที่หน้าจอมือถือ
     updateMobileRouteMapButtonBadge(stopsCount);
 
-    // ปรับปรุงข้อมูลในฟอร์มและ GPS ให้ตรงกับหมายแรกที่ได้รับ
-    if (handoff.stops && handoff.stops.length > 0) {
-      const firstStop = handoff.stops[0];
-      if (firstStop.district && elements.districtSelect) elements.districtSelect.value = firstStop.district;
-      if (firstStop.subdistrict && elements.subdistrictSelect) elements.subdistrictSelect.value = firstStop.subdistrict;
-      if (firstStop.houseNo && elements.houseNoInput) elements.houseNoInput.value = firstStop.houseNo;
-      if (firstStop.moo && elements.mooInput) elements.mooInput.value = firstStop.moo;
-      if (firstStop.caseNo && elements.udonCaseNoInput) elements.udonCaseNoInput.value = firstStop.caseNo;
-      if (firstStop.caseYear && elements.udonCaseYearSelect) elements.udonCaseYearSelect.value = firstStop.caseYear;
-      if (firstStop.prefix && elements.udonPrefixInput) elements.udonPrefixInput.value = firstStop.prefix;
-      if (firstStop.lat && firstStop.lng) {
-        state.lat = parseFloat(firstStop.lat);
-        state.lng = parseFloat(firstStop.lng);
-        if (elements.coordinatesInput) elements.coordinatesInput.value = `${state.lat.toFixed(6)}, ${state.lng.toFixed(6)}`;
-      }
-    }
+    // v2.9.1: ไม่เขียนข้อมูล "หมายแรก" ลงฟอร์ม/พิกัดอัตโนมัติอีกต่อไป
+    // (เดิมทุกครั้งที่ได้รับ/อัปเดตเส้นทาง ฟอร์มถูกเปลี่ยนเป็นเลขคดี-ที่อยู่ของหมายแรก และพิกัดเครื่องถูกแทนด้วยหมุดหมายแรก
+    //  ขณะผู้ใช้กำลังถ่ายหมายอื่น → ภาพถูกบันทึกเป็นเลขคดี/ที่อยู่/พิกัดของหมายอื่น) — ผู้ใช้เลือกหมายจากแผนที่เอง
 
     // กรณีหน้าจอเปิดหน้าต่างแผนที่ค้างไว้อยู่แล้ว (slts-province-modal): ให้สั่งวาดหมุดใหม่ลงแผนที่และอัปเดตลิสต์ทันที
     const isMapModalOpen = Boolean(document.querySelector('.slts-province-modal'));
@@ -24741,6 +24804,8 @@ function applyReceivedHandoff(handoff) {
     }
 
     // แสดงหน้าต่าง Modal แจ้งเตือนเพื่อให้ผู้ใช้เปิดดูแผนที่หรือเลือกจุดแรกได้ทันที
+    // v2.9.1: กำลังทำงานกับหมายอยู่ (เลือกหมายไว้ / เปิดหน้าแผนที่) → ไม่ขัดจังหวะ แค่ป้ายแจ้งด้านบน
+    if (state.activeRouteStopTarget || (window.sltsRouteScreenVisible && window.sltsRouteScreenVisible()) || (typeof isCaptureInProgress !== 'undefined' && isCaptureInProgress)) return;
     Swal.fire({
       icon: 'info',
       title: isShareRoute ? '🔔 ได้รับเส้นทางแชร์จากเพื่อนร่วมงาน' : '📲 ได้รับเส้นทางและหมุดจากคอมพิวเตอร์!',
@@ -24968,22 +25033,7 @@ function applyReceivedHandoff(handoff) {
   // เซฟลง Server เป็น Active Route เพื่อซิงค์ข้ามอุปกรณ์
   saveRouteToServer();
 
-  // 3. ปรับปรุงข้อมูลในฟอร์มและ GPS ให้ตรงกับหมายแรกที่ได้รับ
-  if (handoff.stops && handoff.stops.length > 0) {
-    const firstStop = handoff.stops[0];
-    if (firstStop.district && elements.districtSelect) elements.districtSelect.value = firstStop.district;
-    if (firstStop.subdistrict && elements.subdistrictSelect) elements.subdistrictSelect.value = firstStop.subdistrict;
-    if (firstStop.houseNo && elements.houseNoInput) elements.houseNoInput.value = firstStop.houseNo;
-    if (firstStop.moo && elements.mooInput) elements.mooInput.value = firstStop.moo;
-    if (firstStop.caseNo && elements.udonCaseNoInput) elements.udonCaseNoInput.value = firstStop.caseNo;
-    if (firstStop.caseYear && elements.udonCaseYearSelect) elements.udonCaseYearSelect.value = firstStop.caseYear;
-    if (firstStop.prefix && elements.udonPrefixInput) elements.udonPrefixInput.value = firstStop.prefix;
-    if (firstStop.lat && firstStop.lng) {
-      state.lat = parseFloat(firstStop.lat);
-      state.lng = parseFloat(firstStop.lng);
-      if (elements.coordinatesInput) elements.coordinatesInput.value = `${state.lat.toFixed(6)}, ${state.lng.toFixed(6)}`;
-    }
-  }
+  // 3. v2.9.1: ไม่เขียนข้อมูลหมายแรกลงฟอร์ม/พิกัดเครื่องอัตโนมัติ (ทำให้ภาพถูกบันทึกเป็นเลขคดี/ที่อยู่/พิกัดของหมายอื่น)
 
   // 4. อัปเดต UI Badge และ Floating Pill Banner บนหน้าจอกล้อง
   updateMobileRouteMapButtonBadge(handoff.stops ? handoff.stops.length : 0);
@@ -25418,20 +25468,13 @@ window.setRouteStopDeliveryStatus = function(caseNumber, status, extra = {}) {
   // Sync to state.currentRouteStops
   if (Array.isArray(state.currentRouteStops)) {
     let changed = false;
+    // v2.9.1: อัปเดตเฉพาะ "หมายที่ถ่ายจริง" — มีรหัสจุด → ตรงรหัสเท่านั้น; ไม่มี → เลขคดี (+ที่อยู่ถ้าคดีมีหลายที่อยู่)
+    // เดิมจับแบบ "อย่างใดอย่างหนึ่ง" (เลขคดีคล้าย / ที่อยู่ / ลำดับเดิม) → ภาพไปติดหลายรายการ/รายการผิดคดี
+    const ref = { id: extra.id, caseNumber: cleanCase, originalCaseNumber: origCase, locationText: extra.locationText };
+    const idKnown = Boolean(extra.id && state.currentRouteStops.some((x) => x && x.id === extra.id));
     state.currentRouteStops.forEach((stop, idx) => {
-      const sCase = String(stop.caseNumber || '').trim();
-      const isIdMatch = (extra.id && stop.id && extra.id === stop.id);
-      const isIndexMatch = (extra.routeStopIndex !== undefined && extra.routeStopIndex === idx) ||
-                           (state.activeRouteStopTarget && state.activeRouteStopTarget.index === idx);
-      const isCaseMatch = (typeof matchCaseNumbers === 'function') ?
-                          (matchCaseNumbers(sCase, cleanCase) || (origCase && matchCaseNumbers(sCase, origCase))) :
-                          (sCase === cleanCase || sCase.replace(/\s+/g, '') === cleanCase.replace(/\s+/g, ''));
-      const isLocationMatch = extra.locationText && stop.locationText && (
-        stop.locationText.trim() === extra.locationText.trim() ||
-        (typeof matchLocations === 'function' && matchLocations(stop.locationText, extra.locationText))
-      );
-
-      if (isIdMatch || isIndexMatch || isCaseMatch || isLocationMatch) {
+      const hit = idKnown ? stop.id === extra.id : sltsStopIs(stop, ref);
+      if (hit) {
         stop.deliveryStatus = status;
         if (extra.capturedAt) stop.capturedAt = extra.capturedAt;
         if (extra.uploadedAt) stop.uploadedAt = extra.uploadedAt;
@@ -25602,17 +25645,15 @@ window.getNewlyUploadedPhotoForStop = function(stop) {
 
   const uId = getRouteDeliveryUserKey();
   const statusMap = getRouteStopStatusMap(uId);
-  let mapped = statusMap[sCase] || (normCase ? statusMap[normCase] : null);
-  if (!mapped && stop.id && statusMap['id_' + stop.id]) {
-    mapped = statusMap['id_' + stop.id];
+  // v2.9.1: ภาพต้องเป็นของหมายนี้จริง (รหัสจุด / เลขคดี+ที่อยู่) — เดิมหยิบภาพจากเลขคดีคล้ายกันหรือที่อยู่เดียวกันของคดีอื่น
+  const okFor = (m) => m && (m.id ? (!stop.id || m.id === stop.id) : sltsStopIs(stop, m));
+  let mapped = (stop.id && statusMap['id_' + stop.id]) || null;
+  if (!mapped) {
+    const cands = [statusMap[sCase], normCase ? statusMap[normCase] : null,
+      (stop.locationText && typeof normalizeLocationString === 'function') ? statusMap['loc_' + normalizeLocationString(stop.locationText)] : null];
+    mapped = cands.find(okFor) || null;
   }
-  if (!mapped && stop.locationText && typeof normalizeLocationString === 'function') {
-    mapped = statusMap['loc_' + normalizeLocationString(stop.locationText)];
-  }
-  if (!mapped && sCase) {
-    const entries = Object.values(statusMap);
-    mapped = entries.find(m => (typeof matchCaseNumbers === 'function') ? (matchCaseNumbers(m.caseNumber, sCase) || matchCaseNumbers(m.originalCaseNumber, sCase)) : false);
-  }
+  if (!mapped && sCase) mapped = Object.values(statusMap).find(okFor) || null;
 
   // รูปภาพอ้างอิงจากการวางแผนในแผนที่และหมุด (ห้ามนำมาใช้เป็นภาพส่งหมายเด็ดขาด!)
   const refImgs = [stop.planImageUrl, stop.customRoutePlanImg].filter(Boolean);
@@ -25787,16 +25828,16 @@ window.syncStopsWithDeliveryStatus = function(stops) {
 
     const normCase = (typeof normalizeCaseForMatching === 'function') ? normalizeCaseForMatching(sCase) : sCase.replace(/\s+/g, '');
 
-    let mapped = statusMap[sCase] || (normCase ? statusMap[normCase] : null);
-    if (!mapped && stop.id && statusMap['id_' + stop.id]) {
-      mapped = statusMap['id_' + stop.id];
-    }
-    if (!mapped && stop.locationText && typeof normalizeLocationString === 'function') {
-      mapped = statusMap['loc_' + normalizeLocationString(stop.locationText)];
+    // v2.9.1: สถานะต้องเป็นของหมายนี้จริง — ใช้รหัสจุดก่อน; รายการที่บันทึกด้วยเลขคดี/ที่อยู่ ต้องผ่านกฎตัวตนเดียวกัน
+    const okFor = (m) => m && (m.id ? (!stop.id || m.id === stop.id) : sltsStopIs(stop, m, stops));
+    let mapped = (stop.id && statusMap['id_' + stop.id]) || null;
+    if (!mapped) {
+      const cands = [statusMap[sCase], normCase ? statusMap[normCase] : null,
+        (stop.locationText && typeof normalizeLocationString === 'function') ? statusMap['loc_' + normalizeLocationString(stop.locationText)] : null];
+      mapped = cands.find(okFor) || null;
     }
     if (!mapped && sCase) {
-      const entries = Object.values(statusMap);
-      mapped = entries.find(m => (typeof matchCaseNumbers === 'function') ? (matchCaseNumbers(m.caseNumber, sCase) || matchCaseNumbers(m.originalCaseNumber, sCase)) : false);
+      mapped = Object.values(statusMap).find(okFor) || null;
     }
 
     const refImgs = [stop.planImageUrl, stop.customRoutePlanImg].filter(Boolean);
@@ -25832,6 +25873,7 @@ window.syncStopsWithDeliveryStatus = function(stops) {
       }
     }
 
+    if (sheetMatchedRow || (mapped && mapped.id && stop.id && mapped.id === stop.id)) stop.__owned = true;
     if (sheetMatchedRow) {
       const driveFileId = String(sheetMatchedRow['Drive File ID'] || '').trim() || (sheetMatchedRow['ลิงก์รูปภาพใน Google Drive'] ? extractDriveIdFromUrl(sheetMatchedRow['ลิงก์รูปภาพใน Google Drive']) : '');
       const driveUrl = sheetMatchedRow['ลิงก์รูปภาพใน Google Drive'] || (driveFileId ? sltsImgUrl(driveFileId, 1600) : '');
@@ -25850,6 +25892,7 @@ window.syncStopsWithDeliveryStatus = function(stops) {
         capturedPhotoUrl: driveUrl || stop.capturedPhotoUrl,
         driveFileId: driveFileId || stop.driveFileId,
         locationText: stop.locationText,
+        id: stop.id,
         updatedAt: new Date().toISOString()
       };
       if (sCase) statusMap[sCase] = { ...(statusMap[sCase] || {}), ...statusEntry };
@@ -25883,18 +25926,8 @@ window.syncStopsWithDeliveryStatus = function(stops) {
 
     // ตรวจสอบว่าค้างอยู่ในคิว Background Queue หรือไม่
     if (stop.deliveryStatus !== 'uploaded') {
-      const inQueue = bgQueue.some(q => {
-        if (q.stopId && stop.id && q.stopId === stop.id) return true;
-        if (typeof matchCaseNumbers === 'function' && sCase) {
-          if (matchCaseNumbers(q.caseNumber, sCase) ||
-              (q.originalCaseNumber && matchCaseNumbers(q.originalCaseNumber, sCase))) {
-            return true;
-          }
-        }
-        if (q.routeStopIndex !== undefined && q.routeStopIndex === sIdx) return true;
-        if (q.locationText && stop.locationText && typeof matchLocations === 'function' && matchLocations(q.locationText, stop.locationText)) return true;
-        return sCase && String(q.caseNumber || '').trim().replace(/\s+/g, '') === sCase.replace(/\s+/g, '');
-      });
+      const inQueue = bgQueue.some(q => sltsStopIs(stop, { id: q.stopId, caseNumber: q.caseNumber, originalCaseNumber: q.originalCaseNumber, locationText: q.locationText }, stops));
+      if (inQueue && bgQueue.some(q => q.stopId && stop.id && q.stopId === stop.id)) stop.__owned = true;
       if (inQueue) {
         stop.deliveryStatus = 'captured_offline';
       }
@@ -25919,6 +25952,26 @@ window.syncStopsWithDeliveryStatus = function(stops) {
       stop.deliveryStatus = 'pending';
     }
   });
+
+  // v2.9.1: ซ่อมข้อมูลเดิม — ภาพเดียวกันติดอยู่หลายรายการ (จากการจับคู่หลวมก่อนหน้า)
+  // เก็บไว้เฉพาะรายการที่เป็นเจ้าของจริง (รหัสจุด/คิว/ประวัติตรง) รายการอื่นกลับเป็น "ยังไม่ส่ง"
+  const byPhoto = new Map();
+  stops.forEach((st) => {
+    const u = st && st.capturedPhotoUrl; if (!u || u === st.planImageUrl || u === st.customRoutePlanImg) return;
+    const k = u.length > 200 ? u.slice(0, 120) + '#' + u.length + '#' + u.slice(-60) : u;
+    if (!byPhoto.has(k)) byPhoto.set(k, []);
+    byPhoto.get(k).push(st);
+  });
+  byPhoto.forEach((group) => {
+    if (group.length < 2 || !group.some((st) => st.__owned)) return;
+    group.forEach((st) => {
+      if (st.__owned) return;
+      st.deliveryStatus = 'pending'; st.capturedPhotoUrl = null; st.capturedAt = null; st.uploadedAt = null; st.driveFileId = null;
+      if (st.id && statusMap['id_' + st.id]) delete statusMap['id_' + st.id];
+      statusMapModified = true;
+    });
+  });
+  stops.forEach((st) => { if (st) delete st.__owned; });
 
   if (statusMapModified) {
     saveRouteStopStatusMap(statusMap, uId);
@@ -27380,6 +27433,23 @@ window.centerMobileModalMap = function() {
   }
 };
 
+/**
+ * v2.9.1: ปุ่มในรายการชี้ "หมายตามรหัสจุด" ไม่ใช่ลำดับในรายการ
+ * (รายการอาจถูกเรียงใหม่/ซิงค์เบื้องหลังระหว่างที่หน้าจอแสดงอยู่ → ลำดับเดิมชี้ไปหมายอื่น)
+ */
+window.sltsIdxFor = function (el, idx) {
+  try {
+    const card = el && el.closest ? el.closest('[data-stop-id]') : null;
+    const id = card && card.getAttribute('data-stop-id');
+    const stops = state.currentRouteStops || [];
+    if (!id) return idx;
+    const cur = stops[idx];
+    if (cur && String(cur.id || '').replace(/[^\w\-]/g, '') === id) return idx;
+    const found = stops.findIndex((x) => x && String(x.id || '').replace(/[^\w\-]/g, '') === id);
+    return found >= 0 ? found : idx;
+  } catch (_) { return idx; }
+};
+
 window.renderMobileRouteList = function() {
   const container = document.getElementById('mobileMapRouteStopsList');
   if (!container) return;
@@ -27491,19 +27561,19 @@ window.renderMobileRouteList = function() {
     }
 
     let captureBtnHtml = `
-      <button type="button" onclick="loadRouteStopIntoSummonsFormAndCamera(${index})" class="flex-1 py-1.5 px-2 bg-emerald-600 hover:bg-emerald-700 active:scale-95 text-white rounded-xl text-[11px] font-bold flex items-center justify-center gap-1 shadow-2xs transition cursor-pointer">
+      <button type="button" onclick="loadRouteStopIntoSummonsFormAndCamera(sltsIdxFor(this, ${index}))" class="flex-1 py-1.5 px-2 bg-emerald-600 hover:bg-emerald-700 active:scale-95 text-white rounded-xl text-[11px] font-bold flex items-center justify-center gap-1 shadow-2xs transition cursor-pointer">
         <i class="fa-solid fa-camera text-[10px]"></i> ถ่ายภาพหมายนี้
       </button>
     `;
     if (hasCameraDelivery && delStatus === 'uploaded') {
       captureBtnHtml = `
-        <button type="button" onclick="loadRouteStopIntoSummonsFormAndCamera(${index})" class="flex-1 py-1.5 px-2 bg-gray-600 hover:bg-gray-700 active:scale-95 text-white rounded-xl text-[11px] font-bold flex items-center justify-center gap-1 shadow-2xs transition cursor-pointer">
+        <button type="button" onclick="loadRouteStopIntoSummonsFormAndCamera(sltsIdxFor(this, ${index}))" class="flex-1 py-1.5 px-2 bg-gray-600 hover:bg-gray-700 active:scale-95 text-white rounded-xl text-[11px] font-bold flex items-center justify-center gap-1 shadow-2xs transition cursor-pointer">
           <i class="fa-solid fa-camera-rotate text-[10px]"></i> ถ่ายภาพซ้ำจุดนี้
         </button>
       `;
     } else if (hasCameraDelivery && delStatus === 'captured_offline') {
       captureBtnHtml = `
-        <button type="button" onclick="loadRouteStopIntoSummonsFormAndCamera(${index})" class="flex-1 py-1.5 px-2 bg-amber-600 hover:bg-amber-700 active:scale-95 text-white rounded-xl text-[11px] font-bold flex items-center justify-center gap-1 shadow-2xs transition cursor-pointer">
+        <button type="button" onclick="loadRouteStopIntoSummonsFormAndCamera(sltsIdxFor(this, ${index}))" class="flex-1 py-1.5 px-2 bg-amber-600 hover:bg-amber-700 active:scale-95 text-white rounded-xl text-[11px] font-bold flex items-center justify-center gap-1 shadow-2xs transition cursor-pointer">
           <i class="fa-solid fa-camera-rotate text-[10px]"></i> ถ่ายภาพใหม่จุดนี้
         </button>
       `;
@@ -27519,7 +27589,7 @@ window.renderMobileRouteList = function() {
 
     const searchText = [stop.caseNumber, stop.recipient, stop.summonType, displayLoc, stop.houseNo, stop.moo ? 'ม.' + stop.moo : '', stop.subdistrict, stop.district].filter(Boolean).join(' ').toLowerCase().replace(/"/g, '');
     return `
-      <div class="slts-mstop p-2.5 rounded-2xl border flex items-start gap-2 text-xs transition shadow-2xs ${itemClass}" data-stop-idx="${index}" data-done="${delStatus === 'uploaded' || delStatus === 'captured_offline' ? '1' : '0'}" data-pin="${hasPin ? '1' : '0'}" data-q="${(typeof escapeHtml === 'function' ? escapeHtml(searchText) : searchText)}">
+      <div class="slts-mstop p-2.5 rounded-2xl border flex items-start gap-2 text-xs transition shadow-2xs ${itemClass}" data-stop-idx="${index}" data-stop-id="${String(stop.id || '').replace(/[^\w\-]/g, '')}" data-done="${delStatus === 'uploaded' || delStatus === 'captured_offline' ? '1' : '0'}" data-pin="${hasPin ? '1' : '0'}" data-q="${(typeof escapeHtml === 'function' ? escapeHtml(searchText) : searchText)}">
         <span class="w-6 h-6 rounded-full ${badgeBg} text-[11px] font-bold flex items-center justify-center flex-shrink-0 mt-0.5 shadow-xs">
           ${currentPin !== null ? currentPin : '-'}
         </span>
@@ -27544,14 +27614,14 @@ window.renderMobileRouteList = function() {
           </div>
           <div class="mt-2 pt-1.5 border-t border-gray-100 flex items-center gap-1.5 flex-wrap">
             ${captureBtnHtml}
-            <button type="button" onclick="triggerManualStopUpload(${index})" class="py-1.5 px-2.5 bg-purple-50 hover:bg-purple-100 active:scale-95 text-purple-700 border border-purple-200 rounded-xl text-[11px] font-bold flex items-center justify-center gap-1 transition cursor-pointer shadow-2xs" title="แนบภาพถ่ายส่งหมาย">
+            <button type="button" onclick="triggerManualStopUpload(sltsIdxFor(this, ${index}))" class="py-1.5 px-2.5 bg-purple-50 hover:bg-purple-100 active:scale-95 text-purple-700 border border-purple-200 rounded-xl text-[11px] font-bold flex items-center justify-center gap-1 transition cursor-pointer shadow-2xs" title="แนบภาพถ่ายส่งหมาย">
               <i class="fa-solid fa-file-arrow-up text-[10px]"></i> แนบภาพ
             </button>
-            ${delStatus === 'captured_offline' ? `<button type="button" onclick="retryStopUpload(${index})" class="py-1.5 px-2.5 bg-amber-500 hover:bg-amber-600 active:scale-95 text-white border border-amber-600 rounded-xl text-[11px] font-bold flex items-center justify-center gap-1 transition cursor-pointer shadow-xs" title="อัพโหลดหมายนี้อีกครั้ง">
+            ${delStatus === 'captured_offline' ? `<button type="button" onclick="retryStopUpload(sltsIdxFor(this, ${index}))" class="py-1.5 px-2.5 bg-amber-500 hover:bg-amber-600 active:scale-95 text-white border border-amber-600 rounded-xl text-[11px] font-bold flex items-center justify-center gap-1 transition cursor-pointer shadow-xs" title="อัพโหลดหมายนี้อีกครั้ง">
               <i class="fa-solid fa-cloud-arrow-up text-[10px]"></i> อัพโหลดอีกครั้ง
             </button>` : ''}
             ${delStatus !== 'uploaded' ? `
-              <button type="button" onclick="markStopDeliveredManually(${index})" class="py-1.5 px-2.5 bg-slate-100 hover:bg-slate-200 active:scale-95 text-slate-700 border border-slate-300 rounded-xl text-[11px] font-bold flex items-center justify-center gap-1 transition cursor-pointer shadow-2xs" title="แจ้งส่งหมายแล้ว">
+              <button type="button" onclick="markStopDeliveredManually(sltsIdxFor(this, ${index}))" class="py-1.5 px-2.5 bg-slate-100 hover:bg-slate-200 active:scale-95 text-slate-700 border border-slate-300 rounded-xl text-[11px] font-bold flex items-center justify-center gap-1 transition cursor-pointer shadow-2xs" title="แจ้งส่งหมายแล้ว">
                 <i class="fa-solid fa-check-double text-[10px] text-emerald-600"></i> ส่งแล้ว
               </button>
             ` : ''}

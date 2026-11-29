@@ -2,6 +2,13 @@
 
 สร้างอัตโนมัติจาก `version.json` ด้วย `npm run version:bump`
 
+## [2.9.1] - 2026-11-29
+### แก้ไข (ภาพไปติด/แทนที่รายการของคดีอื่น)
+- `findTargetRow` (api/slts.js): case-only ต้องตรง `location_text` ด้วย; quick upload ไม่ส่ง `isManualUpload`
+- `applyReceivedHandoff`: เลิกเขียนหมายแรกลงฟอร์ม/`state.lat,lng`; ไม่เด้งหน้าต่างระหว่างทำงานกับหมาย
+- `sltsStopIs`/`sltsCaseSame`/`sltsLocSame` ใช้ใน `setRouteStopDeliveryStatus`, `syncStopsWithDeliveryStatus`, `getNewlyUploadedPhotoForStop`, `getStopDisplayPhotoData`, `matchStopWithSheetRow`
+- `sltsIdxFor` ปุ่มในรายการตามรหัสจุด; ตรวจฟอร์ม-หมายที่เลือกก่อนถ่าย (`captureAndProcessPhoto`); ซ่อมภาพซ้ำหลายรายการ
+
 ## [2.9.0] - 2026-11-29
 ### เพิ่ม
 - `js/slts-lifecycle.js`: รวมคำขอซิงค์ซ้ำ (coalesce), ล็อกการเปิดกล้อง, GPS `watchPosition` + `SLTS.gpsAccept`, พัก/กลับเข้าแอป, `SLTS.cameraCover` (พักกล้องแบบเบาใต้หน้าเต็มจอ)

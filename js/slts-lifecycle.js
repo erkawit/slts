@@ -192,3 +192,10 @@
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', install); else install();
 })();
+
+// v2.9.1: จำเวลาที่ผู้ใช้แก้ฟอร์มเอง (แยกจากระบบเปลี่ยนค่า) — ใช้ตรวจก่อนบันทึกภาพว่าฟอร์มตรงกับหมายที่เลือก
+document.addEventListener('input', (e) => {
+  const t = e.target;
+  if (!e.isTrusted || !t || !/^(INPUT|SELECT|TEXTAREA)$/.test(t.tagName)) return;
+  try { const S = (typeof state !== 'undefined' ? state : window.state); if (S) S.formTouchedAt = Date.now(); } catch (_) {}
+}, true);
