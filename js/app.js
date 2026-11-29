@@ -15913,7 +15913,11 @@ async function captureAndProcessPhoto() {
     const imageFilename = baseFilename + '.jpg';
 
     // ปรับลดขนาดรูปภาพให้ <= 1MB
-    const compressedImageBase64 = await compressImageToMax1MB(result.dataUrl);
+    let compressedImageBase64 = await compressImageToMax1MB(result.dataUrl);
+    // v2.8.0: ฝังพิกัด/เลขคดี/เวลาไว้ในไฟล์ภาพ — อัปโหลดภาพนี้จากคลังภาพภายหลังอ่านลายน้ำได้ทันที (ไม่ต้อง OCR)
+    if (window.SLTS && SLTS.geo && SLTS.geo.embedMeta && payloadData.lat && payloadData.lng) {
+      compressedImageBase64 = SLTS.geo.embedMeta(compressedImageBase64, { lat: Number(payloadData.lat), lng: Number(payloadData.lng), dt: new Date().toISOString(), case: caseNumber, loc: String(locationText || '').slice(0, 200) });
+    }
 
     uploadPayload = {
       action: 'upload_image',
@@ -19850,8 +19854,7 @@ window.sltsRefreshMobileRouteView = function() {
   if (typeof renderMobileRouteList === 'function') renderMobileRouteList();
   const sub = document.getElementById('mobileRouteStopCountText');
   if (sub) sub.textContent = `📍 จ.${state.selectedProvince || 'อุดรธานี'} (${(state.currentRouteStops || []).length} จุดหมาย)`;
-  if (window.mobileModalMap) { try { window.mobileModalMap.remove(); } catch (_) {} window.mobileModalMap = null; window.mobileModalMarkersLayer = null; }
-  setTimeout(() => { if (typeof initMobileModalMapInstance === 'function') initMobileModalMapInstance(); }, 120);
+  setTimeout(() => { if (typeof initMobileModalMapInstance === 'function') initMobileModalMapInstance(); }, 60);
 };
 
 window.openMapAreaSelectorModal = function() {
@@ -27022,6 +27025,15 @@ window.showMobileRouteMapModal = function() {
             ` : ''}
           </div>
 
+          <!-- v2.8.0: ค้นหารายการส่งหมาย -->
+          ${stops.length > 0 ? `<div class="slts-route-search">
+            <div class="box"><i class="fa-solid fa-magnifying-glass" style="color:#9ca3af"></i>
+              <input id="mobileRouteSearchInput" type="search" enterkeyhint="search" autocomplete="off" placeholder="ค้นหาเลขคดี / ผู้รับ / ที่อยู่">
+              <button type="button" id="mobileRouteSearchClear" class="clr" aria-label="ล้างคำค้นหา" style="visibility:hidden"><i class="fa-solid fa-circle-xmark"></i></button></div>
+            <div class="chips"><button type="button" class="chip" data-f="todo">ยังไม่ส่ง</button><button type="button" class="chip" data-f="nopin">ไม่มีหมุด</button></div>
+          </div>
+          <div id="mobileRouteSearchCount" class="slts-route-search-count" hidden></div>` : ''}
+
           <!-- Stops List Scrollable Container -->
           <div id="mobileMapRouteStopsList" class="flex-1 overflow-y-auto p-2.5 space-y-2 slts-swal-body-scroll bg-gray-50/40">
             <!-- Rendered by renderMobileRouteList -->
@@ -27043,22 +27055,19 @@ window.showMobileRouteMapModal = function() {
       if (listEl) listEl.innerHTML = '<div class="p-6 text-center text-xs text-gray-500"><i class="fa-solid fa-spinner fa-spin mr-1"></i> กำลังโหลดรายการส่งหมาย…</div>';
       requestAnimationFrame(() => setTimeout(() => {
         initMobileModalMapInstance();
-        setTimeout(() => { if (document.getElementById('mobileMapRouteStopsList')) renderMobileRouteList(); }, 0);
+        setTimeout(() => { if (document.getElementById('mobileMapRouteStopsList')) { renderMobileRouteList(); window.sltsBindRouteSearch(); } }, 0);
       }, 0));
+      if (window.SLTS && SLTS.geo && SLTS.geo.warmOcr) setTimeout(() => SLTS.geo.warmOcr(), 1500); // เตรียมตัวอ่านลายน้ำไว้ก่อนแนบภาพ
       // v2.7.6: รวมรายการจ่ายหมายที่ยังไม่ส่ง (ไม่ต้องจัดจาก PC ก่อน)
       if (typeof window.sltsEnsureMobileIssuedRoute === 'function') {
         window.sltsEnsureMobileIssuedRoute({}).then((changed) => { if (changed && document.getElementById('mobileMapRouteStopsList')) window.sltsRefreshMobileRouteView(); }).catch(() => {});
       }
     },
     willClose: () => {
-      // ทำลายแผนที่ Leaflet ก่อนที่ Swal จะปิด (ป้องกัน memory leak)
+      // v2.8.0: เก็บแผนที่ไว้ใช้ต่อ (เดิมทำลายทิ้ง → เปิดใหม่ต้องสร้าง/โหลดใหม่ทั้งหมด จอดำค้าง)
       if (window.mobileModalMap) {
-        try {
-          window.mobileModalMap.stop();
-          window.mobileModalMap.remove();
-        } catch (e) {}
-        window.mobileModalMap = null;
-        window.mobileModalMarkersLayer = null;
+        try { window.mobileModalMap.stop(); } catch (e) {}
+        window.sltsParkMobileMap();
       }
     },
     didClose: () => {
@@ -27071,13 +27080,66 @@ window.showMobileRouteMapModal = function() {
   });
 };
 
-window.initMobileModalMapInstance = function() {
-  const container = document.getElementById('mobileModalLeafletMap');
+// ---------------------------------------------------------------------------
+// v2.8.0: แผนที่บนมือถือใช้ต่อได้ (ไม่ทำลายทุกครั้งที่ปิดหน้าต่าง) + จำเส้นทางถนนตามชุดจุด
+// ---------------------------------------------------------------------------
+function sltsMobileMapSig() {
+  return JSON.stringify([
+    (state.currentRouteStops || []).map((s) => [s.id || s.caseNumber || '', s.lat || '', s.lng || '', s.deliveryStatus || '', s.matchType || '']),
+    state.routeStartLocation ? [state.routeStartLocation.lat, state.routeStartLocation.lng] : null,
+    state.routeEndLocation && state.routeEndLocation.enabled ? [state.routeEndLocation.lat, state.routeEndLocation.lng] : null,
+    Boolean(state.isRoundTrip),
+  ]);
+}
+/** ลายเซ็นชุดจุดของเส้นทางถนน (จุดเริ่ม + จุดที่มีพิกัดตามลำดับ + จุดสิ้นสุด) */
+function sltsRoadSig(waypoints) {
+  return (waypoints || []).map((w) => Number(w[0]).toFixed(5) + ',' + Number(w[1]).toFixed(5)).join(';');
+}
+function sltsLoadRoadCache(sig) {
+  try { const c = JSON.parse(localStorage.getItem('slts_road_cache_v1') || 'null'); if (c && c.sig === sig && Array.isArray(c.latLngs) && c.latLngs.length) return c; } catch (_) {}
+  return null;
+}
+function sltsSaveRoadCache(sig, res) {
+  try { localStorage.setItem('slts_road_cache_v1', JSON.stringify({ sig, latLngs: res.latLngs, distanceKm: res.distanceKm || null })); } catch (_) {}
+}
+/** เก็บแผนที่ไว้นอกจอก่อนหน้าต่างปิด (ไม่ต้องสร้าง/โหลดภาพแผนที่ใหม่เมื่อเปิดอีกครั้ง) */
+window.sltsParkMobileMap = function() {
+  const el = document.getElementById('mobileModalLeafletMap');
+  if (!el || !window.mobileModalMap) return;
+  let host = document.getElementById('sltsMapParking');
+  if (!host) {
+    host = document.createElement('div');
+    host.id = 'sltsMapParking';
+    host.setAttribute('aria-hidden', 'true');
+    host.style.cssText = 'position:fixed;left:-10000px;top:0;width:360px;height:320px;overflow:hidden;visibility:hidden;pointer-events:none;';
+    document.body.appendChild(host);
+  }
+  host.appendChild(el);
+  window.__sltsParkedMapEl = el;
+};
+
+window.initMobileModalMapInstance = function(opts) {
+  let container = document.getElementById('mobileModalLeafletMap');
   if (!container || typeof L === 'undefined') return;
+
+  // ใช้แผนที่เดิมที่เก็บไว้ (ย้ายกลับเข้าหน้าต่าง) — วาดใหม่เฉพาะเมื่อรายการ/สถานะเปลี่ยน
+  const parked = window.__sltsParkedMapEl;
+  if (window.mobileModalMap && parked && parked !== container && parked.isConnected) {
+    parked.className = container.className;
+    container.replaceWith(parked);
+    container = parked;
+    window.__sltsParkedMapEl = null;
+    try { window.mobileModalMap.invalidateSize(); } catch (_) {}
+    if (!(opts && opts.force) && window.__sltsMobileMapSig === sltsMobileMapSig()) return;
+  } else if (window.mobileModalMap && !(opts && opts.force) && container._leaflet_id && window.__sltsMobileMapSig === sltsMobileMapSig()) {
+    try { window.mobileModalMap.invalidateSize(); } catch (_) {}
+    return;
+  }
 
   if (typeof syncStopsWithDeliveryStatus === 'function') {
     syncStopsWithDeliveryStatus(state.currentRouteStops);
   }
+  window.__sltsMobileMapSig = sltsMobileMapSig();
 
   if (window.mobileModalMap) {
     try {
@@ -27261,6 +27323,14 @@ window.initMobileModalMapInstance = function() {
 
   // 4. การลากเส้นทางบนถนนสัญจรจริงของชุมชน (Real Drivable Road Route)
   // ใช้เส้นทางที่คำนวณมาจากหน้าจอคอมพิวเตอร์ หรือดึงจากโครงข่ายถนนสัญจรจริง ไม่ตัดผ่านพื้นที่ป่า
+  // v2.8.0: ใช้เส้นทางเดิมเฉพาะเมื่อเป็นชุดจุดเดียวกัน (เดิมเส้นเก่าค้างเมื่อรายการเปลี่ยน) + จำไว้ในเครื่อง ไม่ดึงใหม่ทุกครั้ง
+  const roadSig = sltsRoadSig(waypoints);
+  if (state.__roadSig !== roadSig) {
+    const cached = sltsLoadRoadCache(roadSig);
+    state.routeRoadPolylineCoords = cached ? cached.latLngs : [];
+    if (cached && cached.distanceKm) state.calculatedRoadDistanceKm = cached.distanceKm;
+    state.__roadSig = roadSig;
+  }
   if (state.routeRoadPolylineCoords && state.routeRoadPolylineCoords.length > 0) {
     window.mobileModalPolyline = L.polyline(state.routeRoadPolylineCoords, {
       color: '#2563eb',
@@ -27279,8 +27349,11 @@ window.initMobileModalMapInstance = function() {
 
     fetchRealRoadRoute(waypoints).then(roadResult => {
       if (roadResult && roadResult.latLngs && roadResult.latLngs.length > 0) {
+        if (state.__roadSig !== roadSig) return; // รายการเปลี่ยนระหว่างรอ
         state.routeRoadPolylineCoords = roadResult.latLngs;
         state.calculatedRoadDistanceKm = roadResult.distanceKm;
+        sltsSaveRoadCache(roadSig, roadResult);
+        if (!window.mobileModalMap) return;
         if (window.mobileModalPolyline && window.mobileModalMap) {
           window.mobileModalMap.removeLayer(window.mobileModalPolyline);
         }
@@ -27355,7 +27428,7 @@ window.renderMobileRouteList = function() {
 
   // 0. แถบปุ่มตรวจสอบเพื่ออัพโหลดใหม่อีกครั้ง
   let html = `
-    <div class="p-2.5 rounded-2xl bg-gradient-to-r from-amber-50 to-orange-50 border border-amber-200/90 shadow-2xs space-y-2 mb-2">
+    <div class="slts-rl-status p-2.5 rounded-2xl bg-gradient-to-r from-amber-50 to-orange-50 border border-amber-200/90 shadow-2xs space-y-2 mb-2">
       <div class="flex items-center justify-between text-xs">
         <span class="font-bold text-amber-950 flex items-center gap-1.5">
           <i class="fa-solid fa-satellite-dish text-amber-600"></i>
@@ -27451,8 +27524,9 @@ window.renderMobileRouteList = function() {
     const sLat = (stop.lat !== null && stop.lat !== undefined) ? stop.lat : '';
     const sLng = (stop.lng !== null && stop.lng !== undefined) ? stop.lng : '';
 
+    const searchText = [stop.caseNumber, stop.recipient, stop.summonType, displayLoc, stop.houseNo, stop.moo ? 'ม.' + stop.moo : '', stop.subdistrict, stop.district].filter(Boolean).join(' ').toLowerCase().replace(/"/g, '');
     return `
-      <div class="p-2.5 rounded-2xl border flex items-start gap-2 text-xs transition shadow-2xs ${itemClass}">
+      <div class="slts-mstop p-2.5 rounded-2xl border flex items-start gap-2 text-xs transition shadow-2xs ${itemClass}" data-stop-idx="${index}" data-done="${delStatus === 'uploaded' || delStatus === 'captured_offline' ? '1' : '0'}" data-pin="${hasPin ? '1' : '0'}" data-q="${(typeof escapeHtml === 'function' ? escapeHtml(searchText) : searchText)}">
         <span class="w-6 h-6 rounded-full ${badgeBg} text-[11px] font-bold flex items-center justify-center flex-shrink-0 mt-0.5 shadow-xs">
           ${currentPin !== null ? currentPin : '-'}
         </span>
@@ -27480,9 +27554,9 @@ window.renderMobileRouteList = function() {
             <button type="button" onclick="triggerManualStopUpload(${index})" class="py-1.5 px-2.5 bg-purple-50 hover:bg-purple-100 active:scale-95 text-purple-700 border border-purple-200 rounded-xl text-[11px] font-bold flex items-center justify-center gap-1 transition cursor-pointer shadow-2xs" title="แนบภาพถ่ายส่งหมาย">
               <i class="fa-solid fa-file-arrow-up text-[10px]"></i> แนบภาพ
             </button>
-            <button type="button" onclick="retryStopUpload(${index})" class="py-1.5 px-2.5 bg-amber-500 hover:bg-amber-600 active:scale-95 text-white border border-amber-600 rounded-xl text-[11px] font-bold flex items-center justify-center gap-1 transition cursor-pointer shadow-xs" title="อัพโหลดหมายนี้อีกครั้ง">
+            ${delStatus === 'captured_offline' ? `<button type="button" onclick="retryStopUpload(${index})" class="py-1.5 px-2.5 bg-amber-500 hover:bg-amber-600 active:scale-95 text-white border border-amber-600 rounded-xl text-[11px] font-bold flex items-center justify-center gap-1 transition cursor-pointer shadow-xs" title="อัพโหลดหมายนี้อีกครั้ง">
               <i class="fa-solid fa-cloud-arrow-up text-[10px]"></i> อัพโหลดอีกครั้ง
-            </button>
+            </button>` : ''}
             ${delStatus !== 'uploaded' ? `
               <button type="button" onclick="markStopDeliveredManually(${index})" class="py-1.5 px-2.5 bg-slate-100 hover:bg-slate-200 active:scale-95 text-slate-700 border border-slate-300 rounded-xl text-[11px] font-bold flex items-center justify-center gap-1 transition cursor-pointer shadow-2xs" title="แจ้งส่งหมายแล้ว">
                 <i class="fa-solid fa-check-double text-[10px] text-emerald-600"></i> ส่งแล้ว
@@ -27550,7 +27624,54 @@ window.renderMobileRouteList = function() {
     `;
   }
 
+  const keepScroll = container.scrollTop;
   container.innerHTML = html;
+  // v2.8.0: คงตัวกรองค้นหาและตำแหน่งเลื่อนเดิมหลังวาดใหม่
+  if (typeof window.sltsApplyRouteSearch === 'function') window.sltsApplyRouteSearch();
+  if (keepScroll) container.scrollTop = keepScroll;
+};
+
+/**
+ * v2.8.0: ค้นหา/กรองรายการในแผนที่เส้นทางส่งหมาย (มือถือ) — เลขคดี ผู้รับ ที่อยู่ + ตัวกรอง "ยังไม่ส่ง" / "ไม่มีหมุด"
+ */
+window.sltsRouteSearch = window.sltsRouteSearch || { q: '', todo: false, nopin: false };
+window.sltsApplyRouteSearch = function() {
+  const box = document.getElementById('mobileMapRouteStopsList');
+  if (!box) return;
+  const f = window.sltsRouteSearch;
+  const terms = String(f.q || '').trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const cards = box.querySelectorAll('.slts-mstop');
+  let shown = 0;
+  cards.forEach((el) => {
+    const q = el.getAttribute('data-q') || '';
+    const ok = terms.every((t) => q.includes(t)) && (!f.todo || el.dataset.done !== '1') && (!f.nopin || el.dataset.pin !== '1');
+    el.style.display = ok ? '' : 'none';
+    if (ok) shown++;
+  });
+  const filtering = terms.length || f.todo || f.nopin;
+  // ซ่อนส่วนหัว/แถบอื่นในรายการระหว่างค้นหา ให้เห็นผลลัพธ์ทันที
+  box.querySelectorAll(':scope > div:not(.slts-mstop)').forEach((el) => { el.style.display = filtering ? 'none' : ''; });
+  const cnt = document.getElementById('mobileRouteSearchCount');
+  if (cnt) {
+    cnt.hidden = !filtering;
+    cnt.innerHTML = filtering ? (shown ? `พบ <b>${shown}</b> จาก ${cards.length} รายการ` : `<span style="color:#b45309">ไม่พบรายการที่ตรงกับ "${(typeof escapeHtml === 'function' ? escapeHtml(f.q || '') : f.q || '')}"</span>`) : '';
+  }
+  const inp = document.getElementById('mobileRouteSearchInput');
+  if (inp && inp.value !== (f.q || '')) inp.value = f.q || '';
+  const clr = document.getElementById('mobileRouteSearchClear'); if (clr) clr.style.visibility = f.q ? 'visible' : 'hidden';
+  document.querySelectorAll('.slts-route-search .chip').forEach((c) => c.classList.toggle('on', Boolean(f[c.dataset.f])));
+};
+window.sltsBindRouteSearch = function() {
+  const inp = document.getElementById('mobileRouteSearchInput');
+  if (!inp || inp.dataset.bound) return;
+  inp.dataset.bound = '1';
+  let t = null;
+  inp.addEventListener('input', () => { clearTimeout(t); t = setTimeout(() => { window.sltsRouteSearch.q = inp.value; window.sltsApplyRouteSearch(); const l = document.getElementById('mobileMapRouteStopsList'); if (l) l.scrollTop = 0; }, 120); });
+  inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); inp.blur(); } });
+  const clr = document.getElementById('mobileRouteSearchClear');
+  if (clr) clr.onclick = () => { window.sltsRouteSearch.q = ''; inp.value = ''; window.sltsApplyRouteSearch(); };
+  document.querySelectorAll('.slts-route-search .chip').forEach((c) => { c.onclick = () => { window.sltsRouteSearch[c.dataset.f] = !window.sltsRouteSearch[c.dataset.f]; window.sltsApplyRouteSearch(); }; });
+  window.sltsApplyRouteSearch();
 };
 
 /**

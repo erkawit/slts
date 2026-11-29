@@ -2,6 +2,14 @@
 
 สร้างอัตโนมัติจาก `version.json` ด้วย `npm run version:bump`
 
+## [2.8.0] - 2026-11-29
+### เพิ่ม
+- `js/slts-route-screen.js`: แผนที่เส้นทางแบบเต็มหน้าจอ (คงอยู่ใน DOM เปิดซ้ำไม่สร้างใหม่), `window.sltsHandleBack()` + `OnBackPressedCallback` ใน MainActivity
+- แคชเส้นทางถนน `slts_road_cache_v1`, จอดแผนที่ `sltsParkMobileMap`, ค้นหารายการ `sltsRouteSearch`
+- อัปโหลดด่วนแบบ bottom sheet `#sltsQuickUpload`, `readWatermark(..., {fast:true})`, `warmOcr()`, ฝัง/อ่านข้อมูลลายน้ำในไฟล์ JPEG (`embedMeta`/`readEmbeddedMeta`)
+### ปรับปรุง
+- `renderMobileRouteList` ข้ามการวาดซ้ำเมื่อข้อมูลไม่เปลี่ยน, คงตำแหน่งเลื่อน; ปุ่มอัปโหลดอีกครั้งเฉพาะ `captured_offline`
+
 ## [2.7.9] - 2026-11-29
 ### เพิ่ม
 - `sltsQuickStopUpload` (js/slts-issued-route.js): ปุ่มแนบภาพในรายการแผนที่เส้นทาง (มือถือ) → อัปโหลดโดยไม่ต้องกรอกข้อมูล, OCR ลายน้ำ + ช่องติ๊ก "ภาพมีลายน้ำแล้ว", ประทับลายน้ำเมื่อไม่มี, เข้าคิว `enqueueBackgroundUpload` เหมือนกล้อง

@@ -238,143 +238,154 @@
     return [t, ...add].filter(Boolean).join(' ').replace(/\s+/g, ' ').trim();
   }
 
-  window.sltsQuickStopUpload = async function (stopIndex) {
+  /**
+   * v2.8.0: แผ่นอัปโหลดซ้อนบนแผนที่ (ไม่ปิดแผนที่ → กลับมาไม่ต้องโหลดใหม่)
+   * แตะ "แนบภาพ" → เปิดคลังภาพทันที → ระบบอ่านลายน้ำ/พิกัด/วันที่เอง → แตะ "อัปโหลด"
+   * ไม่มีช่องบังคับกรอก (แก้ไขได้เมื่อต้องการ) · เลื่อนหลบแป้นพิมพ์
+   */
+  window.sltsQuickStopUpload = function (stopIndex) {
     const S = APP() || {};
     const stops = S.currentRouteStops || [];
     const stop = typeof stopIndex === 'number' ? stops[stopIndex] : stopIndex;
     if (!stop) return;
     const caseNumber = String(stop.caseNumber || '').trim();
     const locText = stopLocText(stop);
-    const st = { file: null, dataUrl: '', wm: null, token: 0 };
-    const nowLocal = toLocalInput(new Date());
-    if (typeof window.pauseCameraStream === 'function') window.pauseCameraStream();
-    const res = await Swal.fire({
-      title: '<span style="font-size:16px"><i class="fa-solid fa-image"></i> อัปโหลดภาพส่งหมาย</span>',
-      width: '96%',
-      customClass: { popup: 'rounded-2xl' },
-      html: `<div style="text-align:left;font-size:13px;line-height:1.55">
-        <div style="background:#f5f3ff;border:1px solid #ddd6fe;border-radius:12px;padding:8px 10px">
-          <div style="font-weight:800;color:#5b21b6">${esc(caseNumber || '-')}${stop.recipient ? ` <span style="font-weight:600;color:#6b7280">· ${esc(stop.recipient)}</span>` : ''}</div>
-          <div><i class="fa-solid fa-location-dot" style="color:#e11d48"></i> ${esc(locText || '-')}</div>
-          <div style="font-size:11px;color:#6b7280">ใช้ข้อมูลจากรายการนี้ — ไม่ต้องกรอกข้อมูล</div>
+    const st = { file: null, dataUrl: '', wm: null, coord: null, coordSrc: '', date: new Date(), dateSrc: 'เวลาปัจจุบัน', token: 0, busy: false, hasWm: false, wmTouched: false };
+    if (window.SLTS && SLTS.geo && SLTS.geo.warmOcr) SLTS.geo.warmOcr();
+
+    const old = document.getElementById('sltsQuickUpload'); if (old) old.remove();
+    const ov = document.createElement('div');
+    ov.id = 'sltsQuickUpload';
+    ov.className = 'slts-qu';
+    ov.innerHTML = `<div class="slts-qu-sheet" role="dialog" aria-label="อัปโหลดภาพส่งหมาย">
+      <div class="slts-qu-head"><b><i class="fa-solid fa-image"></i> อัปโหลดภาพส่งหมาย</b><button type="button" class="slts-qu-x" data-qu="close" aria-label="ปิด"><i class="fa-solid fa-xmark"></i></button></div>
+      <div class="slts-qu-body">
+        <div class="slts-qu-info"><div class="c">${esc(caseNumber || '-')}${stop.recipient ? ` <span>· ${esc(stop.recipient)}</span>` : ''}</div>
+          <div><i class="fa-solid fa-location-dot"></i> ${esc(locText || '-')}</div><div class="n">ข้อมูลคดีและที่ตั้งใช้จากรายการนี้ — ไม่ต้องกรอก</div></div>
+        <input type="file" accept="image/*" data-qu="file" hidden>
+        <button type="button" class="slts-qu-pick" data-qu="pick"><i class="fa-solid fa-images"></i> <span>เลือกภาพจากเครื่อง</span></button>
+        <div class="slts-qu-prev" hidden><img alt=""></div>
+        <div class="slts-qu-status" data-qu="status"></div>
+        <div class="slts-qu-sum" hidden>
+          <label class="slts-qu-wm"><input type="checkbox" data-qu="wm"> <span><b>ภาพมีลายน้ำแล้ว</b><small>ติ๊ก = ใช้ภาพตามเดิม · ไม่ติ๊ก = ระบบประทับลายน้ำให้</small></span></label>
+          <div class="slts-qu-row"><i class="fa-solid fa-location-crosshairs"></i> <span data-qu="coordTxt">-</span></div>
+          <div class="slts-qu-row"><i class="fa-regular fa-calendar"></i> <span data-qu="dateTxt">-</span></div>
+          <button type="button" class="slts-qu-edit" data-qu="edit"><i class="fa-solid fa-pen"></i> แก้ไขพิกัด / วันเวลา</button>
+          <div class="slts-qu-fields" hidden>
+            <label>พิกัด (lat, lng)<input data-qu="coord" inputmode="decimal" autocomplete="off" placeholder="17.4144, 102.7881"></label>
+            <label>วันเวลาส่งหมาย<input data-qu="date" type="datetime-local"></label>
+          </div>
         </div>
-        <label style="display:flex;align-items:center;justify-content:center;gap:8px;margin-top:10px;padding:12px;border:2px dashed #a78bfa;border-radius:12px;background:#faf5ff;color:#6d28d9;font-weight:800;cursor:pointer">
-          <i class="fa-solid fa-images"></i> <span id="qsPickText">เลือกภาพจากเครื่อง</span>
-          <input id="qsFile" type="file" accept="image/*" style="display:none">
-        </label>
-        <div id="qsPrevWrap" style="display:none;margin-top:8px;background:#0f172a;border-radius:10px"><img id="qsPrev" style="display:block;margin:0 auto;max-height:200px;max-width:100%;border-radius:8px" alt=""></div>
-        <div id="qsStatus" style="margin-top:6px;font-size:12px;color:#6b7280">ระบบจะตรวจลายน้ำบนภาพ แล้วอ่านพิกัดและวันที่ให้เอง</div>
-        <label style="display:flex;gap:8px;align-items:flex-start;margin-top:8px;padding:8px 10px;border:1px solid #e5e7eb;border-radius:10px">
-          <input type="checkbox" id="qsWm" style="width:18px;height:18px;margin-top:1px">
-          <span><b>ภาพมีลายน้ำแล้ว</b><br><span style="font-size:11px;color:#6b7280">ติ๊ก = ใช้ภาพตามเดิมและพิกัดจากลายน้ำ · ไม่ติ๊ก = ระบบประทับลายน้ำให้</span></span>
-        </label>
-        <div style="display:grid;grid-template-columns:1fr;gap:6px;margin-top:8px">
-          <div><div style="font-weight:700;font-size:12px">พิกัด <span id="qsCoordSrc" style="font-weight:400;color:#6b7280"></span></div>
-            <input id="qsCoord" class="swal2-input" style="margin:2px 0 0;width:100%;height:38px;font-size:14px" placeholder="lat, lng" inputmode="decimal"></div>
-          <div><div style="font-weight:700;font-size:12px">วันเวลาส่งหมาย <span id="qsDateSrc" style="font-weight:400;color:#6b7280"></span></div>
-            <input id="qsDate" type="datetime-local" class="swal2-input" style="margin:2px 0 0;width:100%;height:38px;font-size:14px" value="${nowLocal}" max="${nowLocal}"></div>
-        </div></div>`,
-      showCancelButton: true,
-      confirmButtonText: '<i class="fa-solid fa-cloud-arrow-up"></i> อัปโหลด',
-      cancelButtonText: 'ยกเลิก',
-      confirmButtonColor: '#7c3aed',
-      didOpen: (pop) => {
-        const q = (id) => pop.querySelector('#' + id);
-        const setCoord = (c, src, force) => {
-          if (!c || (q('qsCoord').dataset.touched && !force)) return;
-          q('qsCoord').value = fmt(c); q('qsCoordSrc').textContent = src ? `(${src})` : '';
+      </div>
+      <div class="slts-qu-foot"><button type="button" class="slts-qu-btn" data-qu="close">ยกเลิก</button><button type="button" class="slts-qu-btn primary" data-qu="go" disabled><i class="fa-solid fa-cloud-arrow-up"></i> อัปโหลด</button></div>
+    </div>`;
+    document.body.appendChild(ov);
+    const $q = (k) => ov.querySelector(`[data-qu="${k}"]`);
+    const fileIn = $q('file');
+
+    // ---- หลบแป้นพิมพ์: ความสูงแผ่น = พื้นที่ที่มองเห็นจริง และเลื่อนช่องที่พิมพ์มากลางจอ ----
+    const vv = window.visualViewport;
+    const fit = () => { const h = vv ? vv.height : window.innerHeight; ov.style.height = h + 'px'; ov.style.top = (vv ? vv.offsetTop : 0) + 'px'; };
+    fit();
+    if (vv) { vv.addEventListener('resize', fit); vv.addEventListener('scroll', fit); }
+    ov.addEventListener('focusin', (e) => { if (/INPUT|TEXTAREA/.test(e.target.tagName) && e.target.type !== 'checkbox') setTimeout(() => { try { e.target.scrollIntoView({ block: 'center', behavior: 'smooth' }); } catch (_) {} }, 300); });
+    const close = () => { if (vv) { vv.removeEventListener('resize', fit); vv.removeEventListener('scroll', fit); } ov.remove(); };
+
+    const showSummary = () => {
+      $q('coordTxt').innerHTML = st.coord ? `${st.coord.lat.toFixed(6)}, ${st.coord.lng.toFixed(6)} <small>(${esc(st.coordSrc)})</small>` : '<span style="color:#b45309">ไม่มีพิกัด — บันทึกภาพได้ แต่จะไม่มีพิกัด</span>';
+      $q('dateTxt').innerHTML = `${esc(window.WatermarkEngine && WatermarkEngine.formatThaiDateTime ? WatermarkEngine.formatThaiDateTime(st.date) : st.date.toLocaleString('th-TH'))} <small>(${esc(st.dateSrc)})</small>`;
+      $q('coord').value = st.coord ? fmt(st.coord) : '';
+      $q('date').value = toLocalInput(st.date); $q('date').max = toLocalInput(new Date());
+      $q('wm').checked = st.hasWm;
+    };
+    const setCoord = (c, src) => { if (c && Number(c.lat) && Number(c.lng)) { st.coord = { lat: Number(c.lat), lng: Number(c.lng) }; st.coordSrc = src; return true; } return false; };
+
+    $q('pick').onclick = () => fileIn.click();
+    ov.querySelectorAll('[data-qu="close"]').forEach((b) => { b.onclick = close; });
+    $q('edit').onclick = () => { const f = ov.querySelector('.slts-qu-fields'); f.hidden = !f.hidden; if (!f.hidden) setTimeout(() => $q('coord').focus(), 50); };
+    $q('wm').onchange = () => { st.wmTouched = true; st.hasWm = $q('wm').checked; if (st.hasWm && st.wm) setCoord(st.wm, 'จากลายน้ำบนภาพ'); showSummary(); };
+    $q('coord').oninput = () => { const c = parseCoord($q('coord').value); if (c) { st.coord = c; st.coordSrc = 'แก้ไขเอง'; } else if (!$q('coord').value.trim()) { st.coord = null; } $q('coordTxt').innerHTML = st.coord ? `${fmt(st.coord)} <small>(แก้ไขเอง)</small>` : 'ไม่มีพิกัด'; };
+    $q('date').oninput = () => { const d = new Date($q('date').value); if (!isNaN(d)) { st.date = d; st.dateSrc = 'แก้ไขเอง'; } };
+
+    fileIn.onchange = async () => {
+      const f = fileIn.files && fileIn.files[0]; if (!f) return;
+      const tk = ++st.token; st.file = f; st.wm = null; st.coord = null; st.wmTouched = false;
+      $q('go').disabled = true;
+      $q('pick').querySelector('span').textContent = 'เลือกภาพใหม่';
+      try { st.dataUrl = await fileToDataUrl(f); } catch (_) { st.dataUrl = ''; }
+      if (tk !== st.token) return;
+      const pv = ov.querySelector('.slts-qu-prev'); pv.hidden = !st.dataUrl; pv.querySelector('img').src = st.dataUrl;
+      const geo = window.SLTS && SLTS.geo;
+      // ค่าเริ่มต้นทันที (ไม่ต้องรอ OCR): GPS ในไฟล์ → หมุดของรายการ → ตำแหน่งเครื่อง ; วันที่จากข้อมูลภาพ/ไฟล์
+      const exif = geo && geo.readExif ? await geo.readExif(f).catch(() => null) : null;
+      if (tk !== st.token) return;
+      setCoord(exif, 'GPS ในไฟล์ภาพ') || (isPin(stop) && setCoord(stop, stop.matchType === 'near' ? 'หมุดใกล้เคียงของรายการ' : 'หมุดของรายการ')) || (S.lat && S.lng && setCoord({ lat: S.lat, lng: S.lng }, 'ตำแหน่งเครื่อง'));
+      const pd = geo && geo.readPhotoDate ? await geo.readPhotoDate(f, null, { ocr: false }).catch(() => null) : null;
+      if (pd && pd.date) { st.date = pd.date; st.dateSrc = pd.source === 'exif' ? 'จากข้อมูลภาพ' : 'วันที่ของไฟล์'; }
+      st.hasWm = false; showSummary(); ov.querySelector('.slts-qu-sum').hidden = false;
+      $q('go').disabled = false; // อัปโหลดได้ทันที ไม่ต้องรอผลอ่านลายน้ำ
+      $q('status').innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> กำลังอ่านลายน้ำบนภาพ… (อัปโหลดได้เลยถ้าไม่ต้องการรอ)';
+      let wm = null;
+      const t0 = Date.now();
+      try { wm = geo && geo.readWatermark ? await geo.readWatermark(st.dataUrl, null, { fast: true }) : null; } catch (_) { wm = null; }
+      if (tk !== st.token || !ov.isConnected) return;
+      st.wm = wm && Number(wm.lat) && Number(wm.lng) ? wm : null;
+      if (!st.wmTouched) st.hasWm = Boolean(st.wm);
+      if (st.wm && st.hasWm) { setCoord(st.wm, 'จากลายน้ำบนภาพ'); if (st.wm.date) { st.date = st.wm.date; st.dateSrc = 'จากลายน้ำบนภาพ'; } }
+      const sec = ((Date.now() - t0) / 1000).toFixed(1);
+      $q('status').innerHTML = st.wm
+        ? `<span class="ok"><i class="fa-solid fa-circle-check"></i> พบลายน้ำบนภาพ</span> — ใช้พิกัดจากลายน้ำ และใช้ภาพตามเดิม <small>(${sec} วินาที)</small>`
+        : `<span class="warn"><i class="fa-solid fa-circle-info"></i> ไม่พบลายน้ำบนภาพ</span> — ${st.coord ? 'ระบบจะประทับลายน้ำให้' : 'บันทึกภาพตามเดิม (ไม่มีพิกัด)'} <small>(${sec} วินาที)</small>`;
+      showSummary();
+    };
+
+    $q('go').onclick = async () => {
+      if (st.busy || !st.file || !st.dataUrl) return;
+      st.busy = true; $q('go').disabled = true; $q('go').innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> กำลังเตรียมภาพ…';
+      try {
+        const u = S.currentUser || {};
+        const dateTime = window.WatermarkEngine && WatermarkEngine.formatThaiDateTime ? WatermarkEngine.formatThaiDateTime(st.date) : st.date.toLocaleString('th-TH');
+        const fc = (x) => (typeof window.formatFullCoordinateString === 'function' ? window.formatFullCoordinateString(x, 6) : Number(x).toFixed(6));
+        const payloadData = {
+          caseNumber,
+          courtType: stop.courtType || S.selectedCourtCategory || 'ศาลจังหวัด',
+          province: String(stop.province || S.selectedProvince || 'อุดรธานี').replace(/^จ(\.|ังหวัด)\s*/, ''),
+          district: stop.district || '', subdistrict: stop.subdistrict || '',
+          locationType: stop.locationType || 'หมายบ้าน', locationText: locText,
+          lat: st.coord ? fc(st.coord.lat) : '', lng: st.coord ? fc(st.coord.lng) : '',
+          heading: 0, dateTime,
+          uploader: u.username || '', uploadedBy: u.username || '', user_id: u.username || '', uploaderRole: u.role || 'user',
         };
-        // ค่าเริ่มต้น: หมุดของรายการ → ตำแหน่งเครื่อง
-        if (isPin(stop)) setCoord(stop, stop.matchType === 'near' ? 'หมุดใกล้เคียงของรายการ — ตรวจสอบ' : 'หมุดของรายการ');
-        else if (S.lat && S.lng) setCoord({ lat: S.lat, lng: S.lng }, 'ตำแหน่งปัจจุบันของเครื่อง');
-        q('qsCoord').oninput = () => { q('qsCoord').dataset.touched = '1'; q('qsCoordSrc').textContent = '(แก้ไขเอง)'; };
-        q('qsDate').oninput = () => { q('qsDate').dataset.touched = '1'; q('qsDateSrc').textContent = '(แก้ไขเอง)'; };
-        q('qsWm').onchange = () => { q('qsWm').dataset.touched = '1'; if (q('qsWm').checked && st.wm) setCoord(st.wm, 'จากลายน้ำบนภาพ', true); };
-        q('qsFile').onchange = async () => {
-          const f = q('qsFile').files && q('qsFile').files[0]; if (!f) return;
-          const tk = ++st.token; st.file = f; st.wm = null;
-          q('qsPickText').textContent = f.name.length > 28 ? f.name.slice(0, 25) + '…' : f.name;
-          try { st.dataUrl = await fileToDataUrl(f); } catch (_) { st.dataUrl = ''; }
-          if (tk !== st.token) return;
-          q('qsPrev').src = st.dataUrl; q('qsPrevWrap').style.display = st.dataUrl ? '' : 'none';
-          const geo = window.SLTS && SLTS.geo;
-          q('qsStatus').innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> กำลังตรวจลายน้ำบนภาพ…';
-          const exif = geo && geo.readExif ? await geo.readExif(f).catch(() => null) : null;
-          if (tk !== st.token) return;
-          if (exif && Number(exif.lat)) setCoord(exif, 'GPS ในไฟล์ภาพ');
-          (geo && geo.readPhotoDate ? geo.readPhotoDate(f, st.dataUrl).catch(() => null) : Promise.resolve(null)).then((r) => {
-            if (tk !== st.token || q('qsDate').dataset.touched) return;
-            if (r && r.date) { q('qsDate').value = toLocalInput(r.date); q('qsDateSrc').textContent = r.source === 'exif' ? '(จากข้อมูลภาพ)' : r.source === 'ocr' ? '(อ่านจากภาพ — ตรวจสอบ)' : '(วันที่ไฟล์ — ตรวจสอบ)'; }
-          });
-          let wm = null;
-          try { wm = geo && geo.readWatermark ? await geo.readWatermark(st.dataUrl) : null; } catch (_) { wm = null; }
-          if (tk !== st.token) return;
-          st.wm = wm && Number(wm.lat) && Number(wm.lng) ? wm : null;
-          if (!q('qsWm').dataset.touched) q('qsWm').checked = Boolean(st.wm);
-          if (st.wm) {
-            setCoord(st.wm, 'จากลายน้ำบนภาพ', true);
-            q('qsStatus').innerHTML = `<span style="color:#166534;font-weight:800"><i class="fa-solid fa-circle-check"></i> พบลายน้ำบนภาพ</span> — อ่านพิกัด ${Number(st.wm.lat).toFixed(4)}, ${Number(st.wm.lng).toFixed(4)} · ใช้ภาพตามเดิม`;
-          } else {
-            q('qsStatus').innerHTML = `<span style="color:#b45309;font-weight:800"><i class="fa-solid fa-triangle-exclamation"></i> ไม่พบลายน้ำบนภาพ</span> — ระบบจะประทับลายน้ำให้${q('qsCoord').value ? '' : ' (ใส่พิกัดก่อน)'}`;
-          }
-        };
-      },
-      preConfirm: () => {
-        const pop = Swal.getPopup(); const q = (id) => pop.querySelector('#' + id);
-        if (!st.file || !st.dataUrl) { Swal.showValidationMessage('กรุณาเลือกภาพส่งหมาย'); return false; }
-        const raw = q('qsCoord').value.trim(); const c = raw ? parseCoord(raw) : null;
-        if (raw && !c) { Swal.showValidationMessage('พิกัดไม่ถูกต้อง (ตัวอย่าง 17.4144, 102.7881)'); return false; }
-        const hasWm = q('qsWm').checked;
-        if (!hasWm && !c) { Swal.showValidationMessage('ไม่มีลายน้ำบนภาพ — กรุณาใส่พิกัดเพื่อประทับลายน้ำ'); return false; }
-        const d = q('qsDate').value ? new Date(q('qsDate').value) : new Date();
-        if (isNaN(d) || d.getTime() > Date.now() + 864e5) { Swal.showValidationMessage('วันเวลาส่งหมายไม่ถูกต้อง'); return false; }
-        return { coord: c, hasWm, date: d };
-      },
-    });
-    const resume = () => { if (typeof window.resumeCameraStream === 'function') window.resumeCameraStream(); };
-    if (!res.isConfirmed) { if (typeof window.showMobileRouteMapModal === 'function') window.showMobileRouteMapModal(); else resume(); return; }
-    const v = res.value;
-    Swal.fire({ title: 'กำลังเตรียมภาพ…', allowOutsideClick: false, didOpen: () => Swal.showLoading() });
-    try {
-      const u = S.currentUser || {};
-      const dateTime = window.WatermarkEngine && WatermarkEngine.formatThaiDateTime ? WatermarkEngine.formatThaiDateTime(v.date) : v.date.toLocaleString('th-TH');
-      const fc = (x) => (typeof window.formatFullCoordinateString === 'function' ? window.formatFullCoordinateString(x, 6) : Number(x).toFixed(6));
-      const payloadData = {
-        caseNumber,
-        courtType: stop.courtType || S.selectedCourtCategory || 'ศาลจังหวัด',
-        province: String(stop.province || S.selectedProvince || 'อุดรธานี').replace(/^จ(\.|ังหวัด)\s*/, ''),
-        district: stop.district || '', subdistrict: stop.subdistrict || '',
-        locationType: stop.locationType || 'หมายบ้าน', locationText: locText,
-        lat: v.coord ? fc(v.coord.lat) : '', lng: v.coord ? fc(v.coord.lng) : '',
-        heading: 0, dateTime,
-        uploader: u.username || '', uploadedBy: u.username || '', user_id: u.username || '', uploaderRole: u.role || 'user',
-      };
-      let dataUrl = st.dataUrl;
-      if (!v.hasWm && v.coord && window.WatermarkEngine) {
-        const img = await loadImg(st.dataUrl);
-        const r = await WatermarkEngine.renderWatermark(img, payloadData);
-        if (r && r.dataUrl) dataUrl = r.dataUrl;
+        let dataUrl = st.dataUrl;
+        if (!st.hasWm && st.coord && window.WatermarkEngine) {
+          const img = await loadImg(st.dataUrl);
+          const r = await WatermarkEngine.renderWatermark(img, payloadData);
+          if (r && r.dataUrl) dataUrl = r.dataUrl;
+        }
+        const small = typeof window.compressImageToMax1MB === 'function' ? await window.compressImageToMax1MB(dataUrl) : dataUrl;
+        const id = 'up_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8);
+        const fileName = (caseNumber || 'summons').replace(/\//g, '-') + '.jpg';
+        const uploadPayload = Object.assign({ action: 'upload_image' }, payloadData, { clientUploadId: id, fileName, imageBase64: small, isManualUpload: true });
+        const enq = typeof window.enqueueBackgroundUpload === 'function' ? window.enqueueBackgroundUpload : null;
+        if (!enq) throw new Error('ไม่พบคิวอัปโหลด');
+        const idx = typeof stopIndex === 'number' ? stopIndex : null;
+        const enqueued = enq({ id, caseNumber, originalCaseNumber: caseNumber, routeStopIndex: idx, stopId: stop.id, capturedPhotoUrl: small, courtType: payloadData.courtType, locationText: locText, fileName, payload: uploadPayload, isManualUpload: true });
+        if (typeof window.setRouteStopDeliveryStatus === 'function') {
+          window.setRouteStopDeliveryStatus(caseNumber, 'captured_offline', { capturedAt: new Date().toISOString(), capturedPhotoUrl: small, originalCaseNumber: caseNumber, routeStopIndex: idx, locationText: locText, id: stop.id });
+        }
+        if (typeof window.setLastPhotoThumb === 'function') { try { window.setLastPhotoThumb(small, { caseNumber, id }); } catch (_) {} }
+        if (enqueued && navigator.onLine && typeof window.processBackgroundQueue === 'function') window.processBackgroundQueue();
+        close();
+        // แผนที่ยังเปิดอยู่ → วาดรายการใหม่ในที่เดิม (ไม่ต้องเปิดแผนที่ใหม่)
+        if (document.getElementById('mobileMapRouteStopsList') && typeof window.renderMobileRouteList === 'function') { try { window.renderMobileRouteList(); } catch (_) {} }
+        if (window.Swal && Swal.mixin) Swal.mixin({ toast: true, position: 'top', timer: 2800, showConfirmButton: false, customClass: { container: 'slts-qu-toast' } }).fire({ icon: 'success', title: navigator.onLine ? `กำลังอัปโหลดภาพ ${caseNumber}` : `เก็บภาพ ${caseNumber} ไว้ในเครื่อง — ส่งเมื่อมีสัญญาณ` });
+      } catch (e) {
+        st.busy = false; $q('go').disabled = false; $q('go').innerHTML = '<i class="fa-solid fa-cloud-arrow-up"></i> อัปโหลด';
+        $q('status').innerHTML = `<span class="err"><i class="fa-solid fa-triangle-exclamation"></i> อัปโหลดไม่สำเร็จ: ${esc((e && e.message) || e)}</span>`;
       }
-      const small = typeof window.compressImageToMax1MB === 'function' ? await window.compressImageToMax1MB(dataUrl) : dataUrl;
-      const id = 'up_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8);
-      const fileName = (caseNumber || 'summons').replace(/\//g, '-') + '.jpg';
-      const uploadPayload = Object.assign({ action: 'upload_image' }, payloadData, { clientUploadId: id, fileName, imageBase64: small, isManualUpload: true });
-      const enq = typeof window.enqueueBackgroundUpload === 'function' ? window.enqueueBackgroundUpload : (typeof enqueueBackgroundUpload === 'function' ? enqueueBackgroundUpload : null);
-      if (!enq) throw new Error('ไม่พบคิวอัปโหลด');
-      const enqueued = enq({ id, caseNumber, originalCaseNumber: caseNumber, routeStopIndex: typeof stopIndex === 'number' ? stopIndex : null, stopId: stop.id,
-        capturedPhotoUrl: small, courtType: payloadData.courtType, locationText: locText, fileName, payload: uploadPayload, isManualUpload: true });
-      if (typeof window.setRouteStopDeliveryStatus === 'function') {
-        window.setRouteStopDeliveryStatus(caseNumber, 'captured_offline', { capturedAt: new Date().toISOString(), capturedPhotoUrl: small, originalCaseNumber: caseNumber,
-          routeStopIndex: typeof stopIndex === 'number' ? stopIndex : null, locationText: locText, id: stop.id });
-      }
-      if (typeof window.setLastPhotoThumb === 'function') { try { window.setLastPhotoThumb(small, { caseNumber, id }); } catch (_) {} }
-      if (enqueued && navigator.onLine && typeof window.processBackgroundQueue === 'function') window.processBackgroundQueue();
-      Swal.close();
-      if (typeof window.showMobileRouteMapModal === 'function') window.showMobileRouteMapModal();
-      setTimeout(() => Swal.fire && Swal.mixin && Swal.mixin({ toast: true, position: 'top', timer: 3000, showConfirmButton: false }).fire({ icon: 'success', title: navigator.onLine ? `กำลังอัปโหลดภาพ ${caseNumber}` : `บันทึกภาพ ${caseNumber} ไว้ในเครื่อง — จะอัปโหลดเมื่อมีสัญญาณ` }), 400);
-    } catch (e) {
-      Swal.fire({ icon: 'error', title: 'อัปโหลดไม่สำเร็จ', text: (e && e.message) || String(e) });
-    }
+    };
+    // เปิดคลังภาพทันที (อยู่ในจังหวะที่ผู้ใช้แตะปุ่ม)
+    try { fileIn.click(); } catch (_) {}
   };
 
   // ปุ่ม "แนบภาพ" ในรายการแผนที่เส้นทาง → อัปโหลดแบบไม่ต้องกรอกข้อมูล

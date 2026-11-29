@@ -5,6 +5,7 @@ import android.content.pm.PackageManager;
 import android.os.Build;
 import android.webkit.WebView;
 
+import androidx.activity.OnBackPressedCallback;
 import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
 import android.os.Bundle;
@@ -53,6 +54,29 @@ public class MainActivity extends BridgeActivity {
         hideSystemBars();
         enableHardwareCameraInWebView();
         requestCoreRuntimePermissions();
+        registerBackHandler();
+    }
+
+    /**
+     * v2.8.0: ปุ่มย้อนกลับของเครื่อง → ให้หน้าเว็บปิดหน้าต่าง/หน้าเต็มจอทีละชั้นก่อน (window.sltsHandleBack)
+     * ถ้าไม่มีอะไรให้ย้อนแล้ว จึงทำงานแบบปกติของระบบ (ออกจากแอป) — เดิมกดย้อนกลับแล้วแอปปิดทันที
+     */
+    private void registerBackHandler() {
+        getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
+            @Override
+            public void handleOnBackPressed() {
+                WebView wv = getBridge() != null ? getBridge().getWebView() : null;
+                if (wv == null) { fallback(); return; }
+                wv.evaluateJavascript("(function(){try{return (window.sltsHandleBack&&window.sltsHandleBack())?'1':'0'}catch(e){return '0'}})()", value -> {
+                    if (value == null || !value.contains("1")) fallback();
+                });
+            }
+            private void fallback() {
+                setEnabled(false);
+                getOnBackPressedDispatcher().onBackPressed();
+                setEnabled(true);
+            }
+        });
     }
 
     /**

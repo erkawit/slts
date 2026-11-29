@@ -122,7 +122,7 @@
     workerIdle = setTimeout(async () => {
       const p = workerPromise; workerPromise = null;
       try { const w = p && await p; if (w) await w.terminate(); } catch (_) {}
-    }, 90000);
+    }, 300000);
   }
   async function getWorker() {
     if (typeof window.Tesseract === 'undefined') throw new Error('OCR ไม่พร้อม');
@@ -227,32 +227,101 @@
     return null;
   }
 
-  async function readWatermark(dataUrl, onProgress) {
+  /**
+   * อ่านลายน้ำบนภาพ → { lat, lng, date?, source:'watermark', raw } | null
+   * opts.fast (v2.8.0): อ่านเฉพาะกรอบลายน้ำมุมขวาล่าง แล้วครึ่งล่าง ที่ความกว้าง 1100px (ไม่อ่านทั้งภาพ) — เร็วขึ้นราว 2–3 เท่า
+   * วันที่บนลายน้ำ (ถ้ามี) คืนใน .date ไม่ต้อง OCR ซ้ำเพื่อหาวันที่
+   */
+  // ---------------------------------------------------------------
+  // v2.8.0: ข้อมูลลายน้ำฝังในไฟล์ภาพ (JPEG COM segment "SLTS:") — ภาพจากกล้องของแอปอ่านได้ทันที ไม่ต้อง OCR
+  // ---------------------------------------------------------------
+  /** ฝังข้อมูล { lat, lng, dt, case, loc } ลงในภาพ JPEG (data URL) — คืน data URL ใหม่ (ไม่สำเร็จคืนของเดิม) */
+  function embedMeta(dataUrl, meta) {
+    try {
+      const m = /^data:image\/jpeg;base64,(.*)$/.exec(String(dataUrl || ''));
+      if (!m || !meta) return dataUrl;
+      const bin = atob(m[1]);
+      if (bin.charCodeAt(0) !== 0xFF || bin.charCodeAt(1) !== 0xD8) return dataUrl;
+      const payload = 'SLTS:' + encodeURIComponent(JSON.stringify(Object.assign({ v: 1 }, meta)));
+      const len = payload.length + 2;
+      if (len > 65000) return dataUrl;
+      const seg = '\xFF\xFE' + String.fromCharCode(len >> 8, len & 255) + payload;
+      return 'data:image/jpeg;base64,' + btoa(bin.slice(0, 2) + seg + bin.slice(2));
+    } catch (_) { return dataUrl; }
+  }
+  /** อ่านข้อมูลที่ฝังไว้จาก File/Blob หรือ data URL → { lat, lng, dt, ... } | null */
+  async function readEmbeddedMeta(src) {
+    try {
+      let bytes;
+      if (typeof src === 'string') {
+        const b64 = (src.split(',')[1] || '').slice(0, 87380);
+        const bin = atob(b64.slice(0, b64.length - (b64.length % 4)));
+        bytes = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      } else if (src && src.slice) {
+        bytes = new Uint8Array(await src.slice(0, 65536).arrayBuffer());
+      } else return null;
+      if (bytes[0] !== 0xFF || bytes[1] !== 0xD8) return null;
+      let i = 2;
+      while (i + 4 < bytes.length && bytes[i] === 0xFF) {
+        const marker = bytes[i + 1];
+        if (marker === 0xDA || marker === 0xD9) break;
+        const segLen = (bytes[i + 2] << 8) | bytes[i + 3];
+        if (marker === 0xFE && segLen > 7) {
+          let t = ''; const end = Math.min(bytes.length, i + 2 + segLen);
+          for (let k = i + 4; k < end; k++) t += String.fromCharCode(bytes[k]);
+          if (t.startsWith('SLTS:')) {
+            const o = JSON.parse(decodeURIComponent(t.slice(5)));
+            if (o && Number(o.lat) && Number(o.lng)) return o;
+          }
+        }
+        i += 2 + segLen;
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  async function readWatermark(dataUrl, onProgress, opts) {
+    opts = opts || {};
+    // ภาพจากกล้องของแอป: ข้อมูลฝังในไฟล์ → อ่านได้ทันที (ไม่ต้อง OCR)
+    const emb = dataUrl ? await readEmbeddedMeta(dataUrl) : null;
+    if (emb) return { lat: Number(emb.lat), lng: Number(emb.lng), date: emb.dt ? new Date(emb.dt) : null, source: 'watermark', embedded: true, raw: '' };
     if (typeof window.Tesseract === 'undefined' || !dataUrl) return null;
     if (!navigator.onLine && !localStorage.getItem('slts_ocr_ready')) return null; // ครั้งแรกต้องดาวน์โหลดตัวอ่านภาษา
     const img = await loadImage(dataUrl);
     const landscape = (img.naturalWidth || img.width) > (img.naturalHeight || img.height);
     // [fx, fy, fw, fh] — กล่องข้อมูลลายน้ำ SLTS อยู่มุมขวาล่าง; แล้วค่อยขยายเป็นครึ่งล่าง และทั้งภาพ
-    const regions = [
+    const regions = opts.fast ? [
+      landscape ? [0.4, 0.55, 0.6, 0.45] : [0.3, 0.68, 0.7, 0.32],
+      [0, 0.5, 1, 0.5],
+    ] : [
       landscape ? [0.22, 0.45, 0.78, 0.55] : [0.24, 0.55, 0.76, 0.45],
       [0, 0.5, 1, 0.5],
       [0, 0, 1, 0.45],
     ];
+    const width = opts.fast ? 1100 : 1600;
     const worker = await getWorker();
+    const texts = [];
     for (let i = 0; i < regions.length; i++) {
       if (onProgress) onProgress(i + 1, regions.length);
       const [fx, fy, fw, fh] = regions[i];
-      const canvas = prepareCrop(img, fx, fy, fw, fh, 1600);
+      const canvas = prepareCrop(img, fx, fy, fw, fh, width);
       const { data } = await worker.recognize(canvas);
       try { localStorage.setItem('slts_ocr_ready', '1'); } catch (_) {}
-      if (i > 0) { const k = ocrKey(dataUrl); ocrCache.set(k, (ocrCache.get(k) || []).concat((data && data.text) || '')); }
-      const found = parseWatermarkText(data && data.text);
-      if (found) return { ...found, source: 'watermark', raw: (data.text || '').slice(0, 300) };
+      const text = (data && data.text) || '';
+      texts.push(text);
+      if (i > 0) { const k = ocrKey(dataUrl); ocrCache.set(k, (ocrCache.get(k) || []).concat(text)); }
+      const found = parseWatermarkText(text);
+      if (found) return { ...found, date: parseDateText(texts.join(' ')) || null, source: 'watermark', raw: text.slice(0, 300) };
     }
     return null;
   }
+  /** เตรียมตัวอ่าน OCR ล่วงหน้า (โหลดภาษา/เครื่องมือครั้งแรก) — เรียกตอนเปิดแผนที่/หน้าต่างอัปโหลด */
+  function warmOcr() { if (typeof window.Tesseract === 'undefined') return; if (!navigator.onLine && !localStorage.getItem('slts_ocr_ready')) return; getWorker().then(() => { try { localStorage.setItem('slts_ocr_ready', '1'); } catch (_) {} }).catch(() => {}); }
 
   SLTS.geo = {
+    warmOcr,
+    embedMeta,
+    readEmbeddedMeta,
     parseWatermarkText,
     parseDateText,
     readExifDate,
