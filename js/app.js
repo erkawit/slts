@@ -27658,7 +27658,7 @@ window.sltsApplyRouteSearch = function() {
   }
   const inp = document.getElementById('mobileRouteSearchInput');
   if (inp && inp.value !== (f.q || '')) inp.value = f.q || '';
-  const clr = document.getElementById('mobileRouteSearchClear'); if (clr) clr.style.visibility = f.q ? 'visible' : 'hidden';
+  const clr = document.getElementById('mobileRouteSearchClear'); if (clr) clr.style.visibility = f.q ? '' : 'hidden';
   document.querySelectorAll('.slts-route-search .chip').forEach((c) => c.classList.toggle('on', Boolean(f[c.dataset.f])));
 };
 window.sltsBindRouteSearch = function() {

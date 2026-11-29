@@ -17,13 +17,18 @@
   let listDirty = true;
   let lastListSig = '';
   let histPushed = false;
+  let warming = false;   // v2.8.1: เตรียมหน้าไว้ล่วงหน้า (ซ่อนแบบ visibility) — กดเปิดแล้วขึ้นทันที
+  let idleTimer = 0;
+  const canRender = () => visible || warming;
+  const ric = window.requestIdleCallback ? (fn) => window.requestIdleCallback(fn, { timeout: 2500 }) : (fn) => setTimeout(fn, 400);
 
   function buildScreen() {
     if (screen) return screen;
     screen = document.createElement('div');
     screen.id = 'sltsRouteScreen';
-    screen.className = 'slts-rs';
-    screen.hidden = true;
+    screen.className = 'slts-rs slts-rs-off';
+    screen.inert = true;
+    screen.setAttribute('aria-hidden', 'true');
     screen.setAttribute('role', 'dialog');
     screen.setAttribute('aria-label', 'แผนที่เส้นทางส่งหมาย');
     screen.innerHTML = `
@@ -97,7 +102,7 @@
   const origRender = window.renderMobileRouteList;
   if (typeof origRender === 'function') {
     window.renderMobileRouteList = function (opts) {
-      if (screen && !visible) { listDirty = true; return; }
+      if (screen && !canRender()) { listDirty = true; scheduleIdleRender(); return; }
       const box = document.getElementById('mobileMapRouteStopsList');
       const sig = listSig();
       if (box && !(opts && opts.force) && !listDirty && sig === lastListSig && box.childElementCount) { updateHeader(); return; }
@@ -110,10 +115,55 @@
   const origInitMap = window.initMobileModalMapInstance;
   if (typeof origInitMap === 'function') {
     window.initMobileModalMapInstance = function () {
-      if (screen && !visible) return;
+      if (screen && !canRender()) { mapDirty = true; scheduleIdleRender(); return; }
+      mapDirty = false;
       return origInitMap.apply(this, arguments);
     };
   }
+
+  let mapDirty = true;
+  /** ข้อมูลเปลี่ยนขณะซ่อน → วาดใหม่ตอนเครื่องว่าง (เปิดครั้งถัดไปไม่ต้องรอ) */
+  function scheduleIdleRender() {
+    if (!screen || visible || idleTimer) return;
+    idleTimer = setTimeout(() => ric(() => {
+      idleTimer = 0;
+      if (visible || !screen) return;
+      warming = true;
+      try { if (listDirty) window.renderMobileRouteList(); if (mapDirty) window.initMobileModalMapInstance(); } catch (e) { console.warn('[RouteScreen] idle render', e); }
+      warming = false;
+    }), 1200);
+  }
+
+  /** เตรียมหน้าแผนที่ล่วงหน้าหลังเข้าสู่ระบบ (มือถือเท่านั้น) */
+  function prewarm() {
+    const S = APP();
+    if (visible || !S || !S.currentUser || !S.currentUser.role || S.currentUser.role === 'guest') return false;
+    buildScreen();
+    warming = true;
+    try {
+      refresh(false);
+      if (typeof window.sltsBindRouteSearch === 'function') window.sltsBindRouteSearch();
+    } catch (e) { console.warn('[RouteScreen] prewarm', e); }
+    warming = false;
+    if (typeof window.sltsEnsureMobileIssuedRoute === 'function') {
+      window.sltsEnsureMobileIssuedRoute({}).then((changed) => { if (changed) { listDirty = true; mapDirty = true; if (visible) refresh(true); else scheduleIdleRender(); } }).catch(() => {});
+    }
+    return true;
+  }
+  (function autoPrewarm() {
+    const mobile = () => isNative() || window.matchMedia('(max-width: 768px)').matches;
+    let tries = 0;
+    const tick = () => {
+      if (screen || ++tries > 40) return;
+      if (!mobile()) return setTimeout(tick, 3000);
+      const S = APP();
+      const ready = S && S.currentUser && S.currentUser.role && S.currentUser.role !== 'guest' && Array.isArray(S.allSheetRows) && S.allSheetRows.length;
+      if (!ready) return setTimeout(tick, 1500);
+      ric(() => { if (!screen) prewarm(); });
+    };
+    if (document.readyState === 'complete') setTimeout(tick, 2000); else window.addEventListener('load', () => setTimeout(tick, 2000));
+  })();
+  window.sltsPrewarmRouteScreen = prewarm;
 
   function refresh(force) {
     window.renderMobileRouteList(force ? { force: true } : undefined);
@@ -125,38 +175,43 @@
     const S = APP();
     const loggedIn = S && S.currentUser && S.currentUser.role && S.currentUser.role !== 'guest';
     if (!loggedIn) return origShow ? origShow.apply(this, arguments) : undefined; // หน้าแจ้งให้เข้าสู่ระบบเดิม
+    const fresh = !screen;
     buildScreen();
-    if (typeof window.pauseCameraStream === 'function') window.pauseCameraStream();
     const first = !visible;
     if (first) {
       visible = true;
-      screen.hidden = false;
+      screen.inert = false;
+      screen.removeAttribute('aria-hidden');
+      screen.classList.remove('slts-rs-off');
       document.documentElement.classList.add('slts-rs-open');
       if (!isNative()) { try { history.pushState({ sltsRouteScreen: 1 }, ''); histPushed = true; } catch (_) {} }
     }
-    // แสดงหน้าก่อน แล้วค่อยวาด (ไม่ค้าง)
-    if (listDirty && !document.querySelector('#mobileMapRouteStopsList .slts-mstop, #mobileMapRouteStopsList > div')) {
+    if (fresh && !document.querySelector('#mobileMapRouteStopsList > *')) {
       const box = document.getElementById('mobileMapRouteStopsList');
       if (box) box.innerHTML = '<div class="p-6 text-center text-xs text-gray-500"><i class="fa-solid fa-spinner fa-spin mr-1"></i> กำลังโหลดรายการส่งหมาย…</div>';
     }
+    // หน้าแสดงทันที (เตรียมไว้แล้ว) — งานอื่นทำหลังเฟรมแรก
     requestAnimationFrame(() => setTimeout(() => {
-      refresh(false);
+      if (!visible) return;
+      if (typeof window.pauseCameraStream === 'function') window.pauseCameraStream();
+      if (listDirty || mapDirty || fresh) refresh(false);
+      else { updateHeader(); if (window.mobileModalMap) { try { window.mobileModalMap.invalidateSize(); } catch (_) {} } }
       if (typeof window.sltsBindRouteSearch === 'function') window.sltsBindRouteSearch();
       if (typeof window.sltsApplyRouteSearch === 'function') window.sltsApplyRouteSearch();
     }, 0));
-    if (first) {
-      if (typeof window.sltsEnsureMobileIssuedRoute === 'function') {
-        window.sltsEnsureMobileIssuedRoute({}).then((changed) => { if (changed && visible) refresh(true); }).catch(() => {});
-      }
-      if (window.SLTS && SLTS.geo && SLTS.geo.warmOcr) setTimeout(() => SLTS.geo.warmOcr(), 1500); // เตรียมตัวอ่านลายน้ำ
+    if (first && fresh && typeof window.sltsEnsureMobileIssuedRoute === 'function') {
+      window.sltsEnsureMobileIssuedRoute({}).then((changed) => { if (changed && visible) refresh(true); }).catch(() => {});
     }
+    if (first && window.SLTS && SLTS.geo && SLTS.geo.warmOcr) setTimeout(() => SLTS.geo.warmOcr(), 1500); // เตรียมตัวอ่านลายน้ำ
   }
 
   function hide(fromPop) {
     if (!visible) return;
     visible = false;
     const qu = document.getElementById('sltsQuickUpload'); if (qu) qu.remove();
-    screen.hidden = true;
+    screen.classList.add('slts-rs-off');
+    screen.inert = true;
+    screen.setAttribute('aria-hidden', 'true');
     document.documentElement.classList.remove('slts-rs-open');
     const inp = document.getElementById('mobileRouteSearchInput'); if (inp) inp.blur();
     if (histPushed && !fromPop) { histPushed = false; try { history.back(); } catch (_) {} } else if (fromPop) histPushed = false;
@@ -173,11 +228,93 @@
   // ถ่ายภาพหมายนี้ → ไปหน้ากล้อง (ปิดหน้าแผนที่ แต่ยังเก็บไว้ กลับมาเปิดได้ทันที)
   const origLoad = window.loadRouteStopIntoSummonsFormAndCamera;
   if (typeof origLoad === 'function') {
-    window.loadRouteStopIntoSummonsFormAndCamera = function () { hide(false); return origLoad.apply(this, arguments); };
+    window.loadRouteStopIntoSummonsFormAndCamera = async function (stopIndex) {
+      hide(false);
+      const out = await origLoad.apply(this, arguments);
+      try { showCamTarget(stopIndex); } catch (e) { console.warn('[CamTarget]', e); }
+      return out;
+    };
   }
+
+  // ---------------------------------------------------------------
+  // v2.8.1: การ์ดรายละเอียดหมายบนหน้ากล้อง (ถ่ายภาพหมายนี้จากรายการ)
+  //  เลขคดี · ประเภทหมาย · ผู้รับ · ที่ตั้งตามบัญชีจ่ายหมาย · สถานะ — ย่อ/ขยายได้, ถ่ายเสร็จแสดง "ถัดไป"
+  // ---------------------------------------------------------------
+  let camStopId = null, camTimer = 0;
+  const escH = (v) => String(v == null ? '' : v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  function camStops() { const S = APP() || {}; return S.currentRouteStops || []; }
+  function findStopIdx(id) { return camStops().findIndex((s) => s && s.id === id); }
+  const isDone = (s) => s && (s.deliveryStatus === 'uploaded' || s.deliveryStatus === 'captured_offline');
+  function nextPending(fromIdx) {
+    const st = camStops();
+    for (let k = 1; k <= st.length; k++) { const i = (fromIdx + k) % st.length; const s = st[i]; if (s && s.caseNumber && !s.isStart && !isDone(s)) return i; }
+    return -1;
+  }
+  function camVisible() { const m = document.getElementById('cameraModal'); return !!(m && !m.classList.contains('hidden')); }
+  function renderCamTarget() {
+    const idx = findStopIdx(camStopId);
+    let card = document.getElementById('sltsCamTarget');
+    if (idx < 0 || !camVisible()) {
+      if (card) card.remove();
+      const cm = document.getElementById('cameraModal'); if (cm) { cm.classList.remove('has-ct'); cm.style.removeProperty('--ct-h'); }
+      clearInterval(camTimer); camTimer = 0; return;
+    }
+    const s = camStops()[idx];
+    if (!card) {
+      card = document.createElement('div'); card.id = 'sltsCamTarget'; card.className = 'slts-ct';
+      card.addEventListener('click', (e) => {
+        const b = e.target.closest('[data-ct]'); if (!b) { card.classList.toggle('min'); return; }
+        e.stopPropagation();
+        const a = b.dataset.ct;
+        if (a === 'min') card.classList.toggle('min');
+        else if (a === 'map') { if (typeof window.closeCameraModal === 'function') window.closeCameraModal(); show(); }
+        else if (a === 'next') { const n = nextPending(findStopIdx(camStopId)); if (n >= 0) window.loadRouteStopIntoSummonsFormAndCamera(n); }
+      });
+      const cm = document.getElementById('cameraModal');
+      cm.appendChild(card);
+      cm.classList.add('has-ct');
+      // ดันเข็มทิศ/ปุ่ม GPS ลงใต้การ์ด (ไม่ทับกัน)
+      const fit = () => { const h = card.isConnected ? Math.round(card.getBoundingClientRect().height + 8) : 0; cm.style.setProperty('--ct-h', h + 'px'); };
+      if (window.ResizeObserver) new ResizeObserver(fit).observe(card); else setTimeout(fit, 50);
+    }
+    const done = isDone(s);
+    const n = done ? nextPending(idx) : -1;
+    const nx = n >= 0 ? camStops()[n] : null;
+    const sig = [s.id, done, n].join('|');
+    if (card.dataset.sig === sig) return;
+    card.dataset.sig = sig;
+    const pos = camStops().filter((x) => x && x.caseNumber && !x.isStart);
+    const order = pos.indexOf(s) + 1;
+    card.classList.toggle('done', done);
+    card.innerHTML = `
+      <div class="slts-ct-top">
+        <span class="slts-ct-no">${order > 0 ? order : '•'}</span>
+        <b class="slts-ct-case">${escH(s.caseNumber)}</b>
+        ${s.summonType ? `<span class="slts-ct-tag">${escH(s.summonType)}</span>` : ''}
+        ${done ? '<span class="slts-ct-ok"><i class="fa-solid fa-circle-check"></i> ถ่ายแล้ว</span>' : ''}
+        <button type="button" class="slts-ct-ic" data-ct="map" aria-label="กลับแผนที่"><i class="fa-solid fa-map-location-dot"></i></button>
+        <button type="button" class="slts-ct-ic" data-ct="min" aria-label="ย่อ/ขยาย"><i class="fa-solid fa-chevron-up"></i></button>
+      </div>
+      <div class="slts-ct-body">
+        ${s.recipient ? `<div><i class="fa-solid fa-user"></i> ${escH(s.recipient)}</div>` : ''}
+        <div><i class="fa-solid fa-location-dot"></i> ${escH(s.locationText || '-')}</div>
+        ${s.lat ? '' : '<div class="slts-ct-warn"><i class="fa-solid fa-circle-exclamation"></i> ยังไม่มีหมุด — ถ่ายแล้วระบบปักหมุดจากตำแหน่งที่ถ่าย</div>'}
+        ${nx ? `<button type="button" class="slts-ct-next" data-ct="next"><i class="fa-solid fa-forward"></i> หมายถัดไป: ${escH(nx.caseNumber)}</button>` : ''}
+      </div>`;
+  }
+  function showCamTarget(stopIndex) {
+    const s = camStops()[typeof stopIndex === 'number' ? stopIndex : 0];
+    if (!s) return;
+    camStopId = s.id;
+    const old = document.getElementById('sltsCamTarget'); if (old) { old.dataset.sig = ''; old.classList.remove('min'); }
+    renderCamTarget();
+    clearInterval(camTimer);
+    camTimer = setInterval(renderCamTarget, 1200);
+  }
+  window.sltsShowCameraTarget = showCamTarget;
   // ลบจุด / แก้ไขจุด → วาดใหม่ทันที
   const origRefreshView = window.sltsRefreshMobileRouteView;
-  window.sltsRefreshMobileRouteView = function () { if (visible) refresh(true); else listDirty = true; if (!screen && origRefreshView) origRefreshView(); };
+  window.sltsRefreshMobileRouteView = function () { if (visible) refresh(true); else { listDirty = true; mapDirty = true; scheduleIdleRender(); } if (!screen && origRefreshView) origRefreshView(); };
 
   /**
    * ปุ่มย้อนกลับของเครื่อง (เรียกจาก MainActivity) — ปิดทีละชั้น: แผ่นอัปโหลด → หน้าต่าง → หน้าแผนที่

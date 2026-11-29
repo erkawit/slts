@@ -2,6 +2,13 @@
 
 สร้างอัตโนมัติจาก `version.json` ด้วย `npm run version:bump`
 
+## [2.8.1] - 2026-11-29
+### เพิ่ม
+- `js/slts-fullscreen.js`: หุ้ม `Swal.fire` บนมือถือ → หน้าเต็มจอ (`.slts-fs` + แถบหัว/ปุ่มย้อนกลับ) หรือแผ่นล่างจอ (`.slts-fs-sheet`) อัตโนมัติ; `--slts-vvh` ตามแป้นพิมพ์
+- การ์ดรายละเอียดหมายบนหน้ากล้อง `#sltsCamTarget` (`sltsShowCameraTarget`)
+- เตรียมหน้าแผนที่เส้นทางล่วงหน้า (`sltsPrewarmRouteScreen`, ซ่อนแบบ visibility + translate)
+- `.sr-dialog` เต็มจอบนมือถือ; MainActivity `setOffscreenPreRaster(true)`, `OVER_SCROLL_NEVER`
+
 ## [2.8.0] - 2026-11-29
 ### เพิ่ม
 - `js/slts-route-screen.js`: แผนที่เส้นทางแบบเต็มหน้าจอ (คงอยู่ใน DOM เปิดซ้ำไม่สร้างใหม่), `window.sltsHandleBack()` + `OnBackPressedCallback` ใน MainActivity

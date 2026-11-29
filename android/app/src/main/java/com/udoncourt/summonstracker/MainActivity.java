@@ -88,6 +88,10 @@ public class MainActivity extends BridgeActivity {
             WebView wv = getBridge() != null ? getBridge().getWebView() : null;
             if (wv != null) {
                 wv.getSettings().setMediaPlaybackRequiresUserGesture(false);
+                // v2.8.1: วาดเนื้อหาที่เตรียมไว้นอกจอล่วงหน้า (หน้าแผนที่/รายการ) → เปิดแล้วขึ้นทันทีไม่กระพริบ
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) wv.getSettings().setOffscreenPreRaster(true);
+                // ไม่แสดงเงาเด้งเมื่อเลื่อนสุดขอบ (ให้ความรู้สึกแบบแอปเนทีฟ)
+                wv.setOverScrollMode(View.OVER_SCROLL_NEVER);
             }
         } catch (Exception ignored) { }
     }
