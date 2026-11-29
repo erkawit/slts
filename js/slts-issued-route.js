@@ -482,7 +482,7 @@
         close();
         // แผนที่ยังเปิดอยู่ → วาดรายการใหม่ในที่เดิม (ไม่ต้องเปิดแผนที่ใหม่)
         if (document.getElementById('mobileMapRouteStopsList') && typeof window.renderMobileRouteList === 'function') { try { window.renderMobileRouteList(); } catch (_) {} }
-        if (window.Swal && Swal.mixin) Swal.mixin({ toast: true, position: 'top', timer: 2800, showConfirmButton: false, customClass: { container: 'slts-qu-toast' } }).fire({ icon: 'success', title: navigator.onLine ? `กำลังอัปโหลดภาพ ${caseNumber}` : `เก็บภาพ ${caseNumber} ไว้ในเครื่อง — ส่งเมื่อมีสัญญาณ` });
+        // v2.9.0: อัปโหลดเงียบ ๆ เบื้องหลัง (สถานะดูได้จากป้ายในรายการ / ตัวเลขคิว)
       } catch (e) {
         st.busy = false; $q('go').disabled = false; $q('go').innerHTML = '<i class="fa-solid fa-cloud-arrow-up"></i> อัปโหลด';
         $q('status').innerHTML = `<span class="err"><i class="fa-solid fa-triangle-exclamation"></i> อัปโหลดไม่สำเร็จ: ${esc((e && e.message) || e)}</span>`;

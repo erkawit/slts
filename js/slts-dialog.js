@@ -19,13 +19,17 @@
     success: ['fa-circle-check', '#059669'], error: ['fa-circle-xmark', '#dc2626'], warning: ['fa-triangle-exclamation', '#d97706'],
     info: ['fa-circle-info', '#2563eb'], question: ['fa-circle-question', '#2563eb'],
   };
-  const SKIP_FS = /slts-mobile-search|transparent-swal|slts-image-preview|slts-photo-detail/;
+  const SKIP_FS = /transparent-swal|slts-image-preview|slts-photo-detail/;
+  // หน้าที่มีแถบหัวอยู่ใน title ของตัวเอง (ค้นหาข้อมูลหมาย / รายการย่อย) → หน้าเต็มจอ ใช้ title เป็นแถบหัว
+  const OWN_TITLE = /slts-mobile-search/;
   const HEAVY = /<(input|select|textarea|table|img|ul|ol|canvas|iframe|video|form|button)\b|class="[^"]*(grid|space-y|overflow)/i;
   const esc = (v) => String(v == null ? '' : v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const cls = (cc, k) => (cc && typeof cc === 'object' && cc[k]) ? String(cc[k]) : '';
   const el = (tag, className, html) => { const e = document.createElement(tag); if (className) e.className = className; if (html != null) e.innerHTML = html; return e; };
 
   let cur = null;       // หน้าต่างปัจจุบัน (มีได้ครั้งละ 1 เหมือน SweetAlert)
+  let coverOffTimer = 0;
+  const SLTS_COVER = (on) => { try { if (window.SLTS && typeof SLTS.cameraCover === 'function') SLTS.cameraCover(on); } catch (_) {} };
   let toastHost = null;
 
   function normalize(args) {
@@ -37,6 +41,7 @@
   function modeOf(o) {
     const all = [cls(o.customClass, 'popup'), cls(o.customClass, 'container')].join(' ');
     if (SKIP_FS.test(all)) return 'plain';
+    if (OWN_TITLE.test(all)) return 'page';
     if (o.input || o.imageUrl || o.html instanceof HTMLElement) return 'page';
     const html = typeof o.html === 'string' ? o.html : '';
     if (html && (html.length > 420 || HEAVY.test(html))) return 'page';
@@ -136,7 +141,13 @@
     try { if (typeof d.o.willClose === 'function') d.o.willClose(d.popup); } catch (_) {}
     document.removeEventListener('keydown', d.onKey, true);
     d.container.classList.add('slts-dlg-out');
-    const rm = () => { d.container.remove(); if (!cur) document.documentElement.classList.remove('slts-dlg-open'); };
+    const rm = () => {
+      d.container.remove();
+      if (!cur) { document.documentElement.classList.remove('slts-dlg-open'); document.body.classList.remove('swal2-shown'); }
+    };
+    // ปิดหน้าเต็มจอ → ให้กล้องกลับมา (รอสักครู่ เผื่อมีหน้าใหม่เปิดต่อทันที)
+    clearTimeout(coverOffTimer);
+    coverOffTimer = setTimeout(() => { if (!cur && typeof SLTS_COVER === 'function') SLTS_COVER(false); }, 250);
     setTimeout(rm, d.mode === 'plain' ? 0 : 150);
     try { if (typeof d.o.didClose === 'function') d.o.didClose(); } catch (_) {}
     d.resolve(result || { isConfirmed: false, isDenied: false, isDismissed: true, dismiss: reason || DismissReason.close });
@@ -217,7 +228,10 @@
     const actions = el('div', 'swal2-actions ' + cls(cc, 'actions'));
     const d = { o, mode, container, popup, titleEl, htmlEl, valEl, actions, loading: false };
 
-    if (mode === 'page') {
+    const ownTitle = mode === 'page' && OWN_TITLE.test(cls(cc, 'popup') + ' ' + cls(cc, 'container'));
+    if (ownTitle) {
+      titleEl.classList.add('slts-fs-titlebar');
+    } else if (mode === 'page') {
       const bar = el('div', 'slts-fs-bar', '<button type="button" class="slts-fs-back" aria-label="ย้อนกลับ"><i class="fa-solid fa-arrow-left"></i></button><div class="slts-fs-t"></div>');
       bar.querySelector('.slts-fs-back').addEventListener('click', backAction);
       d.barT = bar.querySelector('.slts-fs-t');
@@ -260,7 +274,7 @@
 
     setContent(d, o);
     syncActions(d);
-    if (mode === 'page') {
+    if (mode === 'page' && !ownTitle) {
       // หน้าที่มีแถบหัวของตัวเอง (เช่น ฟอร์มบันทึกส่งหมาย) → ใส่ปุ่มย้อนกลับในแถบนั้น ไม่ซ้อน 2 แถบ
       const own = !titleEl.textContent.trim() && htmlEl.querySelector('.slts-modal-header, [data-fs-header]');
       if (own) {
@@ -296,6 +310,9 @@
     cur = d;
     document.body.appendChild(container);
     document.documentElement.classList.add('slts-dlg-open');
+    document.body.classList.add('swal2-shown'); // โค้ดเดิมใช้ตรวจว่ามีหน้าต่างเปิด (เช่น ฟื้นกล้องเมื่อปิด)
+    clearTimeout(coverOffTimer);
+    if (mode === 'page' && typeof SLTS_COVER === 'function') SLTS_COVER(true);
     if (o.timer) d.timerStart = Date.now(), d.timerId = setTimeout(() => { if (cur === d) close(DismissReason.timer); }, Number(o.timer));
     try { if (typeof o.willOpen === 'function') o.willOpen(popup); } catch (e) { console.warn('[Dialog] willOpen', e); }
     try { if (typeof o.didOpen === 'function') o.didOpen(popup); } catch (e) { console.warn('[Dialog] didOpen', e); }

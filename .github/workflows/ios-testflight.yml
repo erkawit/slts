@@ -1,0 +1,116 @@
+name: iOS (TestFlight)
+
+# สร้างแอป iOS จากโค้ดชุดเดียวกับ Android แล้วส่งขึ้น TestFlight
+#  - ไม่มี secrets ของ Apple → สร้างเพื่อตรวจว่าคอมไพล์ผ่าน (Simulator) เท่านั้น
+#  - มี secrets ครบ + upload=true → ลงนามอัตโนมัติด้วย App Store Connect API key แล้วอัปโหลดขึ้น TestFlight
+# secrets ที่ต้องตั้ง (Settings → Secrets → Actions):
+#   APPLE_TEAM_ID       รหัสทีม Apple Developer (10 ตัวอักษร)
+#   ASC_KEY_ID          Key ID ของ App Store Connect API key (บทบาท Admin หรือ App Manager)
+#   ASC_ISSUER_ID       Issuer ID
+#   ASC_KEY_P8_BASE64   ไฟล์ AuthKey_XXXX.p8 เข้ารหัส base64
+on:
+  # ตรวจว่าแอป iOS คอมไพล์ผ่าน ทุกครั้งที่ไฟล์เนทีฟ iOS เปลี่ยน
+  push:
+    paths:
+      - 'ios-support/**'
+      - '.github/workflows/ios-testflight.yml'
+  workflow_dispatch:
+    inputs:
+      api_base:
+        description: 'โดเมนเซิร์ฟเวอร์ (Vercel) ที่แอปจะเรียก API'
+        required: false
+        default: 'https://slts-ochre.vercel.app'
+      upload:
+        description: 'ลงนามและอัปโหลดขึ้น TestFlight (ต้องมี secrets ของ Apple)'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  ios:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Select Xcode
+        run: |
+          sudo xcode-select -s "$(ls -d /Applications/Xcode_16*.app | sort -V | tail -1)"
+          xcodebuild -version
+
+      - name: Install dependencies
+        run: |
+          npm install --no-audit --no-fund
+          CAP_VER=$(node -p "require('@capacitor/core/package.json').version")
+          npm install --no-save --no-audit --no-fund "@capacitor/ios@$CAP_VER"
+
+      - name: Build web assets (bundled into the app)
+        env:
+          SLTS_API_BASE: ${{ inputs.api_base || 'https://slts-ochre.vercel.app' }}
+        run: node build-public.js
+
+      - name: Create iOS project
+        run: |
+          rm -rf ios
+          npx cap add ios
+          bash ios-support/setup-ios.sh
+          npx cap sync ios
+
+      - name: Check build (Simulator, unsigned)
+        if: ${{ !inputs.upload }}
+        working-directory: ios/App
+        run: |
+          if [ -d App.xcworkspace ]; then T=(-workspace App.xcworkspace); else T=(-project App.xcodeproj); fi
+          xcodebuild "${T[@]}" -scheme App -configuration Debug \
+            -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
+            CODE_SIGNING_ALLOWED=NO build 2>&1 | tee build.log | tail -40
+          grep -q "BUILD SUCCEEDED" build.log || { grep -E "error:" build.log | head -30; exit 1; }
+
+      - name: Archive and upload to TestFlight
+        if: ${{ inputs.upload }}
+        working-directory: ios/App
+        env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8_BASE64: ${{ secrets.ASC_KEY_P8_BASE64 }}
+        run: |
+          set -o pipefail
+          for v in APPLE_TEAM_ID ASC_KEY_ID ASC_ISSUER_ID ASC_KEY_P8_BASE64; do
+            [ -n "${!v}" ] || { echo "::error::ยังไม่ได้ตั้ง secret $v"; exit 1; }
+          done
+          KEY="$RUNNER_TEMP/AuthKey_$ASC_KEY_ID.p8"
+          echo "$ASC_KEY_P8_BASE64" | base64 --decode > "$KEY"
+          VERSION=$(node -p "require('../../package.json').version")
+          BUILD=$(( ${{ github.run_number }} + 1000 ))
+          if [ -d App.xcworkspace ]; then T=(-workspace App.xcworkspace); else T=(-project App.xcodeproj); fi
+          AUTH=(-allowProvisioningUpdates -authenticationKeyPath "$KEY" -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID")
+          xcodebuild "${T[@]}" -scheme App -configuration Release \
+            -destination 'generic/platform=iOS' -archivePath "$RUNNER_TEMP/App.xcarchive" \
+            DEVELOPMENT_TEAM="$APPLE_TEAM_ID" CODE_SIGN_STYLE=Automatic \
+            MARKETING_VERSION="$VERSION" CURRENT_PROJECT_VERSION="$BUILD" \
+            "${AUTH[@]}" archive | tail -40
+          cat > "$RUNNER_TEMP/ExportOptions.plist" <<PLIST
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+            <key>method</key><string>app-store-connect</string>
+            <key>destination</key><string>upload</string>
+            <key>teamID</key><string>$APPLE_TEAM_ID</string>
+            <key>signingStyle</key><string>automatic</string>
+            <key>uploadSymbols</key><true/>
+            <key>manageAppVersionAndBuildNumber</key><false/>
+          </dict></plist>
+          PLIST
+          sed -i '' 's/^          //' "$RUNNER_TEMP/ExportOptions.plist"
+          xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/App.xcarchive" \
+            -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist" -exportPath "$RUNNER_TEMP/export" \
+            "${AUTH[@]}" | tail -40
+          echo "อัปโหลด v$VERSION (build $BUILD) ขึ้น App Store Connect แล้ว — รอประมวลผลสักครู่ก่อนแสดงใน TestFlight"

@@ -1462,6 +1462,11 @@ async function processBackgroundQueue() {
   if (Date.now() < bgQueuePausedUntil) {
     return;
   }
+  // v2.9.0: กำลังถ่ายภาพ → รอให้ถ่ายเสร็จก่อน (ให้กล้องได้เครื่องเต็มที่)
+  if (typeof isCaptureInProgress !== 'undefined' && isCaptureInProgress) {
+    setTimeout(() => processBackgroundQueue(), 1500);
+    return;
+  }
 
   // v2.0: ยังไม่ล็อกอิน (ไม่มี token) → พักคิวไว้ก่อน ภาพยังอยู่ในเครื่องครบ
   if (window.SLTS && SLTS.auth && !SLTS.auth.getToken()) {
@@ -13232,6 +13237,8 @@ function startLocationInterval() {
   if (sltsMobileLogic()) {
     state.locationIntervalId = setInterval(() => {
       if (document.hidden) return; // v2.3: ไม่ใช้ GPS ขณะแอปอยู่เบื้องหลัง (ประหยัดแบตเตอรี่)
+      // v2.9.0: GPS ต่อเนื่อง (watch) ทำงานและได้พิกัดใหม่อยู่ → ไม่ต้องถามซ้ำ
+      if (window.SLTS && SLTS.gps && SLTS.gps.watching() && SLTS.gps.fresh()) return;
       fetchCurrentLocation(false);
     }, 5000);
   }
@@ -13331,6 +13338,9 @@ function fetchCurrentLocation(isManual = false, isFallbackPhase = false, callbac
   navigator.geolocation.getCurrentPosition(
     (position) => {
       isFetchingLocation = false;
+      // v2.9.0: ไม่ให้พิกัดที่แย่กว่า (เช่น จากเครือข่าย) ทับพิกัด GPS ที่ดีกว่าที่เพิ่งได้ (ยกเว้นผู้ใช้กดหาพิกัดเอง)
+      if (!isManual && window.SLTS && SLTS.gpsAccept && !SLTS.gpsAccept(position)) { if (callback) callback(true, position); return; }
+      if (isManual && window.SLTS && SLTS.gpsAccept) SLTS.gpsAccept(position);
       state.locationSource = 'gps';
       state.lat = Number(position.coords.latitude.toFixed(6));
       state.lng = Number(position.coords.longitude.toFixed(6));
@@ -15773,7 +15783,7 @@ async function sltsGrabHiResStill(video, stream) {
     const ic = new ImageCapture(track);
     const blob = await Promise.race([
       ic.takePhoto(),
-      new Promise((_, rej) => setTimeout(() => rej(new Error('takePhoto timeout')), 3500))
+      new Promise((_, rej) => setTimeout(() => rej(new Error('takePhoto timeout')), 1500))
     ]);
     const bmp = await createImageBitmap(blob);
     // ทิศของภาพนิ่งต้องตรงกับพรีวิว (แนวนอน/แนวตั้งเหมือนกัน) จึงใช้ค่าการหมุนชุดเดิมได้ถูกต้อง
@@ -15989,8 +15999,9 @@ async function captureAndProcessPhoto() {
       });
     }
 
+    // v2.9.0: ถ่ายก่อน ส่งทีหลัง — เริ่มอัปโหลดหลังถ่ายเสร็จสักครู่ ไม่แย่งเครื่องตอนถ่ายภาพถัดไป
     if (enqueued && navigator.onLine) {
-      processBackgroundQueue();
+      setTimeout(() => processBackgroundQueue(), 1200);
     }
 
     // รีเซ็ตฟอร์มให้พร้อมสำหรับกรอกหมายถัดไปทันที (Instant Form Release)
@@ -16004,23 +16015,7 @@ async function captureAndProcessPhoto() {
       navigator.vibrate([40, 30, 40]);
     }
 
-    // แสดงแจ้งเตือน Toast สั้นๆ ด้านบนจอ พร้อมจำนวนคิวและ Progress Bar ให้ผู้ใช้ทราบว่ากำลังนำส่งข้อมูล
-    if (typeof Swal !== 'undefined') {
-      const queueCount = (typeof getBackgroundQueue === 'function') ? getBackgroundQueue().length : 0;
-      const Toast = Swal.mixin({
-        toast: true,
-        position: 'top',
-        showConfirmButton: false,
-        timer: 2200,
-        timerProgressBar: true
-      });
-      Toast.fire({
-        icon: 'success',
-        title: queueCount > 0 
-          ? `ถ่ายภาพสำเร็จ กำลังนำส่ง... (${queueCount} รายการ)` 
-          : 'ถ่ายภาพสำเร็จ บันทึกข้อมูลเบื้องหลังเรียบร้อย'
-      });
-    }
+    // v2.9.0: ไม่แสดงข้อความหลังถ่าย/ระหว่างอัปโหลด (ไม่บังหน้ากล้อง) — แสงชัตเตอร์ + สั่น + ภาพย่อมุมจอ + ตัวเลขคิวบนแถบบน
 
   } catch (error) {
     console.error('Capture/Upload error:', error);
@@ -16146,19 +16141,7 @@ async function handleFallbackFile(e) {
       navigator.vibrate([40, 30, 40]);
     }
 
-    if (typeof Swal !== 'undefined') {
-      const Toast = Swal.mixin({
-        toast: true,
-        position: 'top',
-        showConfirmButton: false,
-        timer: 2200,
-        timerProgressBar: false
-      });
-      Toast.fire({
-        icon: 'success',
-        title: 'บันทึกภาพถ่ายและข้อมูลเบื้องหลังเรียบร้อย'
-      });
-    }
+    // v2.9.0: ไม่แสดงข้อความแจ้ง (ส่งเบื้องหลังเงียบ ๆ — ดูสถานะได้ที่ตัวเลขคิวบนแถบบน)
   } catch (err) {
     console.error(err);
     if (typeof hideCustomLoading === 'function') {
@@ -19851,7 +19834,7 @@ window.sltsEnsureMobileIssuedRoute = async function(opt = {}) {
   // v2.8.2: เส้นทางบนมือถือ = ชุดนี้ทันที และส่งชุดที่ถูกต้องขึ้นเซิร์ฟเวอร์ (แทนชุดเก่าที่ข้อมูลเพี้ยน)
   if (sltsMobileLogic()) state.currentRouteStops = r.stops;
   if (typeof window.saveRouteToServer === 'function') window.saveRouteToServer(payload);
-  if (opt.manual || r.added) Swal.fire({ toast: true, position: 'top', timer: 4000, showConfirmButton: false, icon: IR.summary(r.stops).none ? 'warning' : 'success', title: r.added ? `เพิ่มรายการจ่ายหมาย ${r.added} รายการ` : 'อัปเดตรายการจ่ายหมายแล้ว', text: IR.summaryText(r.stops) });
+  if (opt.manual) Swal.fire({ toast: true, position: 'top', timer: 4000, showConfirmButton: false, icon: IR.summary(r.stops).none ? 'warning' : 'success', title: r.added ? `เพิ่มรายการจ่ายหมาย ${r.added} รายการ` : 'อัปเดตรายการจ่ายหมายแล้ว', text: IR.summaryText(r.stops) });
   return true;
 };
 window.sltsRefreshMobileRouteView = function() {

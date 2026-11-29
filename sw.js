@@ -31,6 +31,8 @@ const STATIC_ASSETS = [
   'js/slts-fullscreen.js',
   'js/slts-dialog.js',
   'js/slts-permissions.js',
+  'js/slts-lifecycle.js',
+  'js/slts-ios.js',
   'js/report-logic.js',
   'js/report-docx.js',
   'js/report-xlsx.js',

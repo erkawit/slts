@@ -14,6 +14,7 @@
   const plugin = () => (SLTS.isNative && window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.SltsNative) || null;
   if (!plugin()) return;
 
+  const IOS = SLTS.platform === 'ios';
   const ROWS = [
     ['camera', 'fa-camera', 'กล้อง', 'ถ่ายภาพส่งหมายพร้อมลายน้ำ'],
     ['location', 'fa-location-crosshairs', 'ตำแหน่ง (GPS)', 'บันทึกพิกัดสถานที่ส่งหมาย'],
@@ -39,10 +40,12 @@
             <i class="fa-solid ${ic} slts-perm-ic"></i>
             <div class="slts-perm-t"><b>${name}</b><span>${why}${k === 'location' && ok && s && !s.preciseLocation ? ' · <em>ตำแหน่งแบบคร่าว ๆ — แนะนำเปิด "ตำแหน่งที่แน่นอน"</em>' : ''}</span></div>
             ${ok ? '<span class="slts-perm-st"><i class="fa-solid fa-circle-check"></i> พร้อม</span>'
-              : `<button type="button" class="slts-perm-fix" data-fix="${k}">${k === 'locationService' ? 'เปิด GPS' : 'อนุญาต'}</button>`}
+              : `<button type="button" class="slts-perm-fix" data-fix="${k}">${k === 'locationService' ? (IOS ? 'ตั้งค่า' : 'เปิด GPS') : 'อนุญาต'}</button>`}
           </div>`;
         }).join('')}
-        <p class="slts-perm-note"><i class="fa-solid fa-circle-info"></i> ถ้ากด "อนุญาต" แล้วไม่มีหน้าต่างขึ้น แปลว่าเคยเลือก "ไม่อนุญาต" ไว้ — ระบบจะเปิดหน้าตั้งค่าแอปให้ เลือก <b>สิทธิ์</b> แล้วเปิดสิทธิ์ที่ขาด</p>
+        <p class="slts-perm-note"><i class="fa-solid fa-circle-info"></i> ${IOS
+          ? 'ถ้ากด "อนุญาต" แล้วไม่มีหน้าต่างขึ้น แปลว่าเคยเลือก "ไม่อนุญาต" ไว้ — ระบบจะเปิดหน้าตั้งค่าของแอปให้ เปิด <b>กล้อง</b>, <b>ตำแหน่ง</b> (เลือก "ขณะใช้แอป" และเปิด "ตำแหน่งที่แน่นอน") และ <b>รูปภาพ</b> · ปิดบริการตำแหน่งทั้งเครื่อง: ตั้งค่า → ความเป็นส่วนตัวและความปลอดภัย → บริการหาตำแหน่ง'
+          : 'ถ้ากด "อนุญาต" แล้วไม่มีหน้าต่างขึ้น แปลว่าเคยเลือก "ไม่อนุญาต" ไว้ — ระบบจะเปิดหน้าตั้งค่าแอปให้ เลือก <b>สิทธิ์</b> แล้วเปิดสิทธิ์ที่ขาด'}</p>
       </div>`;
   }
 
@@ -63,6 +66,8 @@
     const box = Swal.getHtmlContainer && Swal.getHtmlContainer();
     if (box && box.querySelector('.slts-perm')) box.innerHTML = render(s);
     if (allOk(s)) {
+      // ได้สิทธิ์ครบ → ส่งภาพที่ค้างในคิวต่อทันที
+      try { if (typeof window.processBackgroundQueue === 'function' && navigator.onLine) window.processBackgroundQueue(); } catch (_) {}
       open = false;
       Swal.close();
       const cb = onDone; onDone = null;

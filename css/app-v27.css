@@ -276,3 +276,23 @@ html.slts-dlg-open, html.slts-dlg-open body { overflow: hidden; }
 .slts-perm-st { flex: none; color: #059669; font-weight: 700; font-size: 12.5px; }
 .slts-perm-fix { flex: none; border: 0; border-radius: 10px; background: #2563eb; color: #fff; font-weight: 700; font-size: 13px; padding: 8px 12px; min-height: 38px; }
 .slts-perm-note { margin: 6px 0 0; font-size: 12px; color: #64748b; line-height: 1.45; }
+
+/* v2.9.0: หน้าค้นหาข้อมูลหมาย (มือถือ) เต็มจอ — title ของหน้าเป็นแถบหัว */
+html body .swal2-container.slts-fs-c.slts-fs-c-page.slts-mobile-search-container { padding: 0 !important; background: #f8fafc !important; }
+.swal2-container.slts-fs-c-page > .swal2-popup.slts-fs.slts-mobile-search-popup { padding: 0 !important; border-radius: 0 !important; margin: 0 !important; }
+.slts-dlg.slts-fs .swal2-title.slts-fs-titlebar { display: block !important; flex: none; order: -2; margin: 0 !important; padding: calc(10px + env(safe-area-inset-top, 0px)) 12px 10px !important;
+  background: #fff; border-bottom: 1px solid #e5e7eb; box-shadow: 0 2px 6px rgba(15,23,42,.06); text-align: left; font-size: 15px !important; width: 100% !important; }
+.slts-dlg .swal2-title.slts-fs-titlebar button { min-width: 38px; min-height: 38px; border-radius: 11px; font-size: 15px; }
+.slts-dlg .swal2-title.slts-fs-titlebar button span { font-size: 12.5px; }
+.slts-dlg.slts-mobile-search-popup .swal2-html-container { padding: 10px 12px calc(14px + env(safe-area-inset-bottom, 0px)) !important; margin: 0 !important; }
+.slts-dlg.slts-mobile-search-popup #mobileSearchInput { font-size: 16px !important; min-height: 44px; }
+.slts-dlg.slts-mobile-search-popup #mobileSearchResultsContainer, .slts-dlg.slts-mobile-search-popup .max-h-\[68vh\] { max-height: none !important; overflow: visible !important; }
+.slts-dlg.slts-mobile-search-popup .swal2-actions { display: none !important; }
+
+/* v2.9.0: พื้นฐานแอปมือถือ (Android/iOS) */
+@media (max-width: 768px) {
+  html, body { overscroll-behavior: none; -webkit-text-size-adjust: 100%; }
+  html { touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+  button, [role="button"], .slts-mstop, .sr-ico { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+  img { -webkit-touch-callout: none; }
+}

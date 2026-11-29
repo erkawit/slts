@@ -122,7 +122,7 @@
     workerIdle = setTimeout(async () => {
       const p = workerPromise; workerPromise = null;
       try { const w = p && await p; if (w) await w.terminate(); } catch (_) {}
-    }, 300000);
+    }, (window.SLTS && SLTS.platform === 'ios') ? 60000 : 300000);
   }
   async function getWorker() {
     if (typeof window.Tesseract === 'undefined') throw new Error('OCR ไม่พร้อม');
@@ -318,8 +318,15 @@
   /** เตรียมตัวอ่าน OCR ล่วงหน้า (โหลดภาษา/เครื่องมือครั้งแรก) — เรียกตอนเปิดแผนที่/หน้าต่างอัปโหลด */
   function warmOcr() { if (typeof window.Tesseract === 'undefined') return; if (!navigator.onLine && !localStorage.getItem('slts_ocr_ready')) return; getWorker().then(() => { try { localStorage.setItem('slts_ocr_ready', '1'); } catch (_) {} }).catch(() => {}); }
 
+  /** ปิดตัวอ่าน OCR ทันที (คืนหน่วยความจำ — เช่น ตอนพักแอป / iOS) */
+  async function releaseOcr() {
+    clearTimeout(workerIdle);
+    const p = workerPromise; workerPromise = null;
+    try { const w = p && await p; if (w) await w.terminate(); } catch (_) {}
+  }
   SLTS.geo = {
     warmOcr,
+    releaseOcr,
     embedMeta,
     readEmbeddedMeta,
     parseWatermarkText,

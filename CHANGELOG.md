@@ -2,6 +2,16 @@
 
 สร้างอัตโนมัติจาก `version.json` ด้วย `npm run version:bump`
 
+## [2.9.0] - 2026-11-29
+### เพิ่ม
+- `js/slts-lifecycle.js`: รวมคำขอซิงค์ซ้ำ (coalesce), ล็อกการเปิดกล้อง, GPS `watchPosition` + `SLTS.gpsAccept`, พัก/กลับเข้าแอป, `SLTS.cameraCover` (พักกล้องแบบเบาใต้หน้าเต็มจอ)
+- `js/slts-ios.js`: `navigator.geolocation` ผ่าน CoreLocation บน iOS; `ios-support/` (Swift plugin, MainViewController, PrivacyInfo, setup script); `.github/workflows/ios-testflight.yml`
+- หน้าค้นหาข้อมูลหมายเต็มจอ (title เป็นแถบหัว)
+### ปรับปรุง
+- อัปโหลดหลังถ่าย 1.2 วิ และรอระหว่างถ่าย; เลิก toast หลังถ่าย/อัปโหลด; takePhoto timeout 1.5 วิ
+- `R.persist` ตรวจลายนิ้วมือก่อน; `SLTS.geo.releaseOcr()`; ตัวแสดงหน้าต่างแบบเบาใส่ `body.swal2-shown`
+- iOS: ซ่อนเข้าสู่ระบบด้วย Google
+
 ## [2.8.3] - 2026-11-29
 ### แก้ไข
 - ประสิทธิภาพ: `reconcile` ตรวจข้อมูลที่ตั้งแบบเบา (`placeFields`) ค้นประวัติเฉพาะจุดที่ผิด, แคช `stopFromIssued`/`computePending` ตามรุ่นประวัติ, ข้ามเมื่อข้อมูลไม่เปลี่ยน (2.4 วินาที → ~4 ms ที่ประวัติ 20,000 แถว)

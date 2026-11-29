@@ -291,6 +291,8 @@
     if (!cfg.googleClientId) { wrap.classList.add('hidden'); return; }
     const nativeBtn = document.getElementById('btnGoogleLogin');
     const webBox = document.getElementById('googleLoginWebBtn');
+    // iOS: ยังไม่เปิดเข้าสู่ระบบด้วย Google (ถ้ามีต้องมี Sign in with Apple ด้วยตามข้อกำหนด Apple 4.8) → ใช้ชื่อผู้ใช้/รหัสผ่าน
+    if (SLTS.isNative && SLTS.platform === 'ios') { wrap.classList.add('hidden'); return; }
     if (G.nativePlugin()) {
       wrap.classList.remove('hidden'); webBox.classList.add('hidden'); nativeBtn.classList.remove('hidden');
       nativeBtn.onclick = async () => {
@@ -1075,7 +1077,7 @@
     return [...out];
   }
   const readJSON = (k) => { try { return JSON.parse(localStorage.getItem(k) || 'null'); } catch (_) { return null; } };
-  let lastPersisted = { mobile: '', batch: '' };
+  let lastPersisted = { mobile: '', batch: '' }; const lastFp = {};
 
   const R = (SLTS.route = {
     keysOfStops,
@@ -1092,6 +1094,12 @@
       if (!uid()) return;
       const stops = stopsOf(kind);
       if (!Array.isArray(stops) || !stops.length) return;
+      // v2.9.0: ลายนิ้วมือแบบเบา — ไม่เปลี่ยนก็ไม่ต้องแปลง/เทียบ JSON ทั้งก้อน (เดิมทำทุก 6 วิ)
+      const pl = state.routeRoadPolylineCoords;
+      const fp = stops.length + '#' + stops.map((x) => x ? `${x.id || ''}~${x.caseNumber || ''}~${x.deliveryStatus || ''}~${x.lat || ''},${x.lng || ''}~${(x.locationText || '').length}` : '').join('^')
+        + '#' + (Array.isArray(pl) ? pl.length : 0) + '#' + JSON.stringify(state.routeStartLocation || null) + '#' + (state.calculatedRoadDistanceKm || '');
+      if (fp === lastFp[kind]) return;
+      lastFp[kind] = fp;
       const clean = typeof cleanStopsForStorage === 'function' ? cleanStopsForStorage(stops) : stops;
       const prev = readJSON(routeKey(kind)) || {};
       const sameRoute = keysOfStops(prev.stops).join('|') === keysOfStops(clean).join('|');
