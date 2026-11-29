@@ -544,6 +544,7 @@
       renderSub();
       refreshStats();
       if (!sheetRows().length) ensureSheetRows().then(() => { if (R.sub === 'issued' && $('#srRows')) fillIssuedRows(); });
+      else setTimeout(() => liveCheck(true), 300); // ภาพจากมือถือที่เพิ่งส่งเข้ามา (ข้อมูลในเครื่องอาจเก่าได้ถึงหลายนาที)
     } catch (e) {
       $('#srBody').innerHTML = `<div class="sr-card"><div class="sr-empty"><i class="fa-solid fa-triangle-exclamation"></i> โหลดข้อมูลไม่สำเร็จ: ${esc(e.message)}<br><button class="sr-btn primary" style="margin-top:10px" id="srRetry">ลองใหม่</button></div></div>`;
       const b = $('#srRetry'); if (b) b.onclick = openReportTab;
@@ -2928,7 +2929,59 @@
       if (pane && !pane.classList.contains('hidden')) refreshUploadsCard();
     }, 15000);
   }
-  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();
+  // ------------------------------------------------------------------
+  // v2.9.6: ภาพที่ถ่าย/อัปโหลดจากแอปมือถือ → อัปเดตในหน้ารายงานหมายอัตโนมัติ
+  // ตรวจ "เวอร์ชันข้อมูล" (คำขอเล็กมาก) ทุก 15 วิ เฉพาะตอนเปิดหน้ารายงานอยู่ + ทันทีเมื่อกลับมาที่หน้าต่าง
+  // ข้อมูลเปลี่ยนจริงจึงโหลดใหม่และวาดเฉพาะส่วนที่แสดงอยู่
+  // ------------------------------------------------------------------
+  const LIVE = { busy: false, pending: false, last: 0 };
+  const reportVisible = () => { const p = document.getElementById('tabContentReport'); return Boolean(p && !p.classList.contains('hidden') && p.dataset.ready); };
+  const photoIdSet = () => new Set(sheetRows().map((r) => String(r._id || '') + '|' + String(r['Drive File ID'] || '')));
+  function userBusy() {
+    if (window.Swal && Swal.isVisible && Swal.isVisible()) return true; // กำลังกรอกแบบรายงาน/หน้าต่างอื่น
+    const a = document.activeElement;
+    return Boolean(a && a.closest && a.closest('#tabContentReport') && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName));
+  }
+  function redrawReportView() {
+    if (!reportVisible()) return;
+    if (userBusy()) { LIVE.pending = true; return; }
+    LIVE.pending = false;
+    const sc = document.scrollingElement || document.documentElement; const y = sc.scrollTop;
+    const keep = () => { try { sc.scrollTop = y; } catch (_) {} };
+    if (R.sub === 'flow') Promise.resolve(renderFlow()).then(keep).catch(() => {});
+    else if (R.sub === 'issued' && $('#srRows')) { fillIssuedRows(); keep(); }
+    refreshStats();
+  }
+  async function liveCheck(force) {
+    if (LIVE.busy || !currentUser() || typeof window.loadGoogleSheetData !== 'function') return;
+    if (!force && (!reportVisible() || document.hidden || !navigator.onLine)) return;
+    LIVE.busy = true;
+    try {
+      const before = photoIdSet();
+      const res = await window.loadGoogleSheetData(true, true);
+      LIVE.last = Date.now();
+      if (res && res.changed === false) { if (LIVE.pending) redrawReportView(); return; }
+      const after = photoIdSet();
+      let added = 0; let removed = 0;
+      after.forEach((k) => { if (!before.has(k)) added++; });
+      before.forEach((k) => { if (!after.has(k)) removed++; });
+      if (!added && !removed && !LIVE.pending) return;
+      if (R.sub === 'flow' || R.sub === 'issued') await loadIssued().catch(() => {});
+      redrawReportView();
+      refreshUploadsCard();
+      if (added && before.size && reportVisible()) toast('info', `มีภาพส่งหมายใหม่จากแอปมือถือ ${added} รายการ — อัปเดตรายการแล้ว`);
+    } catch (_) { /* ตรวจรอบหน้า */ } finally { LIVE.busy = false; }
+  }
+  function startLiveSync() {
+    setInterval(() => { if (LIVE.pending && !userBusy()) redrawReportView(); liveCheck(false); }, 15000);
+    const kick = () => { if (reportVisible() && Date.now() - LIVE.last > 3000) liveCheck(false); };
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) kick(); });
+    window.addEventListener('focus', kick);
+    window.addEventListener('online', kick);
+  }
+  SLTS.reportLive = { check: liveCheck };
+
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => { init(); startLiveSync(); }); else { init(); startLiveSync(); }
   // ให้ทดสอบ/เรียกจากที่อื่นได้
   window.SltsReportUI = { open: () => window.switchTab('report'), openSub: (sub) => { R.sub = sub; window.switchTab('report'); }, openFlow: () => { R.sub = 'flow'; window.switchTab('report'); }, openData: () => { if (R.sub === 'flow') R.sub = 'issued'; window.switchTab('report'); }, FL, openReportForm, refreshUploadsCard, openPdf, htmlToPdfBlob, accRowsOf, R };
 })();

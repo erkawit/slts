@@ -2,6 +2,10 @@
 
 สร้างอัตโนมัติจาก `version.json` ด้วย `npm run version:bump`
 
+## [2.9.6] - 2026-11-29
+### ปรับปรุง
+- `js/slts-report.js`: `SLTS.reportLive` — live sync หน้ารายงาน (data_version ทุก 15 วิ, visibilitychange/focus/online, ตรวจทันทีเมื่อเปิดแท็บ) → `loadIssued` + `renderFlow`/`fillIssuedRows` + `refreshUploadsCard`; เลื่อนการวาดเมื่อมีหน้าต่าง Swal/กำลังพิมพ์
+
 ## [2.9.5] - 2026-11-29
 ### เพิ่ม
 - `actions.delete_photo` (api/slts.js): ลบภาพส่งหมายแบบ soft delete — ระบุ recordId/fileId เท่านั้น, `canEdit` (ผู้บันทึก/แอดมิน), `trashIfUnused`, `PHOTO_DELETED` log
