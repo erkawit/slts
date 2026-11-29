@@ -19836,7 +19836,7 @@ window.sltsEnsureMobileIssuedRoute = async function(opt = {}) {
     return false;
   }
   const r = IR.mergeInto(existing, pending);
-  if (!r.added && !r.removed) {
+  if (!r.added && !r.removed && !r.changed) {
     if (opt.manual) Swal.fire({ toast: true, position: 'top', timer: 3500, showConfirmButton: false, icon: 'success', title: 'รายการจ่ายหมายเป็นปัจจุบันแล้ว', text: IR.summaryText(existing) });
     return false;
   }
@@ -19847,6 +19847,9 @@ window.sltsEnsureMobileIssuedRoute = async function(opt = {}) {
     routeRoadPolyline: null, totalDistanceKm: null, timestamp: new Date().toISOString(),
   });
   try { localStorage.setItem('slts_user_route_' + uid, JSON.stringify(payload)); } catch (_) {}
+  // v2.8.2: เส้นทางบนมือถือ = ชุดนี้ทันที และส่งชุดที่ถูกต้องขึ้นเซิร์ฟเวอร์ (แทนชุดเก่าที่ข้อมูลเพี้ยน)
+  if (sltsMobileLogic()) state.currentRouteStops = r.stops;
+  if (typeof window.saveRouteToServer === 'function') window.saveRouteToServer(payload);
   if (opt.manual || r.added) Swal.fire({ toast: true, position: 'top', timer: 4000, showConfirmButton: false, icon: IR.summary(r.stops).none ? 'warning' : 'success', title: r.added ? `เพิ่มรายการจ่ายหมาย ${r.added} รายการ` : 'อัปเดตรายการจ่ายหมายแล้ว', text: IR.summaryText(r.stops) });
   return true;
 };
@@ -24123,6 +24126,11 @@ window.fetchActiveRouteFromServer = async function() {
 
       if (r.timestamp !== window.dismissedHandoffTime && Array.isArray(r.stops) && r.stops.length > 0) {
         r.stops = deduplicateRouteStops(r.stops);
+        // v2.8.2: จุดจากบัญชีจ่ายหมาย → ใช้ข้อมูลจากบัญชีเสมอ (ชุดบนเซิร์ฟเวอร์อาจถูกเขียนทับผิดหมายมาก่อน)
+        if (window.SLTS && SLTS.issuedRoute && SLTS.issuedRoute.reconcile) {
+          const rc = SLTS.issuedRoute.reconcile(r.stops);
+          if (rc.changed) { r.stops = rc.stops; window.__sltsRouteFixed = true; }
+        }
 
         // บันทึก Active Route ของ User ลง localStorage เสมอ
         localStorage.setItem('slts_user_route_' + userId, JSON.stringify(r));
@@ -24181,18 +24189,15 @@ window.fetchActiveRouteFromServer = async function() {
           // ถ้าจำนวน stops ใน server ต่างจากในเครื่อง (มีการเพิ่มหรือลบรายการจาก Mobile)
           if (r.stops.length !== state.currentRouteStops.length) {
             const oldLocalMap = new Map();
-            state.currentRouteStops.forEach((ls, lIdx) => {
-              if (ls.id) oldLocalMap.set(ls.id, ls);
-              if (ls.caseNumber) oldLocalMap.set(ls.caseNumber, ls);
-              if (ls.locationText && typeof normalizeLocationString === 'function') {
-                oldLocalMap.set(normalizeLocationString(ls.locationText), ls);
-              }
+            // v2.8.2: จับคู่ด้วยรหัสจุด หรือ เลขคดี+ที่อยู่ (คดีเดียวมีหลายที่อยู่ — เดิมจับด้วยเลขคดีอย่างเดียวทำให้สถานะ/ข้อมูลไปผิดหมาย)
+            const ckey = (x) => String(x.caseNumber || '').replace(/\s+/g, '') + '|' + (typeof normalizeLocationString === 'function' ? normalizeLocationString(x.locationText || '') : String(x.locationText || '').replace(/\s+/g, ''));
+            state.currentRouteStops.forEach((ls) => {
+              if (ls.id) oldLocalMap.set('id:' + ls.id, ls);
+              if (ls.caseNumber || ls.locationText) oldLocalMap.set('ck:' + ckey(ls), ls);
             });
 
             state.currentRouteStops = r.stops.map(ss => {
-              const prev = (ss.id && oldLocalMap.get(ss.id)) ||
-                           (ss.caseNumber && oldLocalMap.get(ss.caseNumber)) ||
-                           (ss.locationText && typeof normalizeLocationString === 'function' && oldLocalMap.get(normalizeLocationString(ss.locationText)));
+              const prev = (ss.id ? oldLocalMap.get('id:' + ss.id) : null) || (!ss.id ? oldLocalMap.get('ck:' + ckey(ss)) : null);
               if (prev && prev.deliveryStatus === 'uploaded' && (!ss.deliveryStatus || ss.deliveryStatus === 'pending')) {
                 return {
                   ...ss,
@@ -24209,19 +24214,17 @@ window.fetchActiveRouteFromServer = async function() {
           } else {
             r.stops.forEach((serverStop, sIdx) => {
               const sCase = String(serverStop.caseNumber || '').trim();
-              const localStop = state.currentRouteStops.find((ls, lIdx) => {
-                if (serverStop.id && ls.id && serverStop.id === ls.id) return true;
-                if (sCase && typeof matchCaseNumbers === 'function' && matchCaseNumbers(ls.caseNumber, sCase)) {
-                  return true;
-                }
-                if (sCase && String(ls.caseNumber || '').trim().replace(/\s+/g, '') === sCase.replace(/\s+/g, '')) {
-                  return true;
-                }
-                if (serverStop.locationText && ls.locationText && (typeof matchLocations === 'function' ? matchLocations(ls.locationText, serverStop.locationText) : ls.locationText.trim() === serverStop.locationText.trim())) {
-                  return true;
-                }
-                return lIdx === sIdx;
-              });
+              // v2.8.2: มีรหัสจุด → จับคู่ด้วยรหัสเท่านั้น; ไม่มี → ต้องตรงทั้งเลขคดีและที่อยู่ (ไม่เดาจากลำดับในรายการอีก)
+              const localStop = serverStop.id
+                ? state.currentRouteStops.find((ls) => ls.id === serverStop.id)
+                : state.currentRouteStops.find((ls) => {
+                    if (ls.id && String(ls.id).startsWith('issued_')) return false;
+                    const sameCase = sCase && (String(ls.caseNumber || '').trim().replace(/\s+/g, '') === sCase.replace(/\s+/g, '') || (typeof matchCaseNumbers === 'function' && matchCaseNumbers(ls.caseNumber, sCase)));
+                    const sameLoc = serverStop.locationText && ls.locationText && (typeof matchLocations === 'function' ? matchLocations(ls.locationText, serverStop.locationText) : ls.locationText.trim() === serverStop.locationText.trim());
+                    return sCase ? (sameCase && sameLoc) : sameLoc;
+                  });
+              // จุดจากบัญชีจ่ายหมาย: ข้อมูลที่ตั้งยึดบัญชี — รับเฉพาะสถานะการส่ง/ภาพจากเซิร์ฟเวอร์
+              const statusOnly = localStop && localStop.source === 'issued';
 
               if (localStop) {
                 // 1. ซิงค์สถานะการส่งหมายและรูปภาพ
@@ -24249,6 +24252,7 @@ window.fetchActiveRouteFromServer = async function() {
                 }
 
                 // 2. ซิงค์การแก้ไขข้อมูลที่ตั้งจาก Mobile -> PC
+                if (statusOnly) return;
                 if (serverStop.locationText && localStop.locationText !== serverStop.locationText) {
                   localStop.locationText = serverStop.locationText;
                   changed = true;
@@ -24310,6 +24314,11 @@ window.fetchActiveRouteFromServer = async function() {
             });
           }
 
+          if (window.SLTS && SLTS.issuedRoute && SLTS.issuedRoute.reconcile) {
+            const rc2 = SLTS.issuedRoute.reconcile(state.currentRouteStops);
+            if (rc2.changed) { state.currentRouteStops = rc2.stops; changed = true; window.__sltsRouteFixed = true; }
+          }
+          if (window.__sltsRouteFixed && typeof window.saveRouteToServer === 'function') { window.__sltsRouteFixed = false; window.saveRouteToServer(); }
           if (changed) {
             try {
               localStorage.setItem('slts_shared_route_stops', JSON.stringify(state.currentRouteStops));

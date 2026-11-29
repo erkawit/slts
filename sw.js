@@ -29,6 +29,7 @@ const STATIC_ASSETS = [
   'js/slts-issued-route.js',
   'js/slts-route-screen.js',
   'js/slts-fullscreen.js',
+  'js/slts-dialog.js',
   'js/report-logic.js',
   'js/report-docx.js',
   'js/report-xlsx.js',

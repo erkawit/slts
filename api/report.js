@@ -520,6 +520,15 @@ actions.sr_issued_get = async (d, u) => {
 actions.sr_issued_upsert = async (d, u) => {
   const id = Number(d.id) || 0;
   const it = cleanIssued(d.item || {});
+  // v2.8.2: แก้บ้านเลขที่/หมู่ → ข้อความที่อยู่ต้องตรงกัน (เดิมช่องแยกเปลี่ยนแต่ข้อความที่อยู่ยังเป็นค่าเก่า ทำให้แผนที่/รายงานแสดงต่างกัน)
+  if (it.house_no || it.moo) {
+    const raw = String(it.address_raw || '').replace(/\s+/g, ' ').trim();
+    const rawHouse = raw.split(/\s(?:ม\.|หมู่)/)[0].trim();
+    const rawMoo = (raw.match(/(?:^|\s)(?:ม\.|หมู่(?:ที่)?)\s*([^\s]+)/) || [])[1] || '';
+    if (!raw || (it.house_no && rawHouse !== String(it.house_no).trim()) || (it.moo && rawMoo !== String(it.moo).trim())) {
+      it.address_raw = [it.house_no, it.moo ? 'ม. ' + it.moo : '', it.soi ? 'ซ. ' + it.soi : '', it.road ? 'ถ. ' + it.road : ''].filter(Boolean).join(' ');
+    }
+  }
   if (!it.t_no && !it.black_no) throw new HttpError(422, 'กรุณาระบุเลขหมาย ต. หรือหมายเลขคดีดำ');
   if (id) {
     const { rows: [old] } = await db.query('SELECT owner FROM sr_issued WHERE id = $1', [id]);

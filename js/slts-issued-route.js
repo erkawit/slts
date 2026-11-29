@@ -39,8 +39,31 @@
   const house = (v) => { const m = arabic(v).replace(/\s+/g, '').match(/\d+(?:[/-]\d+)*/); return m ? m[0].replace(/-/g, '/') : ''; };
   const defaultProvince = () => (APP() && APP().currentUser && APP().currentUser.assignedProvince) || 'อุดรธานี';
 
-  function issuedLocText(it) {
+  /**
+   * v2.8.2: ที่อยู่ที่ใช้แสดง — ถ้าช่องบ้านเลขที่/หมู่ (แก้ไขภายหลัง) ไม่ตรงกับข้อความที่อยู่เดิม ให้ยึดช่องที่แก้แล้ว
+   * (เดิมแสดง "171 ม. 9" ทั้งที่แก้เป็น 179 ม. 12 แล้ว)
+   */
+  function addrText(it) {
     const raw = clean(it.address_raw);
+    const hn = String(it.house_no || '').trim(); const mo = moo(it.moo);
+    const rawHouse = house(raw.split(/\s(?:ม\.|หมู่)/)[0]); const rawMoo = moo((raw.match(/(?:^|\s)(?:ม\.|หมู่(?:ที่)?)\s*([0-9๐-๙]+)/) || [])[1]);
+    const hnNum = house(hn);
+    const mismatch = (hnNum && rawHouse && hnNum !== rawHouse) || (mo && rawMoo && mo !== rawMoo) || (!raw && (hn || mo));
+    if (!mismatch) return raw;
+    const extra = [it.soi && it.soi !== '-' ? 'ซ.' + it.soi : '', it.road && it.road !== '-' ? 'ถ.' + it.road : ''].filter(Boolean).join(' ');
+    return [hn, mo ? 'ม. ' + mo : '', extra].filter(Boolean).join(' ');
+  }
+  /** ประเภทสถานที่จากช่องบ้านเลขที่: ตัวเลข = หมายบ้าน, ที่ทำการ/อบต./เทศบาล = ที่ทำการปกครองส่วนท้องถิ่น, อื่น ๆ = สถานที่อื่น */
+  function placeOf(it) {
+    const hn = String(it.house_no || '').trim();
+    const base = clean(it.address_raw).split(/\s(?:ม\.|หมู่|ต\.|อ\.)/)[0].trim();
+    const name = (hn && !/^\d/.test(arabic(hn)) ? hn : (!house(base) && base ? base : '')).trim();
+    if (!name) return { type: 'หมายบ้าน', admin: '', other: '' };
+    if (/ที่ทำการ|อบต|อ\.บ\.ต|เทศบาล|อบจ|ปกครอง|กำนัน|ผู้ใหญ่บ้าน/.test(name)) return { type: 'ที่ทำการปกครองส่วนท้องถิ่น', admin: name, other: '' };
+    return { type: 'อื่นๆ', admin: '', other: name };
+  }
+  function issuedLocText(it) {
+    const raw = addrText(it);
     return [raw, it.subdistrict && !raw.includes('ต.' + it.subdistrict) ? 'ต.' + it.subdistrict : '', it.district && !raw.includes('อ.' + it.district) ? 'อ.' + it.district : '']
       .filter(Boolean).join(' ').trim();
   }
@@ -103,6 +126,7 @@
     const province = String(it.province || defaultProvince()).replace(/^จ(\.|ังหวัด)\s*/, '');
     const caseNumber = caseOf(it).trim();
     const loc = issuedLocText(it);
+    const pl = placeOf(it);
     const h = house(it.house_no) || '';
     const m = moo(it.moo);
     let mt = null;
@@ -122,9 +146,9 @@
       source: 'issued',
       caseNumber,
       courtType: '', prefix: '', caseNo: '', caseYear: '', caseExtra: '',
-      locationType: 'หมายบ้าน',
-      houseNo: h, moo: m,
-      localAdminName: '', customOtherLocationName: '',
+      locationType: pl.type,
+      houseNo: pl.type === 'หมายบ้าน' ? h : '', moo: m,
+      localAdminName: pl.admin, customOtherLocationName: pl.other,
       locationText: loc,
       // ตำบล/อำเภอตามบัญชีจ่ายหมายเสมอ
       subdistrict: it.subdistrict || '', district: it.district || '', province,
@@ -158,16 +182,51 @@
    * รวมรายการจ่ายหมายเข้ากับเส้นทางเดิม: เพิ่มหมายใหม่, ตัดหมายจากบัญชีที่ส่ง/รายงานแล้ว, คงจุดอื่นที่ผู้ใช้จัดไว้
    * คืน { stops, added, removed }
    */
+  /**
+   * v2.8.2: ทำให้จุดจากรายการจ่ายหมายตรงกับบัญชีจ่ายหมายเสมอ (ข้อมูลในบัญชีคือข้อมูลจริง)
+   * - เลขคดี/ผู้รับ/ที่อยู่/ตำบล/อำเภอ/ประเภทสถานที่ ดึงจากบัญชีใหม่ทุกครั้ง (เดิมถูกข้อมูลของหมายอื่นในคดีเดียวกันเขียนทับ)
+   * - หมุดคำนวณใหม่จากประวัติ (ยกเว้นจุดที่ผู้ใช้ปักเอง หรือส่งแล้ว)
+   * - จุดซ้ำ (issuedId เดียวกัน) ตัดออก, หมายที่ไม่อยู่ในบัญชีที่ยังไม่ส่งแล้ว (และยังไม่ส่งในเส้นทางนี้) ตัดออก
+   * คืน { stops, changed, removed }
+   */
+  const PLACE_KEYS = ['caseNumber', 'houseNo', 'moo', 'locationText', 'subdistrict', 'district', 'province', 'recipient', 'summonType', 'seq', 'locationType', 'localAdminName', 'customOtherLocationName'];
+  const PIN_KEYS = ['lat', 'lng', 'imageUrl', 'matchType', 'matchNote', 'isMatched', 'hasCoords', 'unpinned'];
+  function reconcile(stops, pendingItems) {
+    const list = Array.isArray(stops) ? stops : [];
+    if (!cache.items && !pendingItems) {
+      try { const c = JSON.parse(localStorage.getItem('slts_issued_cache') || 'null'); if (c && Array.isArray(c.items)) { cache.items = c.items; cache.at = c.at || 0; } } catch (_) {}
+    }
+    if (!cache.items && !pendingItems) return { stops: list, changed: false, removed: 0 };
+    const pend = pendingItems || cache.pending || computePending();
+    const byId = new Map(pend.map((it) => [it.id, it]));
+    const allById = new Map((cache.items || pendingItems || []).map((it) => [it.id, it]));
+    const seen = new Set(); const out = []; let changed = false; let removed = 0;
+    for (const s of list) {
+      if (!s || s.source !== 'issued' || !s.issuedId) { out.push(s); continue; }
+      if (seen.has(s.issuedId)) { changed = true; removed++; continue; }
+      seen.add(s.issuedId);
+      const done = s.deliveryStatus && s.deliveryStatus !== 'pending';
+      const it = byId.get(s.issuedId) || (done ? allById.get(s.issuedId) : null);
+      if (!it) { if (done) out.push(s); else { changed = true; removed++; } continue; }
+      const f = stopFromIssued(it);
+      for (const k of PLACE_KEYS) if ((s[k] == null ? '' : s[k]) !== (f[k] == null ? '' : f[k])) { s[k] = f[k]; changed = true; }
+      if (!done && !s.userPinned) for (const k of PIN_KEYS) if ((s[k] == null ? null : s[k]) !== (f[k] == null ? null : f[k])) { s[k] = f[k]; changed = true; }
+      out.push(s);
+    }
+    return { stops: out, changed, removed };
+  }
+
   function mergeInto(existing, pendingItems) {
     const pendingIds = new Set((pendingItems || []).map((it) => it.id));
-    const kept = (existing || []).filter((s) => !(s.source === 'issued' && s.issuedId && !pendingIds.has(s.issuedId) && (!s.deliveryStatus || s.deliveryStatus === 'pending')));
-    const removed = (existing || []).length - kept.length;
+    const rc = reconcile(existing || [], pendingItems || []);
+    const kept = rc.stops.filter((s) => !(s.source === 'issued' && s.issuedId && !pendingIds.has(s.issuedId) && (!s.deliveryStatus || s.deliveryStatus === 'pending')));
+    const removed = rc.removed + (rc.stops.length - kept.length);
     const have = new Set(kept.map(stopKey));
     const fresh = buildStops((pendingItems || [])).filter((s) => !have.has(stopKey(s)) && !have.has('c' + caseKey(s.caseNumber) + '|' + house(s.houseNo)));
     // จุดที่ยังปักหมุดไม่ได้ไว้ท้ายสุด
     const isPin = (s) => Boolean(s.lat && s.lng && Number(s.lat) > 0 && Number(s.lng) > 0);
     const stops = [...kept.filter(isPin), ...fresh.filter(isPin), ...kept.filter((s) => !isPin(s)), ...fresh.filter((s) => !isPin(s))];
-    return { stops, added: fresh.length, removed };
+    return { stops, added: fresh.length, removed, changed: rc.changed };
   }
 
   function summary(stops) {
@@ -196,7 +255,7 @@
     return `ปักหมุดได้ ${sm.exact} · ใกล้เคียง ${sm.near} · ยังปักหมุดไม่ได้ ${sm.none}`;
   }
 
-  SLTS.issuedRoute = { fetchPending, computePending, buildStops, stopFromIssued, mergeInto, summary, summaryText, unpinnedBannerHtml, caseKey, issuedLocText, cache };
+  SLTS.issuedRoute = { fetchPending, computePending, buildStops, stopFromIssued, mergeInto, reconcile, addrText, placeOf, summary, summaryText, unpinnedBannerHtml, caseKey, issuedLocText, cache };
 })();
 
 /**

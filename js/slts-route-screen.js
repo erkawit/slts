@@ -82,7 +82,10 @@
       queue = q.map((x) => x.id + ':' + x.status).join(',');
     } catch (_) {}
     const rows = Array.isArray(S.allSheetRows) ? S.allSheetRows : [];
-    return [route.length, route.slice(-120), status.length, status.slice(-80), queue, rows.length, (rows[rows.length - 1] || {})._id || ''].join('|');
+    // v2.8.2: รวมลำดับ/ข้อมูลจุดปัจจุบัน — ถ้าเส้นทางเปลี่ยน (ซิงค์/แก้ไข) ต้องวาดใหม่ ไม่ให้ปุ่มชี้ผิดหมาย
+    let h = 0; const cs = (S.currentRouteStops || []).map((x) => x ? `${x.id}~${x.locationText}~${x.deliveryStatus}~${x.lat}` : '').join('^');
+    for (let i = 0; i < cs.length; i++) h = (h * 31 + cs.charCodeAt(i)) | 0;
+    return [h, route.length, route.slice(-120), status.length, status.slice(-80), queue, rows.length, (rows[rows.length - 1] || {})._id || ''].join('|');
   }
 
   function updateHeader() {

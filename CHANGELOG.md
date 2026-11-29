@@ -2,6 +2,15 @@
 
 สร้างอัตโนมัติจาก `version.json` ด้วย `npm run version:bump`
 
+## [2.8.2] - 2026-11-29
+### แก้ไข
+- `fetchActiveRouteFromServer`: จับคู่จุดด้วย id เท่านั้น (ไม่มี id → เลขคดี+ที่อยู่), ไม่ใช้ลำดับในรายการ; จุดจากบัญชีจ่ายหมายรับเฉพาะสถานะ/ภาพ
+- `SLTS.issuedRoute.reconcile()`: ข้อมูลที่ตั้งจากบัญชีจ่ายหมายเสมอ, ตัดซ้ำ/ค้าง, `saveRouteToServer` ชุดที่แก้แล้ว
+- `stopFromIssued`: ประเภทสถานที่ (ที่ทำการปกครองส่วนท้องถิ่น/อื่นๆ), `addrText` ยึดช่องบ้านเลขที่/หมู่ที่แก้แล้ว
+- `sr_issued_upsert`: ปรับ `address_raw` ให้ตรงกับบ้านเลขที่/หมู่
+### เพิ่ม
+- `js/slts-dialog.js`: ตัวแสดงหน้าต่างแบบเบา API เข้ากันได้กับ SweetAlert2 — โหลดแทน SweetAlert2 บนมือถือ/แอป (`window.SLTS_LITE_DIALOG`)
+
 ## [2.8.1] - 2026-11-29
 ### เพิ่ม
 - `js/slts-fullscreen.js`: หุ้ม `Swal.fire` บนมือถือ → หน้าเต็มจอ (`.slts-fs` + แถบหัว/ปุ่มย้อนกลับ) หรือแผ่นล่างจอ (`.slts-fs-sheet`) อัตโนมัติ; `--slts-vvh` ตามแป้นพิมพ์
