@@ -829,6 +829,24 @@ actions.delete = async (data, ctx) => {
   };
 };
 
+/**
+ * v2.9.5: ลบภาพส่งหมายของตัวเอง (ผู้บันทึก หรือผู้ดูแลระบบ) — ลบแบบเก็บประวัติ (deleted_at) กู้คืนได้
+ * ต้องระบุรายการชัดเจน (recordId หรือ fileId) — ไม่ลบด้วยเลขคดีอย่างเดียว
+ */
+actions.delete_photo = async (data, ctx) => {
+  const me = requireUser(ctx);
+  if (!num(data.recordId || data._id) && !str(data.fileId).trim()) throw new HttpError(400, 'ต้องระบุรายการที่จะลบ', 'BAD_REQUEST');
+  const target = await findTargetRow({ recordId: data.recordId || data._id, fileId: data.fileId });
+  if (!target) return { status: 'error', message: 'ไม่พบรายการภาพนี้บนเซิร์ฟเวอร์ (อาจถูกลบไปแล้ว)' };
+  if (!canEdit(me, target)) {
+    return { status: 'error', message: `ลบได้เฉพาะผู้บันทึก @${target.uploader} หรือผู้ดูแลระบบ` };
+  }
+  await db.query('UPDATE summons SET deleted_at = NOW(), updated_at = NOW() WHERE id = $1', [target.id]);
+  const trashed = target.drive_file_id ? await trashIfUnused(target.drive_file_id, target.id) : false;
+  await logActivity(me.username, me.role, 'PHOTO_DELETED', `ลบภาพส่งหมาย ${target.case_number} (#${target.id})`, { id: target.id, fileId: target.drive_file_id });
+  return { status: 'success', message: `ลบภาพของ ${target.case_number} แล้ว`, recordId: String(target.id), fileTrashed: Boolean(trashed) };
+};
+
 actions.upload_route_reference_image = async (data, ctx) => {
   requireUser(ctx);
   if (!data.imageBase64) return { status: 'success', fileId: '', fileUrl: '', imageUrl: '' };

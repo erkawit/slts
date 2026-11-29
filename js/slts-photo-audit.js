@@ -1,5 +1,5 @@
 /**
- * SLTS v2.9.4 — ตรวจภาพส่งหมาย (หน้าแผนที่เส้นทาง → ปุ่ม "ตรวจภาพ")
+ * SLTS v2.9.5 — ตรวจภาพส่งหมาย (หน้าแผนที่เส้นทาง → ปุ่ม "ตรวจภาพ")
  *
  * 1) รีเฟรช: ดึงประวัติล่าสุดแบบเบา + ซิงค์สถานะทุกหมายในรายการ
  * 2) ตรวจแบบเร็ว (ไม่ดาวน์โหลดภาพ — ใช้ข้อมูลที่มีในเครื่อง):
@@ -49,6 +49,11 @@
     rows.forEach((r) => { const f = rowFile(r); if (!f) return; if (!byFile.has(f)) byFile.set(f, []); byFile.get(f).push(r); });
     const stopFile = (s) => String(s.driveFileId || '').trim() || fileIdOf(s.capturedPhotoUrl) || fileIdOf(s.uploadedPhotoUrl);
     const fileUse = new Map();
+    const keyOf = (x) => {
+      const c = String(x.caseNumber || '').replace(/\s+/g, '').toLowerCase();
+      const a = typeof sltsAddrKey === 'function' ? sltsAddrKey(x.locationText || '') : { house: '', moo: '', flat: String(x.locationText || '').replace(/\s+/g, '') };
+      return c ? c + '|' + (a.house ? a.house + '/' + a.moo : a.flat) : '';
+    };
     stops.forEach((s) => { const f = stopFile(s); if (f) { if (!fileUse.has(f)) fileUse.set(f, []); fileUse.get(f).push(s); } });
     const verified = readV();
     const out = [];
@@ -83,14 +88,32 @@
         const others = (fid && byFile.get(fid) || []).filter((r) => r !== rec && rowCase(r) && !caseSame(rowCase(r), s.caseNumber));
         if (others.length) add('err', `ภาพเดียวกันถูกใช้กับคดี <b>${esc([...new Set(others.map(rowCase))].join(', '))}</b>`);
       }
-      const dupStops = fid ? (fileUse.get(fid) || []).filter((x) => x !== s) : [];
-      if (dupStops.length) add('err', `ภาพซ้ำกับหมาย <b>${esc(dupStops.map((x) => `${x.caseNumber} (${(x.locationText || '').split(' ต.')[0]})`).join(', '))}</b>`);
+      // ภาพเดียวกันติดหลายหมาย → แสดงเป็น "กลุ่ม" ด้านบน (ไม่ซ้ำข้อความในทุกการ์ด)
+      if (fid && new Set((fileUse.get(fid) || []).map((x) => keyOf(x) || x.id)).size > 1) item.inPhotoGroup = fid;
+      if (item.inPhotoGroup && item.level !== 'wait') item.level = 'err';
       const vk = s.id + '|' + (fid || '');
       if (verified[vk] && item.level !== 'wait') { item.level = 'ok'; item.verified = true; }
       out.push(item);
     }
     const rank = { err: 0, warn: 1, wait: 2, ok: 3 };
     out.sort((a, b) => rank[a.level] - rank[b.level]);
+    const groups = [];
+    // กลุ่ม: หมายเดียวกันซ้ำในรายการ (เลขคดี + บ้านเลขที่ + หมู่ เดียวกัน) → รวมเป็นรายการเดียว
+    const byKey = new Map();
+    stops.forEach((x) => { const k = keyOf(x); if (!k) return; if (!byKey.has(k)) byKey.set(k, []); byKey.get(k).push(x); });
+    byKey.forEach((list) => { if (list.length > 1) groups.push({ kind: 'dup', stops: list }); });
+    const dupStop = new Set(); byKey.forEach((list) => { if (list.length > 1) list.forEach((x) => dupStop.add(x)); });
+    // กลุ่ม: ภาพเดียวกันติดหลาย "หมายที่ต่างกัน" (หมายซ้ำของคดีเดียวกันจัดการด้วยการรวมแทน)
+    fileUse.forEach((list0, fid) => {
+      const seen = new Set(); const list = list0.filter((x) => { const k = keyOf(x) || x.id; if (seen.has(k)) return false; seen.add(k); return true; });
+      if (list.length < 2) return;
+      const rec = byFile.get(fid) ? byFile.get(fid)[byFile.get(fid).length - 1] : null;
+      // เดาเจ้าของจากบันทึกบนเซิร์ฟเวอร์ (เลขคดี+ที่อยู่ตรง)
+      const guess = rec ? list.find((x) => caseSame(rowCase(rec), x.caseNumber) && (!rowLoc(rec) || locSame(rowLoc(rec), x.locationText))) : null;
+      groups.push({ kind: 'photo', fid, stops: list, rec, owner: guess ? guess.id : '', photo: window.sltsImgUrl ? window.sltsImgUrl(fid, 400) : '' });
+    });
+    out.forEach((it) => { if (dupStop.has(it.stop) && !it.inPhotoGroup) it.inDup = true; });
+    out.groups = groups.sort((a, b) => (a.kind === 'dup') - (b.kind === 'dup'));
     return out;
   }
 
@@ -132,6 +155,26 @@
     return lines;
   }
 
+  /** อ่านลายน้ำ/ข้อมูลในไฟล์ของภาพกลุ่ม แล้วหาหมายที่ตรง (เลขคดี + ที่อยู่) */
+  async function findOwner(g) {
+    const url = window.sltsImgUrl ? window.sltsImgUrl(g.fid, 1600) : g.photo;
+    let blob; try { const r = await fetch(url, { mode: 'cors', cache: 'force-cache' }); if (!r.ok) throw 0; blob = await r.blob(); } catch (_) { return null; }
+    const G = SLTS.geo || {};
+    let wc = '', wl = '', wlat = 0, wlng = 0;
+    const meta = G.readEmbeddedMeta ? await G.readEmbeddedMeta(blob) : null;
+    if (meta) { wc = meta.case || ''; wl = meta.loc || ''; wlat = Number(meta.lat) || 0; wlng = Number(meta.lng) || 0; }
+    else if (G.readWatermark) {
+      const dataUrl = await new Promise((res) => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.onerror = () => res(''); fr.readAsDataURL(blob); });
+      const wm = dataUrl ? await G.readWatermark(dataUrl, null, { fast: true }) : null;
+      if (wm) { const raw = String(wm.raw || '').replace(/\s+/g, ''); wc = (raw.match(/[ก-ฮA-Za-z]{0,4}\d{1,6}\/\d{4}/) || [''])[0]; wlat = Number(wm.lat) || 0; wlng = Number(wm.lng) || 0; }
+    }
+    if (!wc && !wl && !wlat) return null;
+    let cands = g.stops.filter((x) => !wc || caseSame(wc, x.caseNumber));
+    if (wl && cands.length > 1) { const c2 = cands.filter((x) => locSame(wl, x.locationText)); if (c2.length) cands = c2; }
+    if (wlat && cands.length > 1) cands = cands.slice().sort((a, b) => km(wlat, wlng, Number(a.lat) || 0, Number(a.lng) || 0) - km(wlat, wlng, Number(b.lat) || 0, Number(b.lng) || 0));
+    return { stop: cands.length && (wc || wl) ? cands[0] : null, text: [wc, wl].filter(Boolean).join(' · ') || 'พิกัด' };
+  }
+
   // ------------------------------------------------------------------ แก้ข้อมูลบันทึกให้ตรงกับหมาย
   async function fixRecord(item) {
     const s = item.stop, r = item.rec;
@@ -167,9 +210,12 @@
         </div>
       </div>
       ${it.issues.length ? `<ul class="slts-au-iss">${it.issues.map((x) => `<li class="${x.lv}">${x.msg}</li>`).join('')}</ul>` : ''}
+      ${it.inPhotoGroup ? '<ul class="slts-au-iss"><li class="err">ภาพนี้ติดอยู่หลายหมาย — จัดการที่ "ต้องจัดการก่อน" ด้านบน</li></ul>' : ''}
+      ${it.inDup ? '<ul class="slts-au-iss"><li class="warn">หมายนี้มีซ้ำในรายการ — กด "รวมเป็นรายการเดียว" ด้านบน</li></ul>' : ''}
       <div class="slts-au-deep" hidden></div>
       <div class="slts-au-act">
         ${it.photo ? '<button type="button" data-au="view"><i class="fa-solid fa-eye"></i> ดูภาพ</button>' : ''}
+        ${it.level !== 'ok' || it.inPhotoGroup ? '<button type="button" data-au="detach"><i class="fa-solid fa-image"></i> เอาภาพออก</button>' : ''}
         ${it.photo && it.level !== 'wait' ? '<button type="button" data-au="deep"><i class="fa-solid fa-magnifying-glass"></i> ตรวจลายน้ำ</button>' : ''}
         <button type="button" data-au="retake"><i class="fa-solid fa-camera"></i> ถ่ายใหม่</button>
         ${it.rec && it.issues.some((x) => x.lv === 'err' && /เลขคดี|ที่อยู่ใน/.test(x.msg)) ? '<button type="button" data-au="fix"><i class="fa-solid fa-pen-to-square"></i> แก้ให้ตรงหมายนี้</button>' : ''}
@@ -178,13 +224,42 @@
     </div>`;
   }
 
+  const stTxt = (x) => x.deliveryStatus === 'uploaded' ? 'ส่งแล้ว' : x.deliveryStatus === 'captured_offline' ? 'รอส่ง' : 'ยังไม่ส่ง';
+  function groupHtml(g, gi) {
+    if (g.kind === 'photo') {
+      return `<div class="slts-au-card lv-err slts-au-group" data-g="${gi}">
+        <div class="slts-au-top">
+          ${g.photo ? `<img class="slts-au-img" data-ag="view" loading="lazy" decoding="async" src="${esc(g.photo)}" alt="">` : ''}
+          <div class="slts-au-info"><div class="slts-au-case">ภาพเดียวกันติดอยู่ ${g.stops.length} หมาย</div>
+            <div class="slts-au-loc">เลือกหมายที่เป็นเจ้าของภาพนี้ — หมายอื่นจะถูกเอาภาพออก (กลับเป็น "ยังไม่ส่ง")</div></div>
+        </div>
+        <div class="slts-au-pick">${g.stops.map((x) => `<label><input type="radio" name="own${gi}" value="${esc(x.id)}" ${g.owner === x.id ? 'checked' : ''}>
+          <span><b>${esc(x.caseNumber)}</b> · ${esc(x.locationText || '')} <i>(${stTxt(x)})</i></span></label>`).join('')}
+          <label><input type="radio" name="own${gi}" value="__none"><span>ไม่ใช่ของหมายใดในรายการนี้ (เอาออกทั้งหมด)</span></label></div>
+        <div class="slts-au-deep" hidden></div>
+        <div class="slts-au-act">
+          <button type="button" data-ag="view"><i class="fa-solid fa-eye"></i> ดูภาพ</button>
+          <button type="button" data-ag="find"><i class="fa-solid fa-wand-magic-sparkles"></i> หาเจ้าของจากลายน้ำ</button>
+          <button type="button" data-ag="apply" class="slts-au-primary"><i class="fa-solid fa-check"></i> ยืนยัน</button>
+        </div>
+      </div>`;
+    }
+    return `<div class="slts-au-card lv-warn slts-au-group" data-g="${gi}">
+      <div class="slts-au-case">หมายซ้ำในรายการ ${g.stops.length} รายการ</div>
+      <div class="slts-au-loc">${esc(g.stops[0].caseNumber)} · ${esc(g.stops[0].locationText || '')}</div>
+      <ul class="slts-au-iss">${g.stops.map((x) => `<li class="info">${esc(x.source === 'issued' ? 'จากบัญชีจ่ายหมาย' : 'จากเส้นทางเดิม')} · ${stTxt(x)}</li>`).join('')}</ul>
+      <div class="slts-au-act"><button type="button" data-ag="merge" class="slts-au-primary"><i class="fa-solid fa-object-group"></i> รวมเป็นรายการเดียว</button></div>
+    </div>`;
+  }
+
   function pageHtml(list, filter) {
     const n = (lv) => list.filter((x) => x.level === lv).length;
     const shown = filter === 'all' ? list : list.filter((x) => (filter === 'issue' ? (x.level === 'err' || x.level === 'warn') : x.level === filter));
     const tab = (k, label, cnt) => `<button type="button" class="slts-au-tab${filter === k ? ' on' : ''}" data-au-f="${k}">${label}${cnt != null ? ` <b>${cnt}</b>` : ''}</button>`;
     return `<div class="slts-au">
-      <div class="slts-au-sum">ตรวจ ${list.length} หมายที่มีภาพ · <span style="color:#dc2626">ปัญหา ${n('err')}</span> · <span style="color:#d97706">ควรตรวจ ${n('warn')}</span> · <span style="color:#2563eb">รอส่ง ${n('wait')}</span></div>
+      <div class="slts-au-sum">ตรวจ ${list.length} หมายที่มีภาพ${(list.groups || []).length ? ` · <b style="color:#dc2626">ต้องจัดการ ${list.groups.length} กลุ่ม</b>` : ''} · <span style="color:#dc2626">ปัญหา ${n('err')}</span> · <span style="color:#d97706">ควรตรวจ ${n('warn')}</span> · <span style="color:#2563eb">รอส่ง ${n('wait')}</span></div>
       <div class="slts-au-tabs">${tab('issue', 'ต้องตรวจ', n('err') + n('warn'))}${tab('wait', 'รอส่ง', n('wait'))}${tab('ok', 'ถูกต้อง', n('ok'))}${tab('all', 'ทั้งหมด', list.length)}</div>
+      ${(list.groups || []).length && (filter === 'issue' || filter === 'all') ? `<div class="slts-au-h">ต้องจัดการก่อน (${list.groups.length})</div><div class="slts-au-list">${list.groups.map(groupHtml).join('')}</div><div class="slts-au-h">รายหมาย</div>` : ''}
       <div class="slts-au-list">${shown.length ? shown.map((it) => cardHtml(it, list.indexOf(it))).join('') : '<div class="slts-au-empty"><i class="fa-solid fa-circle-check"></i><br>ไม่มีรายการในหมวดนี้</div>'}</div>
       <p class="slts-au-note"><i class="fa-solid fa-circle-info"></i> ตรวจจากข้อมูลในเครื่องโดยไม่ดาวน์โหลดภาพ · "ตรวจลายน้ำ" อ่านภาพทีละภาพเมื่อกด (ภาพจากกล้องของแอปอ่านได้ทันที)</p>
     </div>`;
@@ -227,6 +302,43 @@
         popup.addEventListener('click', async (e) => {
           const f = e.target.closest('[data-au-f]');
           if (f) { filter = f.getAttribute('data-au-f'); rerender(); return; }
+          const gb = e.target.closest('[data-ag]');
+          if (gb) {
+            const gcard = gb.closest('[data-g]'); const g = gcard && lastResult.groups[Number(gcard.getAttribute('data-g'))]; if (!g) return;
+            const ga = gb.getAttribute('data-ag');
+            if (ga === 'view') { if (typeof window.openFullScreenImage === 'function') window.openFullScreenImage(window.sltsImgUrl ? window.sltsImgUrl(g.fid, 1600) : g.photo); return; }
+            if (ga === 'find') {
+              const box = gcard.querySelector('.slts-au-deep'); box.hidden = false; box.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> กำลังอ่านลายน้ำ…'; gb.disabled = true;
+              const who = await findOwner(g).catch(() => null);
+              gb.disabled = false;
+              if (who && who.stop) { const r = gcard.querySelector(`input[value="${CSS.escape(who.stop.id)}"]`); if (r) r.checked = true; box.innerHTML = `<div class="good">✓ ลายน้ำระบุ ${esc(who.text)} → ตรงกับ <b>${esc(who.stop.caseNumber)}</b> · ${esc(who.stop.locationText || '')}</div>`; }
+              else box.innerHTML = `<div class="bad">${who && who.text ? `ลายน้ำระบุ ${esc(who.text)} — ไม่ตรงกับหมายใดในกลุ่มนี้` : 'อ่านลายน้ำไม่ได้ — โปรดดูภาพแล้วเลือกเอง'}</div>`;
+              return;
+            }
+            if (ga === 'apply') {
+              const sel = gcard.querySelector('input[type=radio]:checked');
+              if (!sel) { await Swal.fire({ icon: 'info', title: 'เลือกหมายที่เป็นเจ้าของภาพก่อน' }); return; }
+              g.stops.forEach((x) => { if (x.id !== sel.value && typeof window.sltsDetachStopPhoto === 'function') window.sltsDetachStopPhoto(x, { noPersist: true }); });
+              if (window.sltsPersistRoute) window.sltsPersistRoute();
+              if (typeof window.renderMobileRouteList === 'function') window.renderMobileRouteList();
+              lastResult = audit(); rerender(); flagList();
+              return;
+            }
+            if (ga === 'merge') {
+              const S = APP(); const rank = (x) => (x.deliveryStatus === 'uploaded' ? 3 : x.deliveryStatus === 'captured_offline' ? 2 : 0) + (x.source === 'issued' ? 0.5 : 0);
+              const keep = g.stops.slice().sort((a, b) => rank(b) - rank(a))[0];
+              const drop = new Set(g.stops.filter((x) => x !== keep));
+              // ข้อมูลภาพของรายการที่ตัดทิ้ง → ย้ายมาไว้ที่รายการที่เก็บ (ถ้ารายการที่เก็บยังไม่มี)
+              drop.forEach((x) => { if (!keep.capturedPhotoUrl && x.capturedPhotoUrl) { ['deliveryStatus', 'capturedPhotoUrl', 'driveFileId', 'uploadedAt', 'capturedAt'].forEach((k) => { keep[k] = x[k]; }); } });
+              S.currentRouteStops = (S.currentRouteStops || []).filter((x) => !drop.has(x));
+              if (window.sltsPersistRoute) window.sltsPersistRoute();
+              if (typeof window.renderMobileRouteList === 'function') window.renderMobileRouteList();
+              try { if (typeof window.initMobileModalMapInstance === 'function') window.initMobileModalMapInstance(); } catch (_) {}
+              lastResult = audit(); rerender(); flagList();
+              return;
+            }
+            return;
+          }
           const b = e.target.closest('[data-au]'); if (!b) return;
           const card = b.closest('[data-i]'); const it = card && lastResult[Number(card.getAttribute('data-i'))]; if (!it) return;
           const a = b.getAttribute('data-au'); const s = it.stop;
@@ -244,6 +356,9 @@
             Swal.close();
             const idx = (APP().currentRouteStops || []).findIndex((x) => x && x.id === s.id);
             if (idx >= 0 && typeof window.loadRouteStopIntoSummonsFormAndCamera === 'function') window.loadRouteStopIntoSummonsFormAndCamera(idx);
+          } else if (a === 'detach') {
+            const ok = await Swal.fire({ icon: 'warning', title: 'เอาภาพออกจากหมายนี้?', html: `<b>${esc(s.caseNumber)}</b><br>${esc(s.locationText || '')}<br><span style="font-size:12.5px;color:#64748b">หมายจะกลับเป็น "ยังไม่ส่ง" (บันทึกบนเซิร์ฟเวอร์ไม่ถูกลบ — ลบได้ที่ปุ่ม "ลบภาพ" ในรายการ)</span>`, showCancelButton: true, confirmButtonText: 'เอาออก', cancelButtonText: 'ยกเลิก', confirmButtonColor: '#dc2626' });
+            if (ok.isConfirmed && typeof window.sltsDetachStopPhoto === 'function') { window.sltsDetachStopPhoto(s); lastResult = audit(); rerender(); flagList(); }
           } else if (a === 'ok') {
             const v = readV(); v[s.id + '|' + (it.fid || '')] = Date.now(); saveV(v);
             it.level = 'ok'; it.verified = true; rerender(); flagList();

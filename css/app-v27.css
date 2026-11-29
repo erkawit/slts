@@ -385,3 +385,11 @@ html.slts-need-login body > *:not(#loginModal):not(script):not(style):not(.slts-
 html.slts-need-login #loginModal { display: flex !important; background: linear-gradient(160deg, #0f172a, #1e3a8a 60%, #312e81) !important; z-index: 9999990 !important; } /* ใต้หน้าต่างแจ้งเตือน (เช่น รหัสผ่านผิด) */
 html.slts-need-login #loginModal button[onclick="closeLoginModal()"] { display: none !important; }
 html.slts-need-login, html.slts-need-login body { overflow: hidden !important; }
+.slts-au-h { font-size: 12px; font-weight: 800; color: #334155; margin: 10px 2px 6px; text-transform: none; }
+.slts-au-pick { display: flex; flex-direction: column; gap: 4px; margin-top: 8px; }
+.slts-au-pick label { display: flex; gap: 8px; align-items: flex-start; padding: 8px; border: 1px solid #e2e8f0; border-radius: 10px; font-size: 12.5px; line-height: 1.4; background: #fff; }
+.slts-au-pick label:has(input:checked) { border-color: #2563eb; background: #eff6ff; }
+.slts-au-pick input { margin-top: 2px; flex: none; width: 18px; height: 18px; }
+.slts-au-pick i { color: #64748b; font-style: normal; }
+.slts-au-act .slts-au-primary { background: #2563eb !important; color: #fff !important; border-color: #2563eb !important; }
+.slts-au-act button[data-au="detach"] { background: #fef2f2; border-color: #fecaca; color: #b91c1c; }

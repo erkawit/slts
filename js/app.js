@@ -706,6 +706,118 @@ function sltsStopIs(stop, ref, stops) {
 window.sltsStopIs = sltsStopIs;
 window.sltsCaseShared = sltsCaseShared;
 
+// v2.9.5: ภาพที่ผู้ใช้ "เอาออกจากหมายนี้" แล้ว — ไม่ให้ระบบจับคู่ภาพนั้นกลับมาใส่หมายนี้อีก
+const SLTS_DETACH_KEY = 'slts_photo_detached_v1';
+function sltsDetachedMap() { try { return JSON.parse(localStorage.getItem(SLTS_DETACH_KEY) || '{}'); } catch (_) { return {}; } }
+function sltsRowFileId(row) {
+  const f = String((row && row['Drive File ID']) || '').trim();
+  if (f) return f;
+  const link = String((row && (row['ลิงก์รูปภาพใน Google Drive'] || row['ลิงก์รูปภาพ'])) || '');
+  const m = link.match(/[?&]f=([^&]+)/) || link.match(/id=([a-zA-Z0-9_-]{10,})/) || link.match(/\/d\/([a-zA-Z0-9_-]{10,})/);
+  return m ? decodeURIComponent(m[1]) : '';
+}
+function sltsRowDetachedFor(stop, row) {
+  if (!stop || !stop.id) return false;
+  const list = sltsDetachedMap()[stop.id];
+  if (!list || !list.length) return false;
+  const f = sltsRowFileId(row);
+  return Boolean(f && list.includes(f));
+}
+window.sltsRowFileId = sltsRowFileId;
+
+/** บันทึกเส้นทางปัจจุบัน (เครื่อง + เซิร์ฟเวอร์) */
+window.sltsPersistRoute = function() {
+  try {
+    const uId = getRouteDeliveryUserKey();
+    localStorage.setItem('slts_shared_route_stops', JSON.stringify(state.currentRouteStops));
+    // เก็บข้อมูลเดิมของเส้นทาง (ผู้รับ/ประเภท) ไว้ — ถ้าหาย ระบบจะไม่ยอมรับเส้นทางนี้แล้วไปหยิบสำเนาเก่ามาแทน
+    let prev = {}; try { prev = JSON.parse(localStorage.getItem('slts_user_route_' + uId) || '{}') || {}; } catch (_) {}
+    const me = String((state.currentUser && state.currentUser.username) || uId || '').toLowerCase();
+    localStorage.setItem('slts_user_route_' + uId, JSON.stringify(Object.assign({ user_id: me, target_user_id: me }, prev, {
+      stops: cleanStopsForStorage(state.currentRouteStops), startLocation: state.routeStartLocation, endLocation: state.routeEndLocation,
+      isRoundTrip: state.isRoundTrip, timestamp: new Date().toISOString()
+    })));
+    if (typeof saveCurrentRouteStopsHistory === 'function') saveCurrentRouteStopsHistory(state.currentRouteStops);
+    if (window.SLTS && SLTS.route && SLTS.route.persist) SLTS.route.persist('mobile');
+  } catch (e) {}
+  if (typeof saveRouteToServer === 'function' && navigator.onLine) saveRouteToServer();
+};
+
+/** เอาภาพออกจากหมาย (ในเครื่อง) — หมายกลับเป็น "ยังไม่ส่ง" และจำไว้ไม่จับคู่ภาพนี้กลับมาอีก */
+window.sltsDetachStopPhoto = function(stop, opts = {}) {
+  if (!stop) return;
+  // รายการอาจถูกสร้างใหม่ระหว่างรอผู้ใช้ยืนยัน → ใช้ object ปัจจุบันตาม id
+  if (stop.id) { const cur = (state.currentRouteStops || []).find((x) => x && x.id === stop.id); if (cur && cur !== stop) { ['driveFileId', 'capturedPhotoUrl'].forEach((k) => { if (!cur[k] && stop[k]) cur[k] = stop[k]; }); stop = cur; } }
+  const fid = String(stop.driveFileId || '').trim() || (window.sltsRowFileId ? sltsRowFileId({ 'ลิงก์รูปภาพใน Google Drive': stop.capturedPhotoUrl || '' }) : '');
+  if (stop.id && fid) {
+    const m = sltsDetachedMap(); m[stop.id] = Array.from(new Set([...(m[stop.id] || []), fid])).slice(-20);
+    try { localStorage.setItem(SLTS_DETACH_KEY, JSON.stringify(m)); } catch (_) {}
+  }
+  // งานในคิวของหมายนี้ (ยังไม่ส่ง) → ยกเลิก
+  try {
+    const q = getBackgroundQueue();
+    q.filter((it) => it.stopId && stop.id && it.stopId === stop.id).forEach((it) => {
+      removeBackgroundQueueItem(it.id);
+      if (window.SLTS && SLTS.vault) SLTS.vault.setStatus(it.id, 'cancelled').catch(() => {});
+    });
+    updateBackgroundQueueUI();
+  } catch (_) {}
+  // สถานะที่จำไว้ของหมายนี้
+  try {
+    const uId = getRouteDeliveryUserKey();
+    const map = getRouteStopStatusMap(uId);
+    Object.keys(map).forEach((k) => { const e = map[k]; if (e && (k === 'id_' + stop.id || (e.id && e.id === stop.id) || (!e.id && sltsStopIs(stop, e)))) delete map[k]; });
+    saveRouteStopStatusMap(map, uId);
+  } catch (_) {}
+  stop.deliveryStatus = 'pending'; stop.capturedPhotoUrl = null; stop.uploadedPhotoUrl = null; stop.driveFileId = null;
+  stop.capturedAt = null; stop.uploadedAt = null; delete stop.matchedRow;
+  if (!opts.noPersist) {
+    window.sltsPersistRoute();
+    if (typeof renderMobileRouteList === 'function') renderMobileRouteList();
+  }
+};
+
+/** ปุ่ม "ลบภาพ" ในรายการส่งหมาย */
+window.sltsRemoveStopPhoto = async function(index) {
+  const stop = (state.currentRouteStops || [])[index];
+  if (!stop) return;
+  const fid = String(stop.driveFileId || '').trim() || sltsRowFileId({ 'ลิงก์รูปภาพใน Google Drive': stop.capturedPhotoUrl || '' });
+  const queued = getBackgroundQueue().some((q) => q.stopId && q.stopId === stop.id);
+  const rec = fid ? (state.allSheetRows || []).find((r) => sltsRowFileId(r) === fid) : null;
+  const esc = (v) => String(v == null ? '' : v).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const thumb = stop.capturedPhotoUrl && !/^data:/.test(stop.capturedPhotoUrl) ? stop.capturedPhotoUrl : (stop.capturedPhotoUrl || '');
+  const html = `<div style="text-align:left;font-size:13.5px;line-height:1.5">
+      ${thumb ? `<img src="${esc(thumb)}" style="width:100%;max-height:180px;object-fit:cover;border-radius:12px;margin-bottom:8px">` : ''}
+      <b>${esc(stop.caseNumber)}</b><br><span style="color:#475569">${esc(stop.locationText || '')}</span>
+      ${rec ? `<div style="margin-top:6px;color:#64748b;font-size:12px">บันทึกบนเซิร์ฟเวอร์: ${esc(rec['เลขคดี'])} · ${esc(rec['วัน-เวลาบันทึก'] || '')}</div>` : ''}
+    </div>`;
+  if (queued || stop.deliveryStatus === 'captured_offline') {
+    const r = await Swal.fire({ icon: 'warning', title: 'ลบภาพของหมายนี้?', html: html + '<p style="margin-top:8px;font-size:12.5px;color:#b45309">ภาพยังไม่ได้ส่งขึ้นระบบ — จะยกเลิกการส่งและลบภาพนี้</p>', showCancelButton: true, confirmButtonText: 'ลบภาพ', cancelButtonText: 'ยกเลิก', confirmButtonColor: '#dc2626' });
+    if (r.isConfirmed) window.sltsDetachStopPhoto(stop);
+    return;
+  }
+  const r = await Swal.fire({
+    icon: 'warning', title: 'ลบภาพของหมายนี้?', html,
+    showCancelButton: true, showDenyButton: Boolean(rec),
+    confirmButtonText: rec ? 'ลบภาพบนเซิร์ฟเวอร์ด้วย' : 'เอาภาพออกจากหมายนี้',
+    denyButtonText: 'เอาออกจากหมายนี้เท่านั้น', cancelButtonText: 'ยกเลิก',
+    confirmButtonColor: '#dc2626', denyButtonColor: '#475569'
+  });
+  if (r.isDenied || (r.isConfirmed && !rec)) { window.sltsDetachStopPhoto(stop); return; }
+  if (!r.isConfirmed) return;
+  try {
+    Swal.fire({ title: 'กำลังลบภาพ…', allowOutsideClick: false, showConfirmButton: false, didOpen: () => Swal.showLoading() });
+    const res = await SLTS.api('delete_photo', { recordId: rec._id, fileId: fid });
+    if (!res || res.status !== 'success') throw new Error((res && res.message) || 'ลบไม่สำเร็จ');
+    state.allSheetRows = (state.allSheetRows || []).filter((x) => x !== rec);
+    window.sltsDetachStopPhoto(stop);
+    Swal.fire({ toast: true, position: 'top', icon: 'success', title: 'ลบภาพแล้ว', timer: 1800, showConfirmButton: false });
+  } catch (e) {
+    const again = await Swal.fire({ icon: 'error', title: 'ลบบนเซิร์ฟเวอร์ไม่สำเร็จ', text: (e && e.message) || String(e), showCancelButton: true, confirmButtonText: 'เอาออกจากหมายนี้เท่านั้น', cancelButtonText: 'ปิด' });
+    if (again.isConfirmed) window.sltsDetachStopPhoto(stop);
+  }
+};
+
 function matchStopWithSheetRow(stop, row) {
   if (!stop || !row) return false;
 
@@ -17097,6 +17209,7 @@ function getStopDisplayPhotoData(stop) {
     // 3.1 ตรวจสอบความตรงกันผ่าน matchStopWithSheetRow
     for (let i = allRows.length - 1; i >= 0; i--) {
       const row = allRows[i];
+      if (sltsRowDetachedFor(stop, row)) continue;
       if (typeof matchStopWithSheetRow === 'function' ? matchStopWithSheetRow(stop, row) : false) {
         const rImg = typeof extractRowImageUrl === 'function' ? extractRowImageUrl(row) : '';
         if (rImg) {
@@ -25729,6 +25842,7 @@ window.getNewlyUploadedPhotoForStop = function(stop) {
     const routeStartTime = typeof getRouteStartTime === 'function' ? getRouteStartTime() : 0;
     for (let i = state.allSheetRows.length - 1; i >= 0; i--) {
       const row = state.allSheetRows[i];
+      if (sltsRowDetachedFor(stop, row)) continue;
       if (typeof matchStopWithSheetRow === 'function' ? matchStopWithSheetRow(stop, row) : false) {
         const driveFileId = String(row['Drive File ID'] || '').trim() || (row['ลิงก์รูปภาพใน Google Drive'] ? extractDriveIdFromUrl(row['ลิงก์รูปภาพใน Google Drive']) : '');
         const driveUrl = row['ลิงก์รูปภาพใน Google Drive'] || (driveFileId ? sltsImgUrl(driveFileId, 1600) : '');
@@ -25892,6 +26006,7 @@ window.syncStopsWithDeliveryStatus = function(stops) {
     if (allRows.length > 0) {
       for (let rIdx = allRows.length - 1; rIdx >= 0; rIdx--) {
         const row = allRows[rIdx];
+        if (sltsRowDetachedFor(stop, row)) continue; // v2.9.5: ภาพที่ผู้ใช้เอาออกจากหมายนี้แล้ว
         if (typeof matchStopWithSheetRow === 'function' ? matchStopWithSheetRow(stop, row) : false) {
           const hasImg = Boolean(row['ลิงก์รูปภาพใน Google Drive'] || row['Drive File ID'] || row['ชื่อไฟล์รูปภาพ'] || row['fileName']);
           if (hasImg) {
@@ -27660,6 +27775,9 @@ window.renderMobileRouteList = function() {
             ${delStatus === 'captured_offline' ? `<button type="button" onclick="retryStopUpload(sltsIdxFor(this, ${index}))" class="py-1.5 px-2.5 bg-amber-500 hover:bg-amber-600 active:scale-95 text-white border border-amber-600 rounded-xl text-[11px] font-bold flex items-center justify-center gap-1 transition cursor-pointer shadow-xs" title="อัพโหลดหมายนี้อีกครั้ง">
               <i class="fa-solid fa-cloud-arrow-up text-[10px]"></i> อัพโหลดอีกครั้ง
             </button>` : ''}
+            ${(delStatus === 'uploaded' || delStatus === 'captured_offline') ? `<button type="button" onclick="sltsRemoveStopPhoto(sltsIdxFor(this, ${index}))" class="py-1.5 px-2.5 bg-red-50 hover:bg-red-100 active:scale-95 text-red-700 border border-red-200 rounded-xl text-[11px] font-bold flex items-center justify-center gap-1 transition cursor-pointer shadow-2xs" title="ลบภาพของหมายนี้">
+              <i class="fa-solid fa-image text-[10px]"></i><i class="fa-solid fa-xmark text-[9px] -ml-0.5"></i> ลบภาพ
+            </button>` : ''}
             ${delStatus !== 'uploaded' ? `
               <button type="button" onclick="markStopDeliveredManually(sltsIdxFor(this, ${index}))" class="py-1.5 px-2.5 bg-slate-100 hover:bg-slate-200 active:scale-95 text-slate-700 border border-slate-300 rounded-xl text-[11px] font-bold flex items-center justify-center gap-1 transition cursor-pointer shadow-2xs" title="แจ้งส่งหมายแล้ว">
                 <i class="fa-solid fa-check-double text-[10px] text-emerald-600"></i> ส่งแล้ว
@@ -27679,10 +27797,10 @@ window.renderMobileRouteList = function() {
           </div>
         ` : ''}
         <div class="flex items-center gap-1 flex-shrink-0 self-center">
-          <button type="button" onclick="openAddRouteStopModal(${index})" class="p-1.5 text-blue-600 hover:bg-blue-100/60 rounded-lg cursor-pointer" title="แก้ไข">
+          <button type="button" onclick="openAddRouteStopModal(sltsIdxFor(this, ${index}))" class="p-1.5 text-blue-600 hover:bg-blue-100/60 rounded-lg cursor-pointer" title="แก้ไข">
             <i class="fa-solid fa-pen-to-square text-xs"></i>
           </button>
-          <button type="button" onclick="deleteRouteStop(${index}, event); renderMobileRouteList(); initMobileModalMapInstance();" class="p-1.5 text-red-600 hover:bg-red-100/60 rounded-lg cursor-pointer" title="ลบ">
+          <button type="button" onclick="deleteRouteStop(sltsIdxFor(this, ${index}), event); renderMobileRouteList(); initMobileModalMapInstance();" class="p-1.5 text-red-600 hover:bg-red-100/60 rounded-lg cursor-pointer" title="ลบ">
             <i class="fa-solid fa-trash-can text-xs"></i>
           </button>
         </div>

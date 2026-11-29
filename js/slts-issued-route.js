@@ -91,7 +91,11 @@
     const ck = caseKey(caseOf(it)); if (!ck) return false;
     const from = isoDay(it.entry_date) || isoDay(it.period_start);
     const h = house(it.house_no);
+    // v2.9.5: ภาพที่ผู้ใช้ "เอาออกจากหมายนี้" แล้ว ไม่นับว่าหมายนี้ส่งแล้ว
+    let det = null; try { det = (JSON.parse(localStorage.getItem('slts_photo_detached_v1') || '{}') || {})['issued_' + it.id] || null; } catch (_) {}
+    const rf = (r) => (typeof window.sltsRowFileId === 'function' ? window.sltsRowFileId(r) : String(r['Drive File ID'] || ''));
     return (historyIndex(rows).get(ck) || []).some((r) => {
+      if (det && det.length && det.includes(rf(r))) return false;
       if (h) { const rh = house(r['บ้านเลขที่'] || '') || house(String(r['ที่ตั้งส่งหมาย (เต็ม)'] || r['ที่ตั้งส่งหมาย'] || '').split(/\s/)[0]); if (rh && rh !== h) return false; }
       if (!from) return true;
       const d = rowDate(r); return !d || d >= new Date(from.getTime() - 864e5);
@@ -119,7 +123,8 @@
   function histVer() {
     const rows = (APP() && Array.isArray(APP().allSheetRows)) ? APP().allSheetRows : [];
     const last = rows[rows.length - 1] || {};
-    return rows.length + ':' + (last._id || last['Timestamp'] || last['วันที่บันทึก'] || '');
+    let d = ''; try { d = String((localStorage.getItem('slts_photo_detached_v1') || '').length); } catch (_) {}
+    return rows.length + ':' + (last._id || last['Timestamp'] || last['วันที่บันทึก'] || '') + ':' + d;
   }
   let pendingSig = '';
   function computePending() {

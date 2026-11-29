@@ -2,6 +2,15 @@
 
 สร้างอัตโนมัติจาก `version.json` ด้วย `npm run version:bump`
 
+## [2.9.5] - 2026-11-29
+### เพิ่ม
+- `actions.delete_photo` (api/slts.js): ลบภาพส่งหมายแบบ soft delete — ระบุ recordId/fileId เท่านั้น, `canEdit` (ผู้บันทึก/แอดมิน), `trashIfUnused`, `PHOTO_DELETED` log
+- `sltsRemoveStopPhoto` / `sltsDetachStopPhoto` / `sltsPersistRoute` (app.js) + ปุ่ม "ลบภาพ" ในการ์ดรายการ; `slts_photo_detached_v1` กันการจับคู่ภาพกลับ (sync, getNewlyUploadedPhotoForStop, servedInHistory)
+- หน้าตรวจภาพ: กลุ่ม `photo` (เลือกเจ้าของ/อ่านลายน้ำ `findOwner`) และกลุ่ม `dup` (รวมรายการ), ปุ่ม "เอาภาพออก" รายการ
+### แก้ไข
+- `sltsPersistRoute` คงฟิลด์ผู้รับของ `slts_user_route_*` และเรียก `SLTS.route.persist` — เดิม getUserActiveRoute ไม่ยอมรับแล้วหยิบสำเนาเก่า
+- ปุ่มแก้ไข/ลบจุดในรายการมือถือใช้ `sltsIdxFor`
+
 ## [2.9.4] - 2026-11-29
 ### เพิ่ม
 - `js/slts-photo-audit.js` (`SLTS.photoAudit`, ปุ่ม `data-rs="audit"`): ตรวจภาพแบบเร็วจาก `allSheetRows` + ตรวจลายน้ำทีละภาพ (`readEmbeddedMeta` → OCR) + `edit_record` แก้บันทึก + ยืนยัน (`slts_photo_verified_v1`)
