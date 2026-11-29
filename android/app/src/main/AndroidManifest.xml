@@ -42,6 +42,11 @@
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <!-- บันทึกภาพลงคลังภาพ: Android 9 ลงไปเท่านั้น (Android 10+ ไม่ต้องใช้สิทธิ์) -->
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />
+    <!-- v2.8.3: คลังภาพ — เลือกภาพจากเครื่อง และอ่านพิกัด GPS ที่ฝังในภาพ (ไม่ถูกตัดออก) -->
+    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
+    <uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED" />
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
+    <uses-permission android:name="android.permission.ACCESS_MEDIA_LOCATION" />
 
     <!-- คุณสมบัติฮาร์ดแวร์ที่แอปต้องการ -->
     <uses-feature android:name="android.hardware.camera" android:required="true" />

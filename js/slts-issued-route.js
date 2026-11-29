@@ -115,14 +115,44 @@
     }
     return computePending();
   }
+  // v2.8.3: รุ่นของข้อมูลประวัติ — ใช้เป็นกุญแจแคช (คำนวณหนักเฉพาะเมื่อประวัติ/บัญชีเปลี่ยนจริง)
+  function histVer() {
+    const rows = (APP() && Array.isArray(APP().allSheetRows)) ? APP().allSheetRows : [];
+    const last = rows[rows.length - 1] || {};
+    return rows.length + ':' + (last._id || last['Timestamp'] || last['วันที่บันทึก'] || '');
+  }
+  let pendingSig = '';
   function computePending() {
+    const sig = histVer() + '|' + (cache.at || 0) + '|' + ((cache.items || []).length);
+    if (cache.pending && pendingSig === sig) return cache.pending;
     const rows = (APP() && Array.isArray(APP().allSheetRows)) ? APP().allSheetRows : [];
     cache.pending = (cache.items || []).filter((it) => (!it.report_status || it.report_status === 'none') && !servedInHistory(it, rows));
+    pendingSig = sig;
     return cache.pending;
   }
 
-  /** แปลงรายการจ่ายหมาย → จุดส่งหมายบนแผนที่ */
+  /** แปลงรายการจ่ายหมาย → จุดส่งหมายบนแผนที่ (แคชผลจับคู่ประวัติ — การค้นประวัติทั้งหมดหนักมาก) */
+  /** เฉพาะข้อมูลที่ตั้ง/คดีจากบัญชี (ไม่ค้นประวัติ) */
+  function placeFields(it) {
+    const pl = placeOf(it); const h = house(it.house_no) || '';
+    return {
+      caseNumber: caseOf(it).trim(), houseNo: pl.type === 'หมายบ้าน' ? h : '', moo: moo(it.moo), locationText: issuedLocText(it),
+      subdistrict: it.subdistrict || '', district: it.district || '', province: String(it.province || defaultProvince()).replace(/^จ(\.|ังหวัด)\s*/, ''),
+      recipient: it.recipient || '', summonType: it.summon_type || '', seq: it.seq || '',
+      locationType: pl.type, localAdminName: pl.admin, customOtherLocationName: pl.other,
+    };
+  }
+  const stopMemo = new Map();
   function stopFromIssued(it) {
+    const key = it.id + '|' + (it.updated_at || '') + '|' + histVer();
+    const hit = stopMemo.get(key);
+    if (hit) return Object.assign({}, hit);
+    const out = stopFromIssuedRaw(it);
+    if (stopMemo.size > 3000) stopMemo.clear();
+    stopMemo.set(key, out);
+    return Object.assign({}, out);
+  }
+  function stopFromIssuedRaw(it) {
     const province = String(it.province || defaultProvince()).replace(/^จ(\.|ังหวัด)\s*/, '');
     const caseNumber = caseOf(it).trim();
     const loc = issuedLocText(it);
@@ -191,8 +221,17 @@
    */
   const PLACE_KEYS = ['caseNumber', 'houseNo', 'moo', 'locationText', 'subdistrict', 'district', 'province', 'recipient', 'summonType', 'seq', 'locationType', 'localAdminName', 'customOtherLocationName'];
   const PIN_KEYS = ['lat', 'lng', 'imageUrl', 'matchType', 'matchNote', 'isMatched', 'hasCoords', 'unpinned'];
+  let lastQuietSig = '';
   function reconcile(stops, pendingItems) {
     const list = Array.isArray(stops) ? stops : [];
+    // ข้อมูลเหมือนรอบก่อนที่ตรวจแล้วไม่มีอะไรต้องแก้ → ข้ามทันที (เรียกทุกครั้งที่ซิงค์เส้นทาง)
+    let sig = '';
+    if (!pendingItems) {
+      let h = 0; const t = list.map((x) => x ? `${x.issuedId || ''}~${x.locationText || ''}~${x.caseNumber || ''}~${x.deliveryStatus || ''}~${x.lat || ''}` : '').join('^');
+      for (let i = 0; i < t.length; i++) h = (h * 31 + t.charCodeAt(i)) | 0;
+      sig = h + '|' + list.length + '|' + (cache.at || 0) + '|' + histVer();
+      if (sig === lastQuietSig) return { stops: list, changed: false, removed: 0 };
+    }
     if (!cache.items && !pendingItems) {
       try { const c = JSON.parse(localStorage.getItem('slts_issued_cache') || 'null'); if (c && Array.isArray(c.items)) { cache.items = c.items; cache.at = c.at || 0; } } catch (_) {}
     }
@@ -208,11 +247,17 @@
       const done = s.deliveryStatus && s.deliveryStatus !== 'pending';
       const it = byId.get(s.issuedId) || (done ? allById.get(s.issuedId) : null);
       if (!it) { if (done) out.push(s); else { changed = true; removed++; } continue; }
-      const f = stopFromIssued(it);
-      for (const k of PLACE_KEYS) if ((s[k] == null ? '' : s[k]) !== (f[k] == null ? '' : f[k])) { s[k] = f[k]; changed = true; }
-      if (!done && !s.userPinned) for (const k of PIN_KEYS) if ((s[k] == null ? null : s[k]) !== (f[k] == null ? null : f[k])) { s[k] = f[k]; changed = true; }
+      // ตรวจข้อมูลที่ตั้งก่อน (เบา ไม่ค้นประวัติ) — ค้นประวัติเพื่อปักหมุดใหม่เฉพาะจุดที่ข้อมูลผิดจริง
+      const fp = placeFields(it);
+      let wrong = false;
+      for (const k of PLACE_KEYS) if ((s[k] == null ? '' : s[k]) !== (fp[k] == null ? '' : fp[k])) { s[k] = fp[k]; changed = true; wrong = true; }
+      if (wrong && !done && !s.userPinned) {
+        const f = stopFromIssued(it);
+        for (const k of PIN_KEYS) if ((s[k] == null ? null : s[k]) !== (f[k] == null ? null : f[k])) { s[k] = f[k]; changed = true; }
+      }
       out.push(s);
     }
+    if (sig && !changed) lastQuietSig = sig;
     return { stops: out, changed, removed };
   }
 

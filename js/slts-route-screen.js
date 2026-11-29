@@ -162,7 +162,11 @@
       const S = APP();
       const ready = S && S.currentUser && S.currentUser.role && S.currentUser.role !== 'guest' && Array.isArray(S.allSheetRows) && S.allSheetRows.length;
       if (!ready) return setTimeout(tick, 1500);
-      ric(() => { if (!screen) prewarm(); });
+      // v2.8.3: รอให้กล้องแสดงภาพก่อน (ไม่แย่งเครื่องตอนเปิดกล้อง) — เตรียมแผนที่ตอนเครื่องว่าง
+      const v = document.getElementById('videoPreview');
+      const camOn = document.getElementById('cameraModal') && !document.getElementById('cameraModal').classList.contains('hidden');
+      if (camOn && v && v.readyState < 2 && tries < 30) return setTimeout(tick, 1500);
+      setTimeout(() => ric(() => { if (!screen) prewarm(); }), 2500);
     };
     if (document.readyState === 'complete') setTimeout(tick, 2000); else window.addEventListener('load', () => setTimeout(tick, 2000));
   })();

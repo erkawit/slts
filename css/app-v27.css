@@ -262,3 +262,17 @@ html.slts-dlg-open, html.slts-dlg-open body { overflow: hidden; }
 @keyframes sltsToastOut { to { transform: translateY(-8px); opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .slts-dlg-c, .slts-dlg, .slts-toast { animation: none !important; } }
 .slts-dlg :is(input, select, textarea) { min-width: 0; max-width: 100%; }
+
+/* v2.8.3: หน้าสิทธิ์ของแอป */
+.slts-perm { display: flex; flex-direction: column; gap: 8px; text-align: left; }
+.slts-perm-lead { margin: 0 0 4px; font-size: 13.5px; color: #475569; }
+.slts-perm-row { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 14px; background: #fff; border: 1px solid #e5e7eb; }
+.slts-perm-row.no { border-color: #fcd34d; background: #fffbeb; }
+.slts-perm-ic { width: 36px; height: 36px; flex: none; display: grid; place-items: center; border-radius: 11px; background: #eff6ff; color: #2563eb; font-size: 16px; }
+.slts-perm-row.no .slts-perm-ic { background: #fef3c7; color: #b45309; }
+.slts-perm-t { flex: 1; min-width: 0; display: flex; flex-direction: column; font-size: 14px; color: #111827; }
+.slts-perm-t span { font-size: 12px; color: #6b7280; }
+.slts-perm-t em { color: #b45309; font-style: normal; }
+.slts-perm-st { flex: none; color: #059669; font-weight: 700; font-size: 12.5px; }
+.slts-perm-fix { flex: none; border: 0; border-radius: 10px; background: #2563eb; color: #fff; font-weight: 700; font-size: 13px; padding: 8px 12px; min-height: 38px; }
+.slts-perm-note { margin: 6px 0 0; font-size: 12px; color: #64748b; line-height: 1.45; }

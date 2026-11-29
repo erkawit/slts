@@ -13191,7 +13191,8 @@ function initLocationService() {
     }
 
     // ตรวจสอบสิทธิ์เบื้องต้นผ่าน Permissions API บนมือถือ (Chrome/Safari)
-    if (sltsMobileLogic() && navigator.permissions && navigator.permissions.query) {
+    // v2.8.3: ในแอป Android ไม่ใช้ Permissions API ของเว็บ (ตอบ "denied/prompt" ไม่ตรงกับสิทธิ์จริงของแอป → เคยเด้งเตือนซ้ำ)
+    if (sltsMobileLogic() && !(window.SLTS && SLTS.isNative) && navigator.permissions && navigator.permissions.query) {
       try {
         navigator.permissions.query({ name: 'geolocation' }).then((result) => {
           if (result.state === 'denied') {

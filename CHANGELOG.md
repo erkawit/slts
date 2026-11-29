@@ -2,6 +2,14 @@
 
 สร้างอัตโนมัติจาก `version.json` ด้วย `npm run version:bump`
 
+## [2.8.3] - 2026-11-29
+### แก้ไข
+- ประสิทธิภาพ: `reconcile` ตรวจข้อมูลที่ตั้งแบบเบา (`placeFields`) ค้นประวัติเฉพาะจุดที่ผิด, แคช `stopFromIssued`/`computePending` ตามรุ่นประวัติ, ข้ามเมื่อข้อมูลไม่เปลี่ยน (2.4 วินาที → ~4 ms ที่ประวัติ 20,000 แถว)
+- เตรียมหน้าแผนที่หลังกล้องพร้อม; ตัด `setOffscreenPreRaster`
+### เพิ่ม
+- MainActivity ขอสิทธิ์กล้อง/ตำแหน่ง/คลังภาพครั้งเดียวตอนเปิดแอป, `onPermissionRequest`/`onGeolocationPermissionsShowPrompt` อนุญาตทันทีเมื่อมีสิทธิ์
+- `SltsNative.permissionStatus/requestAppPermissions/openAppSettings/openLocationSettings`, `js/slts-permissions.js` หน้าสิทธิ์ของแอป
+
 ## [2.8.2] - 2026-11-29
 ### แก้ไข
 - `fetchActiveRouteFromServer`: จับคู่จุดด้วย id เท่านั้น (ไม่มี id → เลขคดี+ที่อยู่), ไม่ใช้ลำดับในรายการ; จุดจากบัญชีจ่ายหมายรับเฉพาะสถานะ/ภาพ

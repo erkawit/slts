@@ -1,6 +1,11 @@
 package com.udoncourt.summonstracker;
 
+import android.Manifest;
 import android.content.ContentResolver;
+import android.content.Context;
+import android.content.pm.PackageManager;
+import android.location.LocationManager;
+import android.provider.Settings;
 import android.content.ContentValues;
 import android.content.Intent;
 import android.media.MediaScannerConnection;
@@ -93,6 +98,67 @@ public class SltsNativePlugin extends Plugin {
                 call.reject("บันทึกภาพลงคลังภาพไม่สำเร็จ: " + e.getMessage(), e);
             }
         }).start();
+    }
+
+    // ---------------------------------------------------------------
+    // v2.8.3: สิทธิ์ของแอป (กล้อง / ตำแหน่ง / คลังภาพ)
+    // ---------------------------------------------------------------
+    private boolean granted(String p) {
+        return ContextCompat.checkSelfPermission(getContext(), p) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    /** สถานะสิทธิ์ + บริการตำแหน่งของเครื่องเปิดอยู่หรือไม่ */
+    @PluginMethod
+    public void permissionStatus(PluginCall call) {
+        JSObject r = new JSObject();
+        r.put("camera", granted(Manifest.permission.CAMERA));
+        r.put("location", granted(Manifest.permission.ACCESS_FINE_LOCATION) || granted(Manifest.permission.ACCESS_COARSE_LOCATION));
+        r.put("preciseLocation", granted(Manifest.permission.ACCESS_FINE_LOCATION));
+        boolean photos = Build.VERSION.SDK_INT >= 33
+            ? (granted(Manifest.permission.READ_MEDIA_IMAGES) || (Build.VERSION.SDK_INT >= 34 && granted(Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED)))
+            : granted(Manifest.permission.READ_EXTERNAL_STORAGE);
+        r.put("photos", photos);
+        boolean svc = true;
+        try {
+            LocationManager lm = (LocationManager) getContext().getSystemService(Context.LOCATION_SERVICE);
+            svc = lm != null && (lm.isProviderEnabled(LocationManager.GPS_PROVIDER) || lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER));
+        } catch (Exception ignored) { }
+        r.put("locationService", svc);
+        call.resolve(r);
+    }
+
+    /** ขอสิทธิ์ที่ยังขาดอีกครั้ง (ถ้าผู้ใช้เคยเลือก "ไม่อนุญาต" ถาวร ระบบจะไม่ถาม → ใช้ openAppSettings) */
+    @PluginMethod
+    public void requestAppPermissions(PluginCall call) {
+        if (getActivity() instanceof MainActivity) {
+            ((MainActivity) getActivity()).runOnUiThread(() -> {
+                MainActivity a = (MainActivity) getActivity();
+                a.requestCoreRuntimePermissions();
+                a.runAfterPermissions(() -> permissionStatus(call));
+            });
+        } else permissionStatus(call);
+    }
+
+    /** เปิดหน้าตั้งค่าของแอปนี้ (เปิดสิทธิ์ที่ถูกปฏิเสธไว้ถาวร) */
+    @PluginMethod
+    public void openAppSettings(PluginCall call) {
+        try {
+            Intent i = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", getContext().getPackageName(), null));
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            getActivity().startActivity(i);
+            call.resolve();
+        } catch (Exception e) { call.reject("เปิดหน้าตั้งค่าไม่ได้", e); }
+    }
+
+    /** เปิดหน้าตั้งค่าตำแหน่ง (GPS) ของเครื่อง */
+    @PluginMethod
+    public void openLocationSettings(PluginCall call) {
+        try {
+            Intent i = new Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS);
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            getActivity().startActivity(i);
+            call.resolve();
+        } catch (Exception e) { call.reject("เปิดหน้าตั้งค่าไม่ได้", e); }
     }
 
     @PluginMethod
