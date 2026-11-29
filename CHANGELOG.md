@@ -2,6 +2,13 @@
 
 สร้างอัตโนมัติจาก `version.json` ด้วย `npm run version:bump`
 
+## [2.7.8] - 2026-11-29
+### แก้ไข (ด่วน)
+- ถ่ายภาพไม่สำเร็จ `lat.toFixed is not a function`: payload ลายน้ำส่งพิกัดเป็นข้อความ (`formatFullCoordinateString`) → `MapSnapshotManager.getMapImage` → staticmap.openstreetmap.de ล่ม → `drawVectorMapFallback` เรียก `.toFixed` บนข้อความ
+  · `getMapImage`: `Number()` เสมอ, แคชแยกตามขนาด, ต่อ tile จาก tile.openstreetmap.org (timeout 1.5s), ล้มเหลว → fallback ทันที + พัก 5 นาที
+- เปิดแผนที่เส้นทาง (มือถือ): วาดหน้าต่างก่อนแล้วคำนวณใน frame ถัดไป; `sltsCaseParts` (memo) ใน `matchCaseNumbers`; `route_status_update` ที่ส่งจากแท็บเดียวกัน (`_sltsFrom`) ไม่ประมวลผลซ้ำ
+- ผลวัด (CPU ช้า 4 เท่า, 713 รายการ, 39 จุด): หน้าต่างขึ้น 0.38s, รายการ 1.1s (เดิม 1.9s, จอดำก่อนหน้าต่างขึ้น)
+
 ## [2.7.7] - 2026-11-29
 ### แก้ไข (ประสิทธิภาพบนมือถือ)
 - ค้นหาข้อมูลหมาย: ดัชนีค้นหา (จังหวัด/ข้อความ) สร้างครั้งเดียวต่อชุดข้อมูล, debounce 180ms, การ์ดสูงสุด 30 คดี (+10 รายการจ่ายหมาย), DocumentFragment

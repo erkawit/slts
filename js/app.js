@@ -108,6 +108,7 @@ window.formatFullCoordinateString = formatFullCoordinateString;
 
 // Cache Constants
 const CACHE_KEY_SHEET_DATA = 'slts_sheet_data_cache';
+window.__sltsTabId = window.__sltsTabId || ('t' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8));
 /**
  * v2.7.6: ตรวจว่าเป็นข้อมูลหมายจริง (มีคอลัมน์เลขคดี/_id) — กันกรณีแอป APK ได้หน้า index.html มาแทนข้อมูล
  * (การอัปเดตเบื้องหลังเดิมโหลด CSV จาก URL ว่าง → Capacitor ตอบ index.html → Papa แปลงเป็นแถวขยะทับข้อมูลทั้งหมด)
@@ -593,15 +594,19 @@ function matchCaseNumbers(caseA, caseB) {
   if (!normA || !normB) return false;
   if (normA === normB) return true;
 
-  // ตรวจสอบกรณีเลขคดีและปีตรงกัน เช่น "123/2569" กับ "ผบ123/2569"
-  const mA = normA.match(/(\d+)\/(\d{4})/);
-  const mB = normB.match(/(\d+)\/(\d{4})/);
-  if (mA && mB && mA[1] === mB[1] && mA[2] === mB[2]) {
-    const prefA = normA.replace(/\d+\/\d{4}/, '');
-    const prefB = normB.replace(/\d+\/\d{4}/, '');
-    if (!prefA || !prefB || prefA === prefB) return true;
+  // ตรวจสอบกรณีเลขคดีและปีตรงกัน เช่น "123/2569" กับ "ผบ123/2569" (v2.7.8: แยกส่วนเลขคดีครั้งเดียวต่อข้อความ)
+  const A = sltsCaseParts(normA); const B = sltsCaseParts(normB);
+  if (A && B && A.n === B.n && A.y === B.y) {
+    if (!A.p || !B.p || A.p === B.p) return true;
   }
   return false;
+}
+const __sltsCasePartsCache = new Map();
+function sltsCaseParts(norm) {
+  return sltsMemo(__sltsCasePartsCache, norm, (k) => {
+    const m = k.match(/(\d+)\/(\d{4})/);
+    return m ? { n: m[1], y: m[2], p: k.replace(/\d+\/\d{4}/, '') } : null;
+  });
 }
 window.matchCaseNumbers = matchCaseNumbers;
 
@@ -24052,7 +24057,8 @@ window.saveRouteToServer = function(routeData = null) {
             type: 'route_status_update',
             user_id: userId,
             stops: cleaned,
-            timestamp: payload.timestamp
+            timestamp: payload.timestamp,
+            _sltsFrom: window.__sltsTabId // v2.7.8: ให้หน้าเดียวกันไม่ประมวลผลซ้ำ (ข้อมูลอยู่ในเครื่องแล้ว)
           });
         } catch (bce) {}
       }
@@ -24392,6 +24398,7 @@ window.initMobileHandoffReceiver = function() {
           }
 
           // ตรวจสอบกรณีเป็นการอัปเดตสถานะการส่งหมายรายจุด (Route Status Update)
+          if (event.data.type === 'route_status_update' && event.data._sltsFrom && event.data._sltsFrom === window.__sltsTabId) return;
           if (event.data.type === 'route_status_update') {
             if (uId && targetUserId === uId && Array.isArray(event.data.stops)) {
               if (!sltsMobileLogic()) {
@@ -27031,10 +27038,13 @@ window.showMobileRouteMapModal = function() {
       popup: 'slts-swal-fullscreen-80 slts-swal-no-padding rounded-2xl overflow-hidden'
     },
     didOpen: () => {
-      renderMobileRouteList();
-      setTimeout(() => {
+      // v2.7.8: แสดงหน้าต่างก่อน (ไม่ให้จอดำค้าง) แล้วค่อยคำนวณรายการ/สร้างแผนที่ในเฟรมถัดไป
+      const listEl = document.getElementById('mobileMapRouteStopsList');
+      if (listEl) listEl.innerHTML = '<div class="p-6 text-center text-xs text-gray-500"><i class="fa-solid fa-spinner fa-spin mr-1"></i> กำลังโหลดรายการส่งหมาย…</div>';
+      requestAnimationFrame(() => setTimeout(() => {
         initMobileModalMapInstance();
-      }, 200);
+        setTimeout(() => { if (document.getElementById('mobileMapRouteStopsList')) renderMobileRouteList(); }, 0);
+      }, 0));
       // v2.7.6: รวมรายการจ่ายหมายที่ยังไม่ส่ง (ไม่ต้องจัดจาก PC ก่อน)
       if (typeof window.sltsEnsureMobileIssuedRoute === 'function') {
         window.sltsEnsureMobileIssuedRoute({}).then((changed) => { if (changed && document.getElementById('mobileMapRouteStopsList')) window.sltsRefreshMobileRouteView(); }).catch(() => {});
