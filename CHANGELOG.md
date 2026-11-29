@@ -2,6 +2,12 @@
 
 สร้างอัตโนมัติจาก `version.json` ด้วย `npm run version:bump`
 
+## [2.7.9] - 2026-11-29
+### เพิ่ม
+- `sltsQuickStopUpload` (js/slts-issued-route.js): ปุ่มแนบภาพในรายการแผนที่เส้นทาง (มือถือ) → อัปโหลดโดยไม่ต้องกรอกข้อมูล, OCR ลายน้ำ + ช่องติ๊ก "ภาพมีลายน้ำแล้ว", ประทับลายน้ำเมื่อไม่มี, เข้าคิว `enqueueBackgroundUpload` เหมือนกล้อง
+### แก้ไข
+- `SLTS.issuedRoute` อ่าน `state` ของ app.js ผ่าน `typeof state` (เป็น `const` ไม่อยู่บน `window`) — การตัดรายการจ่ายหมายที่ส่งแล้ว / จังหวัด / จุดเริ่มต้น ทำงานถูกต้อง
+
 ## [2.7.8] - 2026-11-29
 ### แก้ไข (ด่วน)
 - ถ่ายภาพไม่สำเร็จ `lat.toFixed is not a function`: payload ลายน้ำส่งพิกัดเป็นข้อความ (`formatFullCoordinateString`) → `MapSnapshotManager.getMapImage` → staticmap.openstreetmap.de ล่ม → `drawVectorMapFallback` เรียก `.toFixed` บนข้อความ
