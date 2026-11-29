@@ -2,6 +2,11 @@
 
 สร้างอัตโนมัติจาก `version.json` ด้วย `npm run version:bump`
 
+## [2.9.3] - 2026-11-29
+### แก้ไข
+- `findProvinceByDistrict`: ตาราง Map อำเภอ→จังหวัด + memo (ค้นหาครั้งแรกค้าง 947 ms → 0 ที่ CPU 4x, 3,000 แถว)
+- ค้นหามือถือ: debounce 1 วินาที, Enter ค้นทันที, ข้ามระหว่าง IME composition, สร้างดัชนีตอนเครื่องว่าง
+
 ## [2.9.2] - 2026-11-29
 ### เพิ่ม
 - `js/slts-dialog.js`: หน้าซ้อน (`under` stack) — ซ้อนเมื่อแตะในหน้าแล้วเปิดหน้าใหม่ / มี `pushMobileModalState` / `sltsPush`; ย้อนกลับเผยหน้าเดิม; `Swal.close()` ปิดทุกชั้น; `Swal.depth()`, `Swal.back()`; ห่อ `handleMobileModalBackOrClose`

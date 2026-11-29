@@ -5740,17 +5740,26 @@ function formatThaiDateDisplay(dateInput) {
 // -------------------------------------------------------------------------
 // Helper ตรวจสอบและค้นหาจังหวัดของข้อมูลรายการ
 // -------------------------------------------------------------------------
+// v2.9.3: ตารางอำเภอ → จังหวัด สร้างครั้งเดียว (เดิมไล่ทุกอำเภอทั้งประเทศใหม่ทุกแถว → ค้นหาครั้งแรกค้าง ~1 วินาที)
+let _sltsDistProvMap = null;
+const _sltsDistProvMemo = new Map();
 function findProvinceByDistrict(districtName) {
   if (!districtName || typeof THAILAND_ADDRESS_DATA === 'undefined') return '';
-  const dClean = districtName.trim().replace(/^อ\./, '').replace(/^อำเภอ/, '').replace(/^เขต/, '');
-  for (const [prov, distObj] of Object.entries(THAILAND_ADDRESS_DATA)) {
-    for (const d of Object.keys(distObj)) {
-      if (d === districtName || d.replace(/^เขต/, '') === dClean || d.replace(/^อำเภอ/, '') === dClean) {
-        return prov;
+  const hit = _sltsDistProvMemo.get(districtName);
+  if (hit !== undefined) return hit;
+  if (!_sltsDistProvMap) {
+    _sltsDistProvMap = new Map();
+    for (const [prov, distObj] of Object.entries(THAILAND_ADDRESS_DATA)) {
+      for (const d of Object.keys(distObj)) {
+        for (const k of [d, d.replace(/^เขต/, ''), d.replace(/^อำเภอ/, '')]) if (k && !_sltsDistProvMap.has(k)) _sltsDistProvMap.set(k, prov);
       }
     }
   }
-  return '';
+  const dClean = districtName.trim().replace(/^อ\./, '').replace(/^อำเภอ/, '').replace(/^เขต/, '');
+  const prov = _sltsDistProvMap.get(districtName) || _sltsDistProvMap.get(dClean) || '';
+  if (_sltsDistProvMemo.size > 5000) _sltsDistProvMemo.clear();
+  _sltsDistProvMemo.set(districtName, prov);
+  return prov;
 }
 
 function getRowProvince(row) {
@@ -8325,14 +8334,35 @@ window.openMobileCaseSearchModal = async function(initialQuery = '', forceLock =
 
       // แสดงรายการเดิมที่มีอยู่ทันทีก่อน
       renderList(initialQuery || '');
-      // v2.7.7: รอให้หยุดพิมพ์ 180ms ก่อนค้นหา (พิมพ์ต่อเนื่องไม่ค้าง)
-      let searchTimer = null;
-      searchInput.addEventListener('input', (e) => {
-        const v = e.target.value;
+      // v2.9.3: พิมพ์เสร็จแล้วรอ 1 วินาทีค่อยค้นหา (ไม่ค้นระหว่างพิมพ์), กดปุ่มค้นหาบนแป้นพิมพ์ = ค้นทันที
+      //         ระหว่างประกอบตัวอักษรไทย (IME) ไม่ค้นหา
+      let searchTimer = null; let composing = false; let lastQ = null;
+      const SEARCH_WAIT = 1000;
+      const runSearch = () => {
         clearTimeout(searchTimer);
-        if (!v.trim()) { renderList(''); return; }
-        searchTimer = setTimeout(() => renderList(v), 180);
+        const v = searchInput.value;
+        if (v === lastQ) return;
+        lastQ = v;
+        renderList(v);
+      };
+      const schedule = () => {
+        clearTimeout(searchTimer);
+        if (composing) return;
+        const v = searchInput.value;
+        if (!v.trim()) { lastQ = v; renderList(''); return; }
+        if (countTxt && v !== lastQ) countTxt.innerHTML = '<span class="text-gray-400"><i class="fa-solid fa-keyboard mr-1"></i>พิมพ์เสร็จแล้วจะค้นหาอัตโนมัติ…</span>';
+        searchTimer = setTimeout(runSearch, SEARCH_WAIT);
+      };
+      searchInput.addEventListener('compositionstart', () => { composing = true; clearTimeout(searchTimer); });
+      searchInput.addEventListener('compositionend', () => { composing = false; schedule(); });
+      searchInput.addEventListener('input', (e) => { if (e.isComposing) return; schedule(); });
+      searchInput.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); runSearch(); try { searchInput.blur(); } catch (_) {} }
       });
+      searchInput.addEventListener('search', () => { if (!searchInput.value) { lastQ = ''; renderList(''); } }); // ปุ่มล้างคำค้น
+      lastQ = initialQuery || '';
+      // สร้างดัชนีค้นหาไว้ก่อนตอนเครื่องว่าง (ไม่ไปทำตอนกดค้นหาครั้งแรก)
+      (window.requestIdleCallback || ((f) => setTimeout(f, 300)))(() => { try { ensureSearchIndex(); } catch (_) {} });
 
       /**
        * ฟังก์ชันอัปเดตข้อมูลเบื้องหลังอัตโนมัติ (Silent Background Update ตามข้อ 2)
