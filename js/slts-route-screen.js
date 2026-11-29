@@ -37,6 +37,7 @@
         <div class="slts-rs-title"><b>แผนที่เส้นทางส่งหมาย</b><span id="mobileRouteStopCountText">-</span></div>
         <button type="button" class="slts-rs-ic" id="btnMobileIssuedRoute" data-rs="issued" aria-label="ดึงรายการจ่ายหมาย" title="ดึงรายการจ่ายหมายที่ยังไม่ส่ง"><i class="fa-solid fa-file-import"></i></button>
         <button type="button" class="slts-rs-ic" data-rs="retry" aria-label="ตรวจสอบเพื่ออัปโหลดใหม่" title="ตรวจสอบเพื่ออัปโหลดใหม่"><i class="fa-solid fa-cloud-arrow-up"></i><span class="slts-rs-dot" data-rs="queue" hidden></span></button>
+        <button type="button" class="slts-rs-ic" data-rs="audit" aria-label="ตรวจภาพส่งหมาย" title="รีเฟรชและตรวจภาพส่งหมาย"><i class="fa-solid fa-images"></i><span class="slts-rs-dot slts-rs-dot-n" data-rs="auditdot" hidden></span></button>
         <button type="button" class="slts-rs-ic" data-rs="nav" aria-label="นำทางทั้งหมด" title="นำทางทั้งหมดใน Google Maps"><i class="fa-solid fa-diamond-turn-right"></i></button>
       </header>
       <div class="slts-rs-map">
@@ -59,6 +60,7 @@
       if (a === 'back') hide();
       else if (a === 'issued') window.sltsEnsureMobileIssuedRoute({ manual: true, fresh: true }).then((c) => { if (c) refresh(true); });
       else if (a === 'retry' && typeof window.triggerCheckAndRetryUploads === 'function') window.triggerCheckAndRetryUploads();
+      else if (a === 'audit' && typeof window.sltsOpenPhotoAudit === 'function') window.sltsOpenPhotoAudit();
       else if (a === 'nav' && typeof window.openFullRouteInGoogleMaps === 'function') window.openFullRouteInGoogleMaps();
       else if (a === 'center' && typeof window.centerMobileModalMap === 'function') window.centerMobileModalMap();
       else if (a === 'share' && typeof window.openShareRouteModal === 'function') window.openShareRouteModal();

@@ -1832,7 +1832,8 @@ document.addEventListener('DOMContentLoaded', () => {
   initMobileHandoffReceiver();
   renderDesktopFormHistoryCard();
   updateBackgroundQueueUI();
-  processBackgroundQueue();
+  // v2.9.4: ส่งคิวที่ค้างเฉพาะเมื่อเข้าสู่ระบบแล้ว (ยังไม่ล็อกอิน = ส่งไม่ได้อยู่แล้ว ไม่ต้องเปลืองเครื่อง)
+  if (state.currentUser && state.currentUser.role && state.currentUser.role !== 'guest') processBackgroundQueue();
 
   // กู้คืนเป้าหมายการส่งหมายที่เลือกไว้ (ถ่ายภาพหมายนี้) ข้ามการรีเฟรชหรือสลับเคลียร์แอพ
   try {
@@ -1889,26 +1890,20 @@ document.addEventListener('DOMContentLoaded', () => {
   const isLoggedIn = !!state.currentUser && state.currentUser.role && state.currentUser.role !== 'guest' && !!state.currentUser.username;
 
   if (isMobileView()) {
-    // จอมือถือ หรือ Tablet โหมดมือถือ: เมื่อเปิดเข้าใช้งานให้เข้าสู่โหมดกล้องทันทีเสมอ
-    openCameraModal().catch(e => console.warn('Camera open error:', e));
-
-    // หากไม่ได้อยู่ในสถานะล็อกอินอยู่ ให้มี Pop Up บังคับให้ล็อกอินไว้ด้านบนเสมอ
+    // v2.9.4: ต้องเข้าสู่ระบบก่อนเสมอ — ยังไม่ล็อกอิน: หน้าล็อกอินเท่านั้น (ไม่เปิดกล้อง/GPS) ล็อกอินแล้วจึงเปิดกล้อง (closeLoginModal)
     if (!isLoggedIn) {
-      setTimeout(() => {
-        openLoginModal(true);
-      }, 350);
+      openLoginModal(true);
     } else {
+      openCameraModal().catch(e => console.warn('Camera open error:', e));
       enforceProvinceBoundaryOnStartup();
     }
   } else {
     // จอคอมพิวเตอร์ หรือ Tablet โหมด PC: แสดงหน้าแบบฟอร์ม 2 คอลัมน์ตามเดิม
     switchTab('form');
 
-    // ตรวจสอบการเข้าสู่ระบบ: หากยังไม่ได้ล็อกอิน ให้แสดง Pop Up ล็อกอินขึ้นมาบังทันที เพื่อป้องกันบุคคลภายนอกเข้าใช้งานระบบ
+    // ตรวจสอบการเข้าสู่ระบบ: หากยังไม่ได้ล็อกอิน ให้แสดงหน้าล็อกอินทันที เพื่อป้องกันบุคคลภายนอกเข้าใช้งานระบบ
     if (!isLoggedIn) {
-      setTimeout(() => {
-        openLoginModal(true);
-      }, 250);
+      openLoginModal(true);
     }
 
     // ตรวจสอบและขออนุญาตเข้าถึงกล้องในระบบสำหรับหน้าจอคอมพิวเตอร์ / โหมด PC
@@ -2581,6 +2576,7 @@ window.performDirectLogout = function(sourceMode = (sltsMobileLogic() ? 'mobile'
 
   if (elements.userDropdownMenu) elements.userDropdownMenu.classList.add('hidden');
   updateAuthUI();
+  try { const pw = document.getElementById('loginPassword'); if (pw) pw.value = ''; } catch (_) {} // v2.9.4: ไม่ค้างรหัสผ่านไว้ในช่อง
 
   // ปิด SweetAlert ทันที
   Swal.close();
@@ -2620,6 +2616,12 @@ window.handleGlobalClick = function(e) {
 
 window.openLoginModal = function(isForced = false) {
   if (!elements.loginModal) return;
+  // v2.9.4: บังคับล็อกอิน = หน้าล็อกอินเต็มจอ ส่วนอื่นซ่อนและหยุดทำงาน (กล้อง/หน้าแผนที่)
+  if (isForced) {
+    document.documentElement.classList.add('slts-need-login');
+    try { if (typeof window.pauseCameraStream === 'function') window.pauseCameraStream(); } catch (_) {}
+    try { if (typeof window.sltsCloseRouteScreen === 'function') window.sltsCloseRouteScreen(); } catch (_) {}
+  }
   elements.loginModal.classList.remove('hidden');
   elements.loginModal.classList.add('flex');
   const closeBtn = elements.loginModal.querySelector('button[onclick="closeLoginModal()"]');
@@ -2636,6 +2638,8 @@ window.openLoginModal = function(isForced = false) {
 
 window.closeLoginModal = function() {
   if (!elements.loginModal) return;
+  if (state.currentUser && state.currentUser.role && state.currentUser.role !== 'guest') document.documentElement.classList.remove('slts-need-login');
+  else if (document.documentElement.classList.contains('slts-need-login')) return; // ยังไม่ล็อกอิน ปิดหน้าล็อกอินไม่ได้
   elements.loginModal.classList.add('hidden');
   elements.loginModal.classList.remove('flex');
 
@@ -8097,6 +8101,8 @@ window.openMobileCaseSearchModal = async function(initialQuery = '', forceLock =
     allowOutsideClick: !isOutside,
     allowEscapeKey: !isOutside,
     didOpen: () => {
+      // v2.9.4: มือถือ (ตัวแสดงหน้าแบบเบา) จัดหน้าเต็มจอเอง — ไม่ต้องบีบ padding แบบ SweetAlert เดิม
+      if (!(window.Swal && Swal.__sltsLite)) {
       // บีบพื้นที่ส่วนหัวในกรอบสี่เหลี่ยมสีแดงขึ้นชิดขอบบนทันที กำจัด padding/margin ส่วนเกินทั้งหมด
       const titleEl = Swal.getTitle();
       if (titleEl) {
@@ -8119,6 +8125,7 @@ window.openMobileCaseSearchModal = async function(initialQuery = '', forceLock =
       if (containerEl) {
         containerEl.style.setProperty('align-items', 'flex-start', 'important');
         containerEl.style.setProperty('padding-top', 'max(4px, env(safe-area-inset-top, 4px))', 'important');
+      }
       }
 
       const searchInput = document.getElementById('mobileSearchInput');
@@ -8515,6 +8522,7 @@ window.openMobileSubRecordsModal = function(caseNumber) {
     showConfirmButton: false,
     allowOutsideClick: false,
     didOpen: () => {
+      if (window.Swal && Swal.__sltsLite) return; // v2.9.4: มือถือจัดหน้าเต็มจอเอง
       const titleEl = Swal.getTitle();
       if (titleEl) {
         titleEl.style.setProperty('padding', '0', 'important');

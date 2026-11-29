@@ -28,6 +28,7 @@ const STATIC_ASSETS = [
   'js/slts-features.js',
   'js/slts-issued-route.js',
   'js/slts-route-screen.js',
+  'js/slts-photo-audit.js',
   'js/slts-fullscreen.js',
   'js/slts-dialog.js',
   'js/slts-permissions.js',

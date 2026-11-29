@@ -324,3 +324,64 @@ html body .swal2-container.slts-fs-c.slts-fs-c-page.slts-mobile-search-container
 .slts-dlg.slts-photo-detail-popup .swal2-html-container .max-h-\[55vh\] { max-height: 62vh !important; }
 /* ช่องค้นหาติดใต้แถบหัวเสมอ (เลื่อนผลค้นหาแล้วยังพิมพ์ได้) */
 .slts-dlg.slts-mobile-search-popup div:has(> #mobileSearchInput) { position: sticky; top: -10px; z-index: 5; background: #f8fafc; margin: -10px -12px 0 !important; padding: 10px 12px 8px; box-shadow: 0 6px 8px -8px rgba(15,23,42,.25); }
+
+/* ===== v2.9.4 ===== */
+/* แถบหัวทุกหน้าเป็นแบบเดียวกัน (หน้าค้นหา/รายการย่อย/รายละเอียดภาพ เดิมเป็นแถบขาว ต่างจากหน้าอื่น) */
+.slts-dlg.slts-fs .swal2-title.slts-fs-titlebar { background: linear-gradient(90deg, #1d4ed8, #4338ca) !important; color: #fff !important; border-bottom: 0 !important;
+  box-shadow: 0 2px 8px rgba(0,0,0,.15) !important; padding: calc(8px + env(safe-area-inset-top, 0px)) 10px 8px !important; }
+.slts-dlg .swal2-title.slts-fs-titlebar :is(span, div, b, p, i, strong) { color: #fff !important; }
+.slts-dlg .swal2-title.slts-fs-titlebar > div > div { font-size: 16px !important; font-weight: 800; }
+.slts-dlg .swal2-title.slts-fs-titlebar .text-blue-600, .slts-dlg .swal2-title.slts-fs-titlebar .text-gray-500 { color: rgba(255,255,255,.85) !important; }
+.slts-dlg .slts-tb-back { background: rgba(255,255,255,.16) !important; color: #fff !important; margin-left: 0; }
+.slts-dlg .slts-tb-back:active { background: rgba(255,255,255,.3) !important; }
+.slts-dlg .slts-tb-back i { color: #fff !important; }
+
+/* ยืนยัน/แจ้งเตือนสั้น: กลางจอ (เดิมเป็นแผ่นล่างจอ) */
+html body .swal2-container.slts-fs-c.slts-fs-c-sheet { align-items: center !important; justify-content: center !important; padding: 16px !important; }
+html body .swal2-container.slts-fs-c-sheet > .swal2-popup.slts-fs-sheet { width: min(92vw, 380px) !important; max-width: 380px !important; border-radius: 22px !important;
+  grid-row: auto !important; align-self: center !important; margin: auto !important; padding: 22px 18px 16px !important; box-shadow: 0 20px 50px rgba(15,23,42,.35) !important; }
+.swal2-popup.slts-fs-sheet::before { display: none !important; }
+.slts-dlg-c .slts-fs-sheet { animation: sltsPopIn .16s cubic-bezier(.2,.8,.2,1) both !important; }
+.slts-dlg-c.slts-dlg-out .slts-fs-sheet { animation: sltsPopOut .12s ease-in both !important; }
+@keyframes sltsPopIn { from { transform: scale(.92); opacity: 0; } to { transform: none; opacity: 1; } }
+@keyframes sltsPopOut { to { transform: scale(.96); opacity: 0; } }
+
+/* ตรวจภาพส่งหมาย */
+.slts-au { text-align: left; }
+.slts-au-sum { font-size: 12.5px; color: #475569; margin-bottom: 8px; }
+.slts-au-tabs { display: flex; gap: 6px; overflow-x: auto; position: sticky; top: -12px; background: #f8fafc; padding: 6px 0 8px; z-index: 2; }
+.slts-au-tab { flex: none; border: 1px solid #e2e8f0; background: #fff; color: #334155; border-radius: 999px; padding: 6px 12px; font-size: 12.5px; font-weight: 700; }
+.slts-au-tab.on { background: #1d4ed8; color: #fff; border-color: #1d4ed8; }
+.slts-au-list { display: flex; flex-direction: column; gap: 10px; }
+.slts-au-card { background: #fff; border: 1px solid #e2e8f0; border-left: 4px solid #059669; border-radius: 14px; padding: 10px; }
+.slts-au-card.lv-err { border-left-color: #dc2626; } .slts-au-card.lv-warn { border-left-color: #d97706; } .slts-au-card.lv-wait { border-left-color: #2563eb; }
+.slts-au-top { display: flex; gap: 10px; }
+.slts-au-img { width: 68px; height: 68px; border-radius: 10px; object-fit: cover; background: #f1f5f9; flex: none; cursor: pointer; }
+.slts-au-noimg { display: grid; place-items: center; color: #94a3b8; font-size: 20px; }
+.slts-au-info { min-width: 0; flex: 1; }
+.slts-au-case { font-weight: 800; font-size: 14px; color: #0f172a; display: flex; justify-content: space-between; gap: 6px; flex-wrap: wrap; }
+.slts-au-lv { font-size: 11.5px; font-weight: 700; }
+.slts-au-loc { font-size: 12px; color: #475569; margin-top: 2px; line-height: 1.35; }
+.slts-au-iss { margin: 8px 0 0; padding: 0; list-style: none; font-size: 12.5px; line-height: 1.45; }
+.slts-au-iss li { padding: 4px 8px; border-radius: 8px; margin-top: 4px; }
+.slts-au-iss li.err { background: #fef2f2; color: #991b1b; } .slts-au-iss li.warn { background: #fffbeb; color: #92400e; } .slts-au-iss li.info { background: #eff6ff; color: #1e40af; }
+.slts-au-deep { margin-top: 8px; padding: 8px; border-radius: 10px; background: #f8fafc; border: 1px dashed #cbd5e1; font-size: 12.5px; line-height: 1.5; }
+.slts-au-deep .bad { color: #b91c1c; } .slts-au-deep .good { color: #047857; }
+.slts-au-act { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.slts-au-act button { border: 1px solid #e2e8f0; background: #fff; color: #1e293b; border-radius: 10px; padding: 7px 10px; font-size: 12px; font-weight: 700; }
+.slts-au-act button[data-au="retake"] { background: #2563eb; color: #fff; border-color: #2563eb; }
+.slts-au-act button[data-au="fix"] { background: #fef3c7; border-color: #f59e0b; color: #92400e; }
+.slts-au-act button[data-au="ok"] { background: #ecfdf5; border-color: #10b981; color: #065f46; }
+.slts-au-act button:disabled { opacity: .5; }
+.slts-au-empty { text-align: center; color: #64748b; padding: 30px 0; font-size: 13px; } .slts-au-empty i { font-size: 30px; color: #10b981; }
+.slts-au-note { font-size: 11.5px; color: #64748b; margin-top: 12px; }
+.slts-au-flag { display: inline-flex; align-items: center; gap: 4px; position: absolute; top: 6px; right: 6px; font-size: 10.5px; font-weight: 800; padding: 2px 7px; border-radius: 999px; color: #fff; background: #dc2626; }
+.slts-au-flag.warn { background: #d97706; }
+.slts-mstop { position: relative; }
+.slts-rs-dot-n { min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; font-size: 10px; line-height: 16px; font-weight: 800; color: #fff; background: #dc2626; }
+
+/* v2.9.4: ต้องเข้าสู่ระบบก่อน — หน้าล็อกอินเต็มจอ ส่วนอื่นซ่อน */
+html.slts-need-login body > *:not(#loginModal):not(script):not(style):not(.slts-dlg-c):not(.slts-toast-host):not(.swal2-container) { visibility: hidden !important; }
+html.slts-need-login #loginModal { display: flex !important; background: linear-gradient(160deg, #0f172a, #1e3a8a 60%, #312e81) !important; z-index: 9999990 !important; } /* ใต้หน้าต่างแจ้งเตือน (เช่น รหัสผ่านผิด) */
+html.slts-need-login #loginModal button[onclick="closeLoginModal()"] { display: none !important; }
+html.slts-need-login, html.slts-need-login body { overflow: hidden !important; }

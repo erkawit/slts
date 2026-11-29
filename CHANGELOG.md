@@ -2,6 +2,13 @@
 
 สร้างอัตโนมัติจาก `version.json` ด้วย `npm run version:bump`
 
+## [2.9.4] - 2026-11-29
+### เพิ่ม
+- `js/slts-photo-audit.js` (`SLTS.photoAudit`, ปุ่ม `data-rs="audit"`): ตรวจภาพแบบเร็วจาก `allSheetRows` + ตรวจลายน้ำทีละภาพ (`readEmbeddedMeta` → OCR) + `edit_record` แก้บันทึก + ยืนยัน (`slts_photo_verified_v1`)
+- บังคับล็อกอินก่อน: `html.slts-need-login` (สคริปต์ต้น body), ไม่เปิดกล้อง/ไม่ส่งคิวก่อนล็อกอิน
+### ปรับปรุง
+- โหมด sheet ของตัวแสดงหน้าต่าง → กลางจอ; แถบหัว title-bar ใช้สไตล์เดียวกับ `.slts-fs-bar`; ข้าม inline padding เดิมของหน้าค้นหา/รายการย่อยในโหมดมือถือ
+
 ## [2.9.3] - 2026-11-29
 ### แก้ไข
 - `findProvinceByDistrict`: ตาราง Map อำเภอ→จังหวัด + memo (ค้นหาครั้งแรกค้าง 947 ms → 0 ที่ CPU 4x, 3,000 แถว)
