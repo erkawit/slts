@@ -2,6 +2,15 @@
 
 สร้างอัตโนมัติจาก `version.json` ด้วย `npm run version:bump`
 
+## [2.7.6] - 2026-11-29
+### แก้ไข
+- ค้นหาข้อมูลหมาย (มือถือ): `performSilentBackgroundUpdate` เคยใช้ `Papa.parse(googleSheetCsvUrl)` ซึ่งว่าง → Capacitor ตอบ index.html → แถวขยะทับ `state.allSheetRows` + แคช → เปลี่ยนเป็น `loadGoogleSheetData(true,true)`; `sltsIsValidSheetRows` / `sltsReadCachedRows` กันและล้างแคชเสีย
+- `findRate`: หมู่ "ม.18"/"หมู่ที่ 18" ใช้อัตรายกเว้นได้; `evaluateFreeSummonItems` ใช้ `claimMoo`/`claimHouse`/`subKey`/`districtKey` เหมือน `freeClaimPlan`
+### เพิ่ม
+- `js/slts-issued-route.js` (`SLTS.issuedRoute`): รายการจ่ายหมายที่ยังไม่ส่ง → จุดส่งหมาย (exact / near / ยังปักหมุดไม่ได้) ตำบล/อำเภอตามบัญชี; คดีเดียวหลายบ้านไม่ใช้พิกัดของบ้านอื่น
+- แผนที่และหมุด: `sltsSyncIssuedIntoMap` (ข้ามการเลือกพื้นที่, ปุ่ม `#btnMapIssuedRoute`); มือถือ: `sltsEnsureMobileIssuedRoute` + ปุ่ม `#btnMobileIssuedRoute`; แถบ `.slts-unpinned-banner`, `.slts-stop-unpinned`
+- รายงานหมาย: `uploadIssuedPhoto` / `autoUploadIssuedPhoto` (ภาพเพิ่มเติมของหมายที่ยังไม่มีภาพ → ตารางประวัติ); ปุ่มสัญลักษณ์ `.sr-ico`, แก้ไขเมื่อรายงานแล้ว
+
 ## [2.7.5] - 2026-11-26
 ### แก้ไข
 - `initProvinceSystem`: ไม่มีจังหวัดที่ผู้ใช้เลือกเอง (`slts_province_chosen`) → ใช้ `assignedProvince` ของผู้ใช้ → อุดรธานี (เดิม THAILAND_PROVINCES[0] = กรุงเทพมหานคร ทำให้ค้นหาข้อมูลหมายบนแอปที่ติดตั้งใหม่ได้ 0 คดี)

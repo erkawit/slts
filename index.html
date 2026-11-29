@@ -840,6 +840,11 @@
             <i class="fa-solid fa-layer-group"></i>
             <span>ระบุพื้นที่ / ตัวกรอง</span>
           </button>
+          <!-- v2.7.6: ดึงรายการจ่ายหมาย (Excel ที่นำเข้าในหน้ารายงานหมาย) มาจัดเส้นทางโดยไม่ต้องเลือกพื้นที่ -->
+          <button type="button" id="btnMapIssuedRoute" onclick="sltsSyncIssuedIntoMap({ manual: true, fresh: true })" class="px-4 py-2.5 bg-white hover:bg-violet-50 text-violet-700 border border-violet-300 font-bold rounded-xl text-xs sm:text-sm transition flex items-center gap-2 shadow-sm active:scale-95" title="ดึงรายการจ่ายหมายที่ยังไม่ส่งมาปักหมุดและจัดเส้นทาง">
+            <i class="fa-solid fa-file-import"></i>
+            <span>รายการจ่ายหมาย</span>
+          </button>
           
           <div class="flex items-center gap-1.5 text-xs sm:text-sm font-bold text-gray-800 bg-gray-50 border border-gray-200 px-3.5 py-2 rounded-xl">
             <i class="fa-solid fa-location-dot text-rose-500"></i>
@@ -1502,6 +1507,8 @@
   <!-- v2.0: ล็อกอินผ่านเซิร์ฟเวอร์, แชร์/สแกน QR, เมนูแบบง่าย, ศูนย์ผู้ดูแลระบบ -->
   <script src="js/vendor/qrcode.js?v=__APP_VERSION__"></script>
   <script src="js/slts-features.js?v=__APP_VERSION__"></script>
+  <!-- v2.7.6: แผนที่/หมุดจากรายการจ่ายหมาย -->
+  <script src="js/slts-issued-route.js?v=__APP_VERSION__"></script>
   <!-- ระบบรายงานผลหมาย (ผนวกรวม summon-report): ตรรกะ, Word/Excel, หน้าจอ -->
   <script src="js/report-logic.js?v=__APP_VERSION__"></script>
   <script src="js/report-docx.js?v=__APP_VERSION__"></script>

@@ -239,3 +239,16 @@ test('ใบเสร็จ: ชมพู / e-Filing (ปีงบประม�
   assert.equal(L.computeMoney({ money_type: 'paid', amount: 1700, rcpt_type: 'efiling', rcpt_book: 'D2570', rcpt_no: 'ค 000912' }).source1, 'ใบเสร็จเล่มที่ 2570 เลขที่ 912');
   assert.equal(L.computeMoney({ money_type: 'paid', amount: 900, receipt_ref: '97335/110(900)' }).source1, 'ใบเสร็จเล่มที่ 97335 เลขที่ 110');
 });
+
+test('v2.7.6: อัตรายกเว้นรายหมู่เขียน ม./หมู่ที่ และใบสำคัญเทียบหมู่/บ้านแบบเดียวกับตารางรายงาน', () => {
+  const rates = [
+    { rate_type: 'paid', district: 'น้ำโสม', subdistrict: 'น้ำโสม', exception_note: '', rate_amount: 1100 },
+    { rate_type: 'paid', district: 'น้ำโสม', subdistrict: 'น้ำโสม', exception_note: 'ยกเว้นหมู่ 18', rate_amount: 1200 },
+  ];
+  for (const m of ['18', 'ม.18', 'หมู่ที่ 18', 'หมู่ ๑๘']) assert.strictEqual(L.findRate(rates, 'paid', 'น้ำโสม', 'น้ำโสม', m).rate_amount, 1200, m);
+  assert.strictEqual(L.findRate(rates, 'paid', 'น้ำโสม', 'น้ำโสม', 'ม.3').rate_amount, 1100);
+  const v = L.evaluateFreeSummonItems([{ house_no: '5', moo: '3', subdistrict: 'ปะโค', district: 'กุดจับ', base_rate: 950 }, { house_no: '9', moo: 'ม.3', subdistrict: 'ต.ปะโค', district: 'อ.กุดจับ', base_rate: 950 }]);
+  assert.deepEqual(v.items.map((x) => x.calc_rule), ['half', 'half']);
+  const d = L.evaluateFreeSummonItems([{ house_no: '5', moo: '3', subdistrict: 'ปะโค', district: 'กุดจับ', base_rate: 950 }, { house_no: 'บ้านเลขที่ ๕', moo: 'หมู่ 3', subdistrict: 'ปะโค', district: 'กุดจับ', base_rate: 950 }]);
+  assert.deepEqual(d.items.map((x) => x.calc_rule), ['duplicate', 'duplicate']);
+});

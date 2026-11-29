@@ -484,7 +484,8 @@
     const list = (rates || []).filter((r) => r.rate_type === type && subKey(r.subdistrict) === sk &&
       (!dk || districtKey(r.district) === dk));
     if (!list.length) return null;
-    const mooN = parseInt(toArabicDigits(moo), 10);
+    const mooM = toArabicDigits(String(moo == null ? '' : moo)).match(/\d+/); // "18" / "ม.18" / "หมู่ที่ ๑๘"
+    const mooN = mooM ? parseInt(mooM[0], 10) : 0;
     if (mooN) {
       const exc = list.find((r) => exceptionMoos(r.exception_note).includes(mooN));
       if (exc) return exc;
@@ -494,11 +495,11 @@
 
   /** การคิดเงินหมายฟรีหลายรายการ (พอร์ตจาก summon-report): ซ้ำบ้านเดียวกัน=ห้ามเบิก, หมู่เดียวกันคนละบ้าน=50% */
   function evaluateFreeSummonItems(items) {
-    const norm = (s) => String(s == null ? '' : s).trim().replace(/\s+/g, ' ').toLowerCase();
+    // v2.7.6: ใช้การเทียบเดียวกับตารางรายงาน (freeClaimPlan) — หมู่ "3" = "ม.3" = "หมู่ที่ ๓", บ้าน "5" = "๕" = "บ้านเลขที่ 5"
     const exact = new Map(); const mooMap = new Map();
     items.forEach((it, idx) => {
-      const d = norm(cleanDistrict(it.district)); const s = norm(cleanSubdistrict(it.subdistrict));
-      const moo = norm(it.moo); const house = norm(it.house_no);
+      const d = districtKey(cleanDistrict(it.district || '')); const s = subKey(it.subdistrict || '');
+      const moo = claimMoo(it.moo); const house = claimHouse(it.house_no);
       if (!d || !s) return;
       if (house) { const k = `${d}|${s}|${moo}|${house}`; exact.set(k, (exact.get(k) || []).concat(idx)); }
       if (moo && moo !== '-') { const k = `${d}|${s}|${moo}`; mooMap.set(k, (mooMap.get(k) || []).concat({ idx, house })); }

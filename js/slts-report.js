@@ -992,6 +992,24 @@
         const p = sheetRows().map(photoFromRow).find((x) => x && x.id === el.dataset.photo);
         if (p && p.time) setServe(new Date(p.time), 'จากภาพส่งหมายที่เลือก');
       }
+      if (el.matches && el.matches('input[data-extra]') && el.files && el.files[0] && !photosForIssued(it).some((p) => !p.noPhoto)) {
+        // v2.7.6: หมายนี้ยังไม่มีภาพในตารางประวัติ → บันทึกภาพนี้เข้าตารางประวัติส่งหมายให้อัตโนมัติ แล้วใช้เป็นภาพแนบท้าย
+        const f = el.files[0];
+        const lab = el.closest('.sr-field') && el.closest('.sr-field').querySelector('label');
+        if (lab) lab.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> กำลังตรวจภาพและบันทึกเข้าตารางประวัติ…';
+        const got = await autoUploadIssuedPhoto(it, f).catch(() => null);
+        if (got && got.photoId) {
+          el.value = '';
+          if (lab) lab.textContent = 'ชื่อเอกสาร / ภาพเพิ่มเติม ' + el.dataset.extra;
+          const sel = $$('input[data-photo]:checked', wrap).map((x) => x.dataset.photo); sel.unshift(got.photoId);
+          const list = photosForIssued(it);
+          wrap.querySelector('#rf_photos').innerHTML = photosHtml(list, sel);
+          const np = list.find((p) => p.id === got.photoId);
+          if (np && np.time) setServe(new Date(np.time), 'จากภาพส่งหมายที่แนบ');
+          return;
+        }
+        if (lab) lab.textContent = 'ชื่อเอกสาร / ภาพเพิ่มเติม ' + el.dataset.extra;
+      }
       if (el.matches && el.matches('input[data-extra]') && el.files && el.files[0] && window.SLTS && SLTS.geo && SLTS.geo.readPhotoDate) {
         try { const r = await SLTS.geo.readPhotoDate(el.files[0]); if (r && r.source !== 'file') setServe(r.date, 'จากวันที่ในภาพที่แนบ'); } catch (_) {}
       }
@@ -1467,7 +1485,7 @@
     const chk = (label, n, cls, key) => `<div class="sr-flow-stat ${cls}" ${key ? `data-fl-show="${key}"` : ''}><b>${n}</b><span>${label}</span></div>`;
     const gapRows = (list, kind) => list.map((x) => kind === 'nophoto'
       ? `<tr><td><b>${esc(x.kind === 'T' ? x.t_no : x.black_no)}</b>${x.kind === 'T' ? ' <span class="sr-chip">หมาย ต.</span>' : ''}</td><td>${esc(x.summon_type)}</td><td>${esc(x.recipient)}</td><td>${esc(x.address_raw)} ต.${esc(x.subdistrict)} อ.${esc(x.district)}</td>
-        <td class="ctr" style="white-space:nowrap"><button class="sr-btn sm" data-fl-attach="${x.id}" title="แนบภาพส่งหมาย"><i class="fa-solid fa-camera"></i> แนบรูป</button> <button class="sr-btn sm" data-fl-nophoto="${x.id}" title="บันทึกรายการส่งหมายโดยไม่มีภาพถ่าย เพื่อให้รายงานหมายได้"><i class="fa-solid fa-signature"></i> บันทึกโดยไม่มีภาพ</button></td></tr>`
+        <td class="ctr" style="white-space:nowrap"><button class="sr-btn sm sr-ico" data-fl-attach="${x.id}" title="แนบภาพส่งหมาย (บันทึกเข้าตารางประวัติ)" aria-label="แนบภาพส่งหมาย"><i class="fa-solid fa-camera"></i></button> <button class="sr-btn sm sr-ico" data-fl-nophoto="${x.id}" title="บันทึกโดยไม่มีภาพ (ผู้รับเซ็นรับหมายเอง)" aria-label="บันทึกโดยไม่มีภาพ"><i class="fa-solid fa-signature"></i></button></td></tr>`
       : `<tr><td><b>${esc(x.caseNo || '-')}</b></td><td colspan="2">${esc(x.loc)}</td><td>${esc(x.at)}</td></tr>`).join('');
     const s3 = `<div class="sr-card sr-step ${s3state === 'lock' ? 'locked' : ''}">${stepHead(3, 'นำเข้าบัญชีจ่ายหมาย (Excel) เพื่อตรวจความถูกต้องครบถ้วน', s3state, 'ไฟล์ "บัญชีจ่ายหมาย พนักงานศาลนี้ส่ง" จากระบบงานศาล (เลือกบัญชีใบเสร็จมาพร้อมกันได้) — นำเข้าทุกครั้งก่อนรายงาน')}
       ${s3state === 'lock' ? '<div class="sr-muted">ต้องมีภาพส่งหมายในโซนนี้ก่อน</div>' : `<div class="sr-toolbar">
@@ -1512,14 +1530,15 @@
       return `<tr><td>${esc(it.seq || '')}</td><td><b>${esc(it.kind === 'T' ? it.t_no : it.black_no)}</b>${it.kind === 'T' ? '<div class="sr-muted">หมาย ต.</div>' : ''}</td><td>${esc(it.summon_type)}</td><td>${esc(it.recipient)}</td>
         <td style="min-width:220px;max-width:340px">${locCell(it, ph)}</td>
         <td>${claimCell(it)}</td>
-        <td>${ph.length ? `<img class="sr-thumb" src="${esc(ph[0].thumb)}" data-view="${esc(ph[0].id)}" referrerpolicy="no-referrer" loading="lazy" alt="">${ph.length > 1 ? ` <span class="sr-muted">+${ph.length - 1}</span>` : ''}` : `<button class="sr-btn sm" data-fl-attach="${it.id}" title="แนบภาพส่งหมาย / บันทึกหมายเซ็นรับ"><i class="fa-solid fa-camera"></i> แนบรูป</button>`}</td>
+        <td><div style="display:flex;align-items:center;gap:6px;white-space:nowrap">${ph.length ? `<img class="sr-thumb" src="${esc(ph[0].thumb)}" data-view="${esc(ph[0].id)}" referrerpolicy="no-referrer" loading="lazy" alt="">${ph.length > 1 ? ` <span class="sr-muted">+${ph.length - 1}</span>` : ''} ` : ''}<button class="sr-btn sm sr-ico" data-fl-attach="${it.id}" title="${ph.length ? 'แนบภาพส่งหมายเพิ่ม' : 'แนบภาพส่งหมาย / บันทึกหมายเซ็นรับ'} (บันทึกเข้าตารางประวัติ)" aria-label="แนบรูป"><i class="fa-solid ${ph.length ? 'fa-camera-rotate' : 'fa-camera'}"></i></button></div></td>
         <td>${st}</td>
-        <td class="ctr" style="white-space:nowrap"><button class="sr-btn sm" data-fl-attach="${it.id}" title="แนบภาพส่งหมาย (ตรวจลายน้ำ/พิกัดให้) หรือบันทึกหมายที่ผู้รับเซ็นรับเอง"><i class="fa-solid fa-camera"></i> แนบรูป</button>
-          <button class="sr-btn sm primary" data-fl-rep="${it.id}"><i class="fa-solid fa-file-pen"></i> รายงานหมาย</button>
-          ${it.report ? `<button class="sr-btn sm" data-fl-word="${it.id}" title="ดาวน์โหลด Word"><i class="fa-solid fa-file-word"></i></button>` : ''}</td></tr>`;
+        <td class="ctr" style="white-space:nowrap">${it.report_status && it.report_status !== 'none'
+          ? `<button class="sr-btn sm sr-ico" data-fl-rep="${it.id}" title="แก้ไขรายงานหมาย" aria-label="แก้ไขรายงานหมาย"><i class="fa-solid fa-pen-to-square"></i></button>`
+          : `<button class="sr-btn sm primary sr-ico" data-fl-rep="${it.id}" title="รายงานหมาย (กรอกผลการส่ง)" aria-label="รายงานหมาย"><i class="fa-solid fa-file-pen"></i></button>`}
+          ${it.report ? `<button class="sr-btn sm sr-ico" data-fl-word="${it.id}" title="ดาวน์โหลด Word" aria-label="ดาวน์โหลด Word"><i class="fa-solid fa-file-word"></i></button>` : ''}</td></tr>`;
     }).join('');
     const pct = D.issued.length ? Math.round((D.reported.length / D.issued.length) * 100) : 0;
-    const s4 = `<div class="sr-card sr-step ${s4state === 'lock' ? 'locked' : ''}">${stepHead(4, 'สร้างแบบรายงานหมาย (Word)', s4state, 'กด "รายงานหมาย" เพื่อกรอกผลการส่ง ภาพส่งหมายจะแนบท้ายเอกสารให้อัตโนมัติ')}
+    const s4 = `<div class="sr-card sr-step ${s4state === 'lock' ? 'locked' : ''}">${stepHead(4, 'สร้างแบบรายงานหมาย (Word)', s4state, '<i class="fa-solid fa-camera"></i> แนบภาพ (บันทึกเข้าตารางประวัติให้) · <i class="fa-solid fa-file-pen"></i> รายงานหมาย · <i class="fa-solid fa-pen-to-square"></i> แก้ไขรายงาน · <i class="fa-solid fa-file-word"></i> ดาวน์โหลด Word')}
       ${s4state === 'lock' ? '<div class="sr-muted">นำเข้าบัญชีจ่ายหมายที่มีหมายของโซนนี้ก่อน</div>' : `<div class="sr-toolbar"><div class="sr-progress"><div style="width:${pct}%"></div></div><span><b>${D.reported.length}</b> / ${D.issued.length} รายการรายงานแล้ว</span><span class="sr-muted">· เบิกหมายฟรี <b>${claimN}</b> หมาย รวม <b>${L.money2(claimTotal)}</b> บาท</span><span class="grow"></span>
           <button class="sr-btn" data-fl="wordall" ${D.reported.length ? '' : 'disabled'}><i class="fa-solid fa-file-zipper"></i> ดาวน์โหลด Word ที่รายงานแล้ว (.zip)</button>
           <button class="sr-btn" data-fl="memo"><i class="fa-solid fa-file-invoice"></i> ทำบันทึกข้อความขออนุมัติเบิก</button></div>
@@ -1707,8 +1726,17 @@
     const v = res.value;
     if (v.mode === 'nophoto') return (await saveNoPhoto(it, v.reason, v.date)) ? { photoId: '' } : null;
 
-    busy(v.hasWm || !v.coord ? 'กำลังเตรียมภาพ...' : 'กำลังประทับลายน้ำและเตรียมภาพ...');
+    return uploadIssuedPhoto(it, st.dataUrl, v, existingNo);
+  }
+  /**
+   * บันทึกภาพส่งหมายของรายการในบัญชีจ่ายหมายเข้าตารางประวัติส่งหมาย (ข้อมูลคดี/ที่ตั้งตามบัญชี)
+   * v: { coord, date, hasWm } · existingNo: รายการแบบไม่มีภาพเดิม (แทนที่) · คืน { photoId } หรือ null
+   */
+  async function uploadIssuedPhoto(it, srcDataUrl, v, existingNo, opt) {
+    const quiet = opt && opt.quiet;
+    if (!quiet) busy(v.hasWm || !v.coord ? 'กำลังเตรียมภาพ...' : 'กำลังประทับลายน้ำและเตรียมภาพ...');
     try {
+      const st = { dataUrl: srcDataUrl };
       const place = issuedPlace(it);
       const dateTime = thaiStamp(v.date);
       let dataUrl = st.dataUrl;
@@ -1726,9 +1754,22 @@
       if (existingNo) out = await SLTS.api('edit_record', Object.assign(payload, { recordId: existingNo.rowId }));
       else out = await SLTS.api('upload_image', Object.assign(payload, { clientUploadId: 'rpt-' + it.id + '-' + Date.now() }));
       try { if (typeof window.loadGoogleSheetData === 'function') await window.loadGoogleSheetData(true, true); } catch (_) {}
-      done(); toast('success', `แนบภาพ ${place.caseNumber} แล้ว`);
+      if (!quiet) done();
+      toast('success', quiet ? `บันทึกภาพ ${place.caseNumber} เข้าตารางประวัติส่งหมายแล้ว` : `แนบภาพ ${place.caseNumber} แล้ว`);
       return { photoId: (out && out.fileId) || '' };
-    } catch (e) { done(); fail(e); return null; }
+    } catch (e) { if (!quiet) done(); fail(e); return null; }
+  }
+  /** ตรวจภาพอัตโนมัติ (ลายน้ำ/พิกัด/วันที่) แล้วบันทึกเข้าตารางประวัติ — ไม่ต้องกรอกข้อมูล */
+  async function autoUploadIssuedPhoto(it, file) {
+    const geo = window.SLTS && SLTS.geo;
+    const dataUrl = await fileToDataUrl(file);
+    const exif = geo && geo.readExif ? await geo.readExif(file).catch(() => null) : null;
+    let wm = null; try { wm = geo && geo.readWatermark ? await geo.readWatermark(dataUrl) : null; } catch (_) { wm = null; }
+    const pd = geo && geo.readPhotoDate ? await geo.readPhotoDate(file, dataUrl).catch(() => null) : null;
+    const c = wm || exif;
+    const coord = c && Number(c.lat) && Number(c.lng) ? { lat: Number(c.lat), lng: Number(c.lng) } : null;
+    const existingNo = photosForIssued(it).find((p) => p.noPhoto && p.rowId);
+    return uploadIssuedPhoto(it, dataUrl, { coord, date: (pd && pd.date) || new Date(), hasWm: Boolean(wm) }, existingNo, { quiet: true });
   }
   function toLocalInput(d) {
     const p2 = (n) => String(n).padStart(2, '0');

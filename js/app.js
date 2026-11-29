@@ -108,6 +108,28 @@ window.formatFullCoordinateString = formatFullCoordinateString;
 
 // Cache Constants
 const CACHE_KEY_SHEET_DATA = 'slts_sheet_data_cache';
+/**
+ * v2.7.6: ตรวจว่าเป็นข้อมูลหมายจริง (มีคอลัมน์เลขคดี/_id) — กันกรณีแอป APK ได้หน้า index.html มาแทนข้อมูล
+ * (การอัปเดตเบื้องหลังเดิมโหลด CSV จาก URL ว่าง → Capacitor ตอบ index.html → Papa แปลงเป็นแถวขยะทับข้อมูลทั้งหมด)
+ */
+function sltsIsValidSheetRows(rows) {
+  if (!Array.isArray(rows)) return false;
+  if (rows.length === 0) return true;
+  return rows.slice(0, 8).some((r) => r && typeof r === 'object' && ('เลขคดี' in r || '_id' in r));
+}
+function sltsReadCachedRows() {
+  for (const k of [CACHE_KEY_SHEET_DATA, 'slts_cached_sheet_data']) {
+    try {
+      const raw = localStorage.getItem(k); if (!raw) continue;
+      const rows = JSON.parse(raw);
+      if (sltsIsValidSheetRows(rows) && rows.length) return rows;
+      if (!sltsIsValidSheetRows(rows)) localStorage.removeItem(k);
+    } catch (_) { try { localStorage.removeItem(k); } catch (__) {} }
+  }
+  return [];
+}
+// ล้างแคชขยะที่ค้างจากเวอร์ชันก่อน (เปิดแอปครั้งแรกหลังอัปเดต)
+try { const _c = JSON.parse(localStorage.getItem('slts_cached_sheet_data') || '[]'); if (!sltsIsValidSheetRows(_c)) localStorage.removeItem('slts_cached_sheet_data'); } catch (_) { try { localStorage.removeItem('slts_cached_sheet_data'); } catch (__) {} }
 const CACHE_KEY_SHEET_TIME = 'slts_sheet_data_last_fetch';
 const CACHE_TTL_MS = 60 * 1000; // 1 นาที (60,000 มิลลิวินาที)
 
@@ -4519,11 +4541,12 @@ window.switchTab = function(tabName) {
         if (state.interactiveLeafletMap) {
           state.interactiveLeafletMap.invalidateSize();
         }
+        // v2.7.6: เพิ่มรายการจ่ายหมายใหม่ที่ยังไม่อยู่ในตาราง / ตัดรายการที่ส่งแล้ว
+        window.sltsSyncIssuedIntoMap({});
       }, 150);
     } else if (!state.currentMapFilter) {
-      setTimeout(() => {
-        openMapAreaSelectorModal();
-      }, 200);
+      // v2.7.6: มีรายการจ่ายหมายที่ยังไม่ส่ง → ข้ามการเลือกพื้นที่ ดึงรายการมาเลย (ไม่มี → เลือกพื้นที่ตามเดิม)
+      setTimeout(() => { window.sltsSyncIssuedIntoMap({ openSelectorIfEmpty: true }); }, 200);
     } else {
       setTimeout(() => {
         if (state.interactiveLeafletMap) {
@@ -6362,6 +6385,7 @@ function sltsNormalizeRowPhotoLinks(rows) {
 window.sltsNormalizeRowPhotoLinks = sltsNormalizeRowPhotoLinks;
 
 function renderDataTable(rows, filterCriteria = null) {
+  if (!sltsIsValidSheetRows(rows)) rows = [];
   sltsNormalizeRowPhotoLinks(rows);
   state.allSheetRows = rows;
   const isAdmin = state.currentUser && state.currentUser.role === 'admin';
@@ -7870,13 +7894,10 @@ window.openMobileCaseSearchModal = async function(initialQuery = '', forceLock =
     return;
   }
   // 1. โหลดข้อมูลเดิมจาก memory หรือ cache ในเครื่องทันทีก่อน เพื่อให้เปิดหน้าต่างได้เร็วที่สุดโดยไม่ต้องรอโหลด
+  if (!sltsIsValidSheetRows(state.allSheetRows)) state.allSheetRows = [];
   if (!state.allSheetRows || state.allSheetRows.length === 0) {
-    try {
-      const cachedStr = localStorage.getItem('slts_cached_sheet_data');
-      if (cachedStr) {
-        state.allSheetRows = JSON.parse(cachedStr); sltsNormalizeRowPhotoLinks(state.allSheetRows);
-      }
-    } catch (e) {}
+    const cachedRows = sltsReadCachedRows();
+    if (cachedRows.length) { state.allSheetRows = cachedRows; sltsNormalizeRowPhotoLinks(state.allSheetRows); }
   }
 
   const isOutside = (typeof isUserOutsideAssignedProvince === 'function' && isUserOutsideAssignedProvince()) || forceLock;
@@ -7995,6 +8016,35 @@ window.openMobileCaseSearchModal = async function(initialQuery = '', forceLock =
         }, 200);
       }
 
+      // v2.7.6: รายการจ่ายหมายที่ยังไม่ส่ง (บัญชีจ่ายหมาย Excel) — ค้นหาได้แม้ยังไม่มีประวัติส่งหมาย
+      const IRs = window.SLTS && SLTS.issuedRoute;
+      let issuedPending = (IRs && IRs.cache && IRs.cache.pending) || [];
+      const issuedHitsFor = (q) => {
+        if (!q || !issuedPending.length) return [];
+        const nq = q.replace(/\s+/g, '');
+        return issuedPending.filter((it) => {
+          const c = ((it.kind === 'T' && it.t_no ? it.t_no : it.black_no) || '').toLowerCase().replace(/\s+/g, '');
+          const other = [it.black_no, it.t_no, it.recipient, IRs.issuedLocText(it)].join(' ').toLowerCase();
+          return c.includes(nq) || other.includes(q);
+        }).slice(0, 30);
+      };
+      const issuedCardsHtml = (hits) => hits.map((it) => {
+        const st = IRs.stopFromIssued(it);
+        const caseNo = (it.kind === 'T' && it.t_no ? it.t_no : it.black_no) || '-';
+        const pin = st.lat && st.lng;
+        return `<div class="bg-white rounded-2xl border ${pin ? 'border-violet-200' : 'border-red-200 border-dashed'} p-3 shadow-sm space-y-1.5 text-left">
+          <div class="flex items-start justify-between gap-2">
+            <span class="font-bold text-sm text-violet-700">${caseNo}</span>
+            <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-violet-50 text-violet-700 border border-violet-200">รายการจ่ายหมาย · ยังไม่ส่ง</span>
+          </div>
+          <p class="text-[11px] text-gray-600">${it.summon_type || ''}${it.recipient ? ' · ' + it.recipient : ''}</p>
+          <p class="text-xs text-gray-700"><i class="fa-solid fa-location-dot text-red-500 mr-1"></i>${IRs.issuedLocText(it) || '-'}</p>
+          ${pin ? `<a href="https://www.google.com/maps?q=${st.lat},${st.lng}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1 px-2 py-1 bg-rose-50 text-rose-700 rounded-lg text-xs font-bold border border-rose-200"><i class="fa-solid fa-map-location-dot"></i> ${st.matchType === 'near' ? 'หมุดใกล้เคียง' : 'Google Maps'}</a>`
+            : '<span class="slts-unpinned-tag"><i class="fa-solid fa-location-pin-lock"></i> ยังปักหมุดไม่ได้</span>'}
+        </div>`;
+      }).join('');
+      if (IRs && navigator.onLine) IRs.fetchPending().then((l) => { issuedPending = l || []; if (searchInput && searchInput.value.trim()) renderList(searchInput.value); }).catch(() => {});
+
       const renderList = (query = '') => {
         const q = query.trim().toLowerCase();
         const activeProv = (state.selectedProvince || 'อุดรธานี').trim();
@@ -8042,11 +8092,16 @@ window.openMobileCaseSearchModal = async function(initialQuery = '', forceLock =
         });
 
         const uniqueCases = Array.from(groupMap.keys());
+        const issuedHits = IRs ? issuedHitsFor(q) : [];
         if (countTxt) {
-          countTxt.innerHTML = `<span>ค้นหาใน จ.<b>${activeProv}</b>: พบ <b>${uniqueCases.length}</b> คดี (${filtered.length} รายการหมาย)</span>`;
+          countTxt.innerHTML = `<span>ค้นหาใน จ.<b>${activeProv}</b>: พบ <b>${uniqueCases.length}</b> คดี (${filtered.length} รายการหมาย)${issuedHits.length ? ` · รายการจ่ายหมายยังไม่ส่ง <b>${issuedHits.length}</b>` : ''}</span>`;
         }
         container.innerHTML = '';
 
+        if (uniqueCases.length === 0 && issuedHits.length) {
+          container.innerHTML = issuedCardsHtml(issuedHits);
+          return;
+        }
         if (uniqueCases.length === 0) {
           container.innerHTML = `
             <div class="p-6 text-center text-gray-400 bg-gray-50 rounded-2xl border border-gray-200">
@@ -8143,6 +8198,7 @@ window.openMobileCaseSearchModal = async function(initialQuery = '', forceLock =
 
           container.appendChild(card);
         });
+        if (issuedHits.length) container.insertAdjacentHTML('beforeend', `<div class="pt-1 text-[11px] font-bold text-violet-700"><i class="fa-solid fa-file-import"></i> รายการจ่ายหมายที่ยังไม่ส่ง</div>${issuedCardsHtml(issuedHits)}`);
       };
 
       // แสดงรายการเดิมที่มีอยู่ทันทีก่อน
@@ -8160,27 +8216,15 @@ window.openMobileCaseSearchModal = async function(initialQuery = '', forceLock =
         if (refreshBtn) refreshBtn.disabled = true;
 
         try {
-          const now = Date.now();
-          const csvFetchUrl = `${state.googleSheetCsvUrl}&_t=${now}`;
-          const freshRows = await new Promise((resolve, reject) => {
-            Papa.parse(csvFetchUrl, {
-              download: true,
-              header: true,
-              skipEmptyLines: true,
-              complete: (results) => resolve(results.data || []),
-              error: (err) => reject(err)
-            });
-          });
-
-          if (freshRows && freshRows.length > 0) {
-            state.allSheetRows = freshRows; sltsNormalizeRowPhotoLinks(state.allSheetRows);
-            // บันทึกลงหน่วยความจำเครื่องไว้ให้ใช้งานในโหมดออฟไลน์ได้
-            try {
-              localStorage.setItem('slts_cached_sheet_data', JSON.stringify(freshRows));
-            } catch (errCache) {}
-            // อัปเดตรายการที่แสดงผลอยู่ให้เป็นปัจจุบันทันที
-            renderList(searchInput ? searchInput.value : '');
+          // v2.7.6: ดึงข้อมูลหมายจาก API ของระบบ (Neon) — เดิมโหลด CSV จาก Google Sheet ซึ่ง URL ว่างแล้ว
+          // ทำให้แอป APK ได้หน้า index.html มาแทนข้อมูล และเขียนทับข้อมูลหมายทั้งหมดจนค้นหาไม่เจอ
+          const before = state.allSheetRows;
+          if (typeof window.loadGoogleSheetData === 'function') await window.loadGoogleSheetData(true, true);
+          if (!sltsIsValidSheetRows(state.allSheetRows)) state.allSheetRows = sltsIsValidSheetRows(before) ? before : [];
+          if (state.allSheetRows && state.allSheetRows.length) {
+            try { localStorage.setItem('slts_cached_sheet_data', JSON.stringify(state.allSheetRows)); } catch (errCache) {}
           }
+          renderList(searchInput ? searchInput.value : '');
         } catch (err) {
           console.warn('Silent background search update error:', err);
         } finally {
@@ -12257,8 +12301,7 @@ function performDesktopSimilarSearch() {
   let allRows = (state.allSheetRows && state.allSheetRows.length > 0) ? state.allSheetRows : [];
   if (allRows.length === 0) {
     try {
-      const cached = localStorage.getItem('slts_cached_sheet_data');
-      if (cached) allRows = JSON.parse(cached);
+      allRows = sltsReadCachedRows();
     } catch (e) {}
   }
 
@@ -19678,6 +19721,76 @@ function convertParsedRecordsToStops(records, province = 'อุดรธาน�
 /**
  * เปิด Pop Up ระบุพื้นที่ หรือ จัดรายการตารางส่งหมาย (แทนที่ PDF)
  */
+/**
+ * v2.7.6: แผนที่และหมุด (PC) — มีรายการจ่ายหมายที่นำเข้า (Excel) และยังไม่ส่ง → ข้ามการเลือกพื้นที่/โซน ดึงรายการมาจัดเส้นทางเลย
+ * opt: { manual, fresh, openSelectorIfEmpty }
+ */
+window.sltsSyncIssuedIntoMap = async function(opt = {}) {
+  const IR = window.SLTS && SLTS.issuedRoute;
+  if (!IR) { if (opt.openSelectorIfEmpty) openMapAreaSelectorModal(); return { added: 0 }; }
+  let pending = [];
+  try { pending = await IR.fetchPending({ fresh: Boolean(opt.fresh) }); } catch (_) { pending = []; }
+  const before = state.currentRouteStops || [];
+  if (!pending.length && !before.some((s) => s && s.source === 'issued')) {
+    if (opt.manual) Swal.fire({ icon: 'info', title: 'ไม่พบรายการจ่ายหมายที่ยังไม่ส่ง', text: 'นำเข้าบัญชีจ่ายหมาย (Excel) ที่หน้า "รายงานหมาย" ก่อน หรือเลือกพื้นที่เพื่อดึงหมุดจากประวัติ', confirmButtonText: 'เลือกพื้นที่', showCancelButton: true, cancelButtonText: 'ปิด' }).then((r) => { if (r.isConfirmed) openMapAreaSelectorModal(); });
+    else if (!before.length && opt.openSelectorIfEmpty) openMapAreaSelectorModal();
+    return { added: 0 };
+  }
+  const r = IR.mergeInto(before, pending);
+  state.currentRouteStops = r.stops;
+  if (r.added || r.removed) { try { saveCurrentRouteStopsHistory(state.currentRouteStops); } catch (_) {} }
+  setTimeout(() => {
+    initLeafletMapInstance();
+    const badgeEl = document.getElementById('mapAreaCurrentBadge');
+    if (badgeEl) badgeEl.textContent = `📋 รายการจ่ายหมาย (${state.currentRouteStops.length} รายการ)`;
+    recalculateRouteFromStops(!before.length); // ดึงครั้งแรก → จัดลำดับสั้นสุดเป็นค่าตั้งต้น
+    if (state.interactiveLeafletMap) state.interactiveLeafletMap.invalidateSize();
+  }, 150);
+  if (r.added || r.removed || opt.manual) {
+    const sm = IR.summary(state.currentRouteStops);
+    Swal.fire({ toast: true, position: 'top-end', timer: 4500, showConfirmButton: false, icon: sm.none ? 'warning' : 'success',
+      title: r.added ? `ดึงรายการจ่ายหมาย ${r.added} รายการ` : 'รายการจ่ายหมายเป็นปัจจุบันแล้ว',
+      text: IR.summaryText(state.currentRouteStops) + (r.removed ? ` · ตัดรายการที่ส่งแล้ว ${r.removed}` : '') });
+  }
+  return r;
+};
+
+/** v2.7.6: แผนที่เส้นทางส่งหมาย (มือถือ) — รวมรายการจ่ายหมายที่ยังไม่ส่งเข้าเส้นทางของผู้ใช้ คืน true เมื่อมีการเปลี่ยนแปลง */
+window.sltsEnsureMobileIssuedRoute = async function(opt = {}) {
+  const IR = window.SLTS && SLTS.issuedRoute;
+  const uid = String((state.currentUser && state.currentUser.username) || '').trim().toLowerCase();
+  if (!IR || !uid || (state.currentUser && state.currentUser.role === 'guest')) return false;
+  let pending = [];
+  try { pending = await IR.fetchPending({ fresh: Boolean(opt.fresh) }); } catch (_) { pending = []; }
+  const active = getUserActiveRoute();
+  const existing = (active && Array.isArray(active.stops)) ? active.stops : [];
+  if (!pending.length && !existing.some((s) => s && s.source === 'issued')) {
+    if (opt.manual) Swal.fire({ toast: true, position: 'top', timer: 3500, showConfirmButton: false, icon: 'info', title: 'ไม่พบรายการจ่ายหมายที่ยังไม่ส่ง' });
+    return false;
+  }
+  const r = IR.mergeInto(existing, pending);
+  if (!r.added && !r.removed) {
+    if (opt.manual) Swal.fire({ toast: true, position: 'top', timer: 3500, showConfirmButton: false, icon: 'success', title: 'รายการจ่ายหมายเป็นปัจจุบันแล้ว', text: IR.summaryText(existing) });
+    return false;
+  }
+  const start = (active && active.startLocation) || state.routeStartLocation || { name: 'ศาลจังหวัดอุดรธานี (ค่าเริ่มต้น)', lat: 17.4138, lng: 102.7872, isCustom: false };
+  const payload = Object.assign({}, active || {}, {
+    type: (active && active.type) || 'issued', source: (active && active.source) || 'issued', status: (active && active.status) || 'pending',
+    user_id: uid, target_user_id: uid, stops: r.stops, startLocation: start, endLocation: (active && active.endLocation) || state.routeEndLocation || null,
+    routeRoadPolyline: null, totalDistanceKm: null, timestamp: new Date().toISOString(),
+  });
+  try { localStorage.setItem('slts_user_route_' + uid, JSON.stringify(payload)); } catch (_) {}
+  if (opt.manual || r.added) Swal.fire({ toast: true, position: 'top', timer: 4000, showConfirmButton: false, icon: IR.summary(r.stops).none ? 'warning' : 'success', title: r.added ? `เพิ่มรายการจ่ายหมาย ${r.added} รายการ` : 'อัปเดตรายการจ่ายหมายแล้ว', text: IR.summaryText(r.stops) });
+  return true;
+};
+window.sltsRefreshMobileRouteView = function() {
+  if (typeof renderMobileRouteList === 'function') renderMobileRouteList();
+  const sub = document.getElementById('mobileRouteStopCountText');
+  if (sub) sub.textContent = `📍 จ.${state.selectedProvince || 'อุดรธานี'} (${(state.currentRouteStops || []).length} จุดหมาย)`;
+  if (window.mobileModalMap) { try { window.mobileModalMap.remove(); } catch (_) {} window.mobileModalMap = null; window.mobileModalMarkersLayer = null; }
+  setTimeout(() => { if (typeof initMobileModalMapInstance === 'function') initMobileModalMapInstance(); }, 120);
+};
+
 window.openMapAreaSelectorModal = function() {
   if (!state.lastScheduleFormData) {
     try {
@@ -22408,7 +22521,7 @@ function renderRouteSidebarList(stops, totalDistKm) {
     return;
   }
 
-  let html = '';
+  let html = (window.SLTS && SLTS.issuedRoute) ? SLTS.issuedRoute.unpinnedBannerHtml(stops) : '';
   stops.forEach((stop, index) => {
     const isExact = stop.matchType === 'exact' || stop.isMatched;
     const isNear = stop.matchType === 'near';
@@ -22421,13 +22534,13 @@ function renderRouteSidebarList(stops, totalDistKm) {
       ? `<span class="text-[9px] text-emerald-700 font-bold inline-block mt-0.5"><i class="fa-solid fa-circle-check text-[8px] mr-1"></i>ตรงกับประวัติ (มีหมุดเส้นทาง)</span>`
       : (isNear
         ? `<span class="text-[9px] text-amber-800 font-bold inline-block mt-0.5"><i class="fa-solid fa-location-dot text-[8px] mr-1"></i>${stop.matchNote || 'หมุดใกล้เคียง'}</span>`
-        : `<span class="text-[9px] text-gray-400 font-normal inline-block mt-0.5">ไม่มีข้อมูลในฐานข้อมูล (ไม่มีหมุด)</span>`);
+        : `<span class="slts-unpinned-tag"><i class="fa-solid fa-location-pin-lock"></i> ยังปักหมุดไม่ได้${stop.recipient ? ' · ' + stop.recipient : ''}</span>`);
 
     const displayLoc = typeof getStopDisplayLocationText === 'function' ? getStopDisplayLocationText(stop) : (stop.locationText || '');
     const safeLocText = displayLoc.replace(/'/g, "\\'");
 
     html += `
-      <div class="slts-route-stop-item p-2.5 rounded-xl border relative flex items-start gap-2 transition ${itemClass}" draggable="true" id="routeStopItem_${index}" data-index="${index}">
+      <div class="slts-route-stop-item p-2.5 rounded-xl border relative flex items-start gap-2 transition ${itemClass} ${hasPin ? '' : 'slts-stop-unpinned'}" draggable="true" id="routeStopItem_${index}" data-index="${index}">
         <!-- Drag Handle -->
         <div class="slts-drag-handle text-gray-400 hover:text-gray-600 pt-1 cursor-grab" title="ลากเพื่อสลับตำแหน่ง">
           <i class="fa-solid fa-grip-vertical text-xs"></i>
@@ -26786,10 +26899,14 @@ window.showMobileRouteMapModal = function() {
               <i class="fa-solid fa-cloud-arrow-up text-[11px]"></i>
               <span class="text-[10px] hidden xs:inline">ตรวจสอบส่งใหม่</span>
             </button>
+            <!-- v2.7.6: ดึงรายการจ่ายหมายที่ยังไม่ส่งเข้าเส้นทาง -->
+            <button type="button" id="btnMobileIssuedRoute" onclick="window.sltsEnsureMobileIssuedRoute({ manual: true, fresh: true }).then((c) => { if (c) window.sltsRefreshMobileRouteView(); })" class="w-8 h-8 rounded-xl bg-white/20 hover:bg-white/30 text-white flex items-center justify-center text-xs font-bold transition cursor-pointer" title="ดึงรายการจ่ายหมายที่ยังไม่ส่ง" aria-label="ดึงรายการจ่ายหมาย">
+              <i class="fa-solid fa-file-import"></i>
+            </button>
           </div>
           <div class="flex-1 text-center px-2">
             <h2 class="text-xs font-bold text-white truncate">🗺️ แผนที่เส้นทางส่งหมาย</h2>
-            <p class="text-[10px] text-blue-100 truncate">📍 จ.${prov} (${stops.length} จุดหมาย)</p>
+            <p id="mobileRouteStopCountText" class="text-[10px] text-blue-100 truncate">📍 จ.${prov} (${stops.length} จุดหมาย)</p>
           </div>
           <div class="flex items-center gap-1.5 flex-shrink-0">
             <!-- ปุ่ม 'ล้าง' ถูกนำออกจากแผนที่เพื่อป้องกันการเผลอกดล้างข้อมูลเส้นทางส่งหมาย -->
@@ -26853,6 +26970,10 @@ window.showMobileRouteMapModal = function() {
       setTimeout(() => {
         initMobileModalMapInstance();
       }, 200);
+      // v2.7.6: รวมรายการจ่ายหมายที่ยังไม่ส่ง (ไม่ต้องจัดจาก PC ก่อน)
+      if (typeof window.sltsEnsureMobileIssuedRoute === 'function') {
+        window.sltsEnsureMobileIssuedRoute({}).then((changed) => { if (changed && document.getElementById('mobileMapRouteStopsList')) window.sltsRefreshMobileRouteView(); }).catch(() => {});
+      }
     },
     willClose: () => {
       // ทำลายแผนที่ Leaflet ก่อนที่ Swal จะปิด (ป้องกัน memory leak)
@@ -27144,7 +27265,7 @@ window.renderMobileRouteList = function() {
       <div class="p-8 text-center text-gray-400 flex flex-col items-center justify-center">
         <i class="fa-solid fa-map-location-dot text-3xl mb-2 text-gray-300"></i>
         <p class="text-xs font-bold text-gray-600">ยังไม่มีรายการส่งหมายในแผนที่</p>
-        <p class="text-[10px] text-gray-400 mt-0.5">จัดรายการตารางส่งหมายบนคอมพิวเตอร์และส่งมายังมือถือ</p>
+        <p class="text-[10px] text-gray-400 mt-0.5">กดปุ่ม <i class="fa-solid fa-file-import"></i> ด้านบนเพื่อดึงรายการจ่ายหมาย หรือจัดรายการบนคอมพิวเตอร์แล้วส่งมายังมือถือ</p>
       </div>
     `;
     return;
@@ -27182,6 +27303,9 @@ window.renderMobileRouteList = function() {
     </div>
   `;
 
+  // v2.7.6: แจ้งรายการที่ยังปักหมุดไม่ได้
+  if (window.SLTS && SLTS.issuedRoute) html += SLTS.issuedRoute.unpinnedBannerHtml(stops);
+
   // 1. หมุดจุดเริ่มต้นด้านบนสุด
   html += `
     <div class="p-2.5 rounded-2xl border border-blue-200 bg-blue-50/80 flex items-start gap-2 text-xs shadow-2xs">
@@ -27206,12 +27330,12 @@ window.renderMobileRouteList = function() {
     const isNear = stop.matchType === 'near';
     const hasPin = stop.lat && stop.lng && !isNaN(stop.lat) && !isNaN(stop.lng) && stop.lat > 0 && stop.lng > 0;
     const currentPin = hasPin ? pinCounter++ : null;
-    const distText = hasPin ? `+ ${(stop.legDistanceKm || 0).toFixed(1)} กม.` : 'ไม่มีหมุด';
+    const distText = hasPin ? `+ ${(stop.legDistanceKm || 0).toFixed(1)} กม.` : 'ยังปักหมุดไม่ได้';
     const delStatus = stop.deliveryStatus || 'pending';
     const photoData = getStopDisplayPhotoData(stop);
     const hasCameraDelivery = delStatus === 'uploaded' || (delStatus === 'captured_offline' && !photoData.isReference);
 
-    let itemClass = isExact ? 'border-emerald-200 bg-emerald-50/50' : (isNear ? 'border-amber-200 bg-amber-50/50' : 'border-gray-200 bg-white');
+    let itemClass = isExact ? 'border-emerald-200 bg-emerald-50/50' : (isNear ? 'border-amber-200 bg-amber-50/50' : 'border-gray-200 bg-white slts-stop-unpinned');
     let badgeBg = isExact ? 'bg-emerald-600 text-white' : (isNear ? 'bg-amber-500 text-white' : 'bg-gray-300 text-gray-700');
     let statusPillHtml = '';
 

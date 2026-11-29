@@ -34,3 +34,12 @@ html.slts-lite .shadow-2xl, html.slts-lite .shadow-xl { box-shadow: 0 2px 6px rg
 .camera-last-photo:active { transform: scale(.94); }
 .camera-mini-btn { width: 36px; height: 36px; border-radius: 12px; background: rgba(17,24,39,.72); border: 1px solid rgba(255,255,255,.35);
   color: #fff; display: flex; align-items: center; justify-content: center; }
+
+/* v2.7.6: รายการที่ยังปักหมุดไม่ได้ (แผนที่และหมุด / แผนที่เส้นทางส่งหมาย) */
+.slts-unpinned-banner { display: flex; gap: 8px; align-items: flex-start; margin: 0 0 8px; padding: 8px 10px; border-radius: 12px;
+  background: #fef2f2; border: 1px solid #fecaca; color: #7f1d1d; font-size: 11.5px; line-height: 1.45; }
+.slts-unpinned-banner > i { color: #dc2626; margin-top: 2px; }
+.slts-unpinned-banner span { color: #991b1b; font-weight: 400; }
+.slts-unpinned-sub { font-size: 10.5px; color: #b91c1c; margin-top: 2px; }
+.slts-stop-unpinned { border: 1.5px dashed #f87171 !important; background: #fff7f7 !important; }
+.slts-unpinned-tag { display: inline-flex; align-items: center; gap: 4px; margin-top: 2px; font-size: 10px; font-weight: 700; color: #b91c1c; }
