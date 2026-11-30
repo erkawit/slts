@@ -389,3 +389,8 @@ html.pc-sidebar #srTabs { display: none; } /* เมนูย่อยอยู�
 /* v2.10.2: ปุ่มลบรูปในรายงานหมาย */
 .sr-photo-del { position: absolute; top: 5px; right: 5px; width: 28px; height: 28px; border-radius: 50%; border: 0; background: rgba(220, 38, 38, .92); color: #fff; cursor: pointer; display: flex; align-items: center; justify-content: center; font-size: 12px; box-shadow: 0 1px 4px rgba(0,0,0,.3); z-index: 2; }
 .sr-photo-del:hover { background: #b91c1c; }
+.rc-scan-st { margin-top: 8px; display: flex; gap: 10px; align-items: flex-start; padding: 8px; border-radius: 10px; border: 1px solid #e2e8f0; background: #f8fafc; font-size: 13px; }
+.rc-scan-st.ok { background: #f0fdf4; border-color: #bbf7d0; }
+.rc-scan-st.warn { background: #fffbeb; border-color: #fde68a; }
+.rc-scan-st.bad { background: #fef2f2; border-color: #fecaca; color: #991b1b; }
+.rc-scan-st img { width: 220px; border-radius: 6px; border: 1px solid #e2e8f0; cursor: zoom-in; flex: none; }

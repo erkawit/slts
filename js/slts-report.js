@@ -722,6 +722,56 @@
   // ------------------------------------------------------------------
   const RC_TYPES = [['pink_t', 'ชมพู · หมาย ต.'], ['pink_court', 'ชมพู · หมายศาล'], ['efiling', 'e-Filing (ขาว A4)']];
   const rcItemLabel = (it) => `${it.seq ? it.seq + '. ' : ''}${it.kind === 'T' ? it.t_no : it.black_no} · ${it.recipient || ''}${it.money_type === 'paid' ? ` · ${L.money2(it.price)}` : ' · หมายฟรี'}`;
+  /** อ่านใบเสร็จ 1 ใบสำหรับหมายที่ระบุ (รูปหรือ PDF หน้าแรก) → { parsed, type, caseOk, thumb, full } */
+  async function scanReceiptFor(it, onProgress) {
+    const RC = window.SltsReceipt;
+    if (!RC) return { error: 'ไม่พบโมดูลอ่านใบเสร็จ' };
+    const files = await pickFiles('image/*,.pdf,application/pdf', false);
+    if (!files.length) return null;
+    try {
+      const pages = await RC.readFiles(files.slice(0, 1), (t) => onProgress && onProgress(t));
+      // PDF หลายหน้า: เลือกหน้าที่เลขคดีตรงกับหมายนี้
+      const scored = pages.map((p) => { const rc = Object.assign({}, p.parsed || {}, { type: p.type }); const m = RC.matchIssued(rc, [it]); return { p, sc: m.list.length ? m.list[0].score : 0 }; })
+        .sort((a, b) => b.sc - a.sc);
+      const best = scored[0];
+      if (!best || best.p.error) return { error: (best && best.p.error) || 'อ่านใบเสร็จไม่ได้' };
+      return { parsed: best.p.parsed || {}, type: best.p.type, caseOk: best.sc >= 8, thumb: best.p.thumb, full: best.p.full, name: best.p.name };
+    } catch (e) { return { error: (e && e.message) || String(e) }; }
+  }
+  /** ปุ่มใบเสร็จในตารางรายงานหมาย: อัปโหลดรูปใบเสร็จของคดีนี้ → ตรวจ → บันทึก (เลขใบเสร็จ + วันที่ = วันที่จ่ายหมาย/วันที่รับเงิน) */
+  async function receiptForItem(it) {
+    if (!it) return;
+    Swal.fire({ title: 'กำลังอ่านใบเสร็จ...', html: '<div id="rcProg1" class="sr-muted">เลือกไฟล์รูป/PDF ใบเสร็จของคดีนี้</div>', allowOutsideClick: false, showConfirmButton: false, didOpen: () => Swal.showLoading() });
+    const got = await scanReceiptFor(it, (t) => { const a = $('#rcProg1'); if (a) a.textContent = t; });
+    done();
+    if (!got) return;
+    if (got.error) return fail(new Error(got.error));
+    const a = got.parsed; const ef = got.type === 'efiling';
+    const warn = (a.warn || []).concat(got.caseOk ? [] : [`เลขคดีบนใบเสร็จ "${a.caseText || '?'}" ไม่ตรงกับ ${it.kind === 'T' ? it.t_no : it.black_no}`]);
+    const r = await Swal.fire({
+      title: 'ข้อมูลใบเสร็จ', width: 760, showCancelButton: true, confirmButtonText: '<i class="fa-solid fa-floppy-disk"></i> บันทึกใบเสร็จ', cancelButtonText: 'ยกเลิก',
+      html: `<div style="text-align:left">
+        <div style="margin-bottom:6px"><b>${esc(rcItemLabel(it))}</b></div>
+        <img src="${got.thumb}" style="width:100%;border:1px solid #e2e8f0;border-radius:8px" alt="">
+        <div class="sr-grid sr-g4" style="margin-top:10px">
+          <div class="sr-field"><label>ชนิด</label><select class="sr-select" id="r1_type"><option value="pink" ${!ef ? 'selected' : ''}>ใบเสร็จชมพู</option><option value="efiling" ${ef ? 'selected' : ''}>e-Filing</option></select></div>
+          <div class="sr-field"><label>เล่มที่</label><input class="sr-input" id="r1_book" value="${esc(a.book || '')}"></div>
+          <div class="sr-field"><label>เลขที่</label><input class="sr-input" id="r1_no" value="${esc(a.no || '')}"></div>
+          <div class="sr-field"><label>วันที่ออกใบเสร็จ (= วันที่จ่ายหมาย)</label><input class="sr-input" type="date" id="r1_date" value="${esc(a.dateIso || '')}"></div>
+        </div>
+        <div class="sr-muted">เลขคดีที่อ่านได้: ${esc(a.caseText || '-')}</div>
+        ${warn.length ? `<div style="margin-top:6px">${warn.map((w) => `<span class="sr-chip warn">${esc(w)}</span>`).join(' ')}</div>` : ''}</div>`,
+      preConfirm: () => {
+        const v = { id: it.id, type: $('#r1_type').value, book: $('#r1_book').value.trim(), no: $('#r1_no').value.trim(), date: $('#r1_date').value, src: got.name };
+        if (!v.book || !v.no) { Swal.showValidationMessage('กรอกเล่มที่และเลขที่'); return false; }
+        return v;
+      },
+    });
+    if (!r.isConfirmed || !r.value) return;
+    busy('กำลังบันทึกใบเสร็จ...');
+    try { const out = await api('sr_issued_receipt', { items: [r.value] }); await loadIssued(); done(); renderSub(); refreshStats(); toast('success', out.message); } catch (e) { done(); fail(e); }
+  }
+
   async function importReceiptsFlow(scope) {
     const RC = window.SltsReceipt;
     if (!RC) return fail(new Error('ไม่พบโมดูลอ่านใบเสร็จ'));
@@ -959,6 +1009,7 @@
     if (!d.rcpt_book && !d.rcpt_no && scn) {
       Object.assign(d, { rcpt_type: scn.type, rcpt_book: scn.book, rcpt_no: scn.no, rcpt_hint: 'จากใบเสร็จที่สแกน' });
       if (scn.date && it.money_type === 'paid' && !(rep && rep.receipt_date)) d.receipt_date = scn.date;
+      if (scn.date && !(rep && rep.issue_date)) d.issue_date = scn.date; // วันที่ออกใบเสร็จ = วันที่จ่ายหมาย
     }
     if (!d.rcpt_book && !d.rcpt_no) Object.assign(d, receiptDefaults(it, d.receipt_ref || it.receipt_ref));
     if (!d.rcpt_type) d.rcpt_type = L.isEfilingCase(it) ? 'efiling' : 'pink';
@@ -1128,8 +1179,10 @@
                 <label class="sr-muted">เล่มที่</label><span class="sr-prefix" id="rcBookPre">D</span><input class="sr-input" id="rf_rcpt_book_in" inputmode="numeric" style="width:110px" value="${esc(String(v.rcpt_book || '').replace(/\D+/g, ''))}">
                 <label class="sr-muted">เลขที่</label><span class="sr-prefix" id="rcNoPre">ค</span><input class="sr-input" id="rf_rcpt_no_in" inputmode="numeric" style="width:120px" value="${esc(v.rcpt_type === 'efiling' ? String(v.rcpt_no || '').replace(/\D+/g, '') : String(v.rcpt_no || '').replace(/\D+/g, ''))}">
                 <button class="sr-btn sm" type="button" id="rcNext" title="ใช้เลขถัดจากเลขล่าสุดที่บันทึก">เลขถัดไป</button>
+                <button class="sr-btn sm primary" type="button" id="rcScan" title="อัปโหลดรูป/PDF ใบเสร็จของคดีนี้ — อ่านเล่มที่ เลขที่ และวันที่ (= วันที่จ่ายหมาย / วันที่รับเงิน) ให้อัตโนมัติ"><i class="fa-solid fa-receipt"></i> อัปโหลดรูปใบเสร็จ</button>
               </div>
-              <div class="sr-muted" id="rcHint" style="margin-top:4px"></div></div>
+              <div class="sr-muted" id="rcHint" style="margin-top:4px"></div>
+              <div id="rcScanSt" class="rc-scan-st" hidden></div></div>
             ${isT ? inp('payer_court', 'ศาลผู้วางเงิน (ใบสำคัญรับเงิน)', { cls: 'rf-paid', list: 'rf_courts' }) : ''}
             <div class="sr-field sr-span4"><div class="sr-note" id="rf_money_preview"></div></div>
           </div></div>
@@ -1300,7 +1353,31 @@
       const ef = ((wrap.querySelector('input[name="rf_rcpt_type"]:checked') || {}).value) === 'efiling';
       if (ef && e.target.id === 'rf_rcpt_no_in' && e.target.value) { e.target.value = e.target.value.padStart(6, '0'); refresh(); }
     });
-    wrap.addEventListener('click', (e) => {
+    wrap.addEventListener('click', async (e) => {
+      if (e.target.closest('#rcScan')) {
+        const st = g('rcScanSt') || wrap.querySelector('#rcScanSt');
+        const show = (html, cls) => { st.hidden = false; st.className = 'rc-scan-st ' + (cls || ''); st.innerHTML = html; };
+        const got = await scanReceiptFor(it, (t) => show(`<i class="fa-solid fa-spinner fa-spin"></i> ${esc(t)}`));
+        if (!got) { st.hidden = true; return; }
+        if (got.error) { show(`<i class="fa-solid fa-triangle-exclamation"></i> ${esc(got.error)}`, 'bad'); return; }
+        const a = got.parsed;
+        const ef = got.type === 'efiling';
+        const radio = wrap.querySelector(`input[name="rf_rcpt_type"][value="${ef ? 'efiling' : 'pink'}"]`);
+        if (radio && !radio.checked) { radio.checked = true; radio.dispatchEvent(new Event('change', { bubbles: true })); }
+        if (a.book) g('rcpt_book_in').value = String(a.book).replace(/\D+/g, '');
+        if (a.no) g('rcpt_no_in').value = String(a.no).replace(/\D+/g, '');
+        if (a.dateIso) {
+          ['receipt_date', 'issue_date'].forEach((k) => { const el = g(k); if (el) { el.value = a.dateIso; el.dispatchEvent(new Event('change', { bubbles: true })); } });
+        }
+        touchedRc = true; refresh();
+        const warn = (a.warn || []).concat(got.caseOk ? [] : [`เลขคดีบนใบเสร็จ "${a.caseText || '?'}" ไม่ตรงกับหมายนี้ — ตรวจว่าเลือกใบเสร็จถูกใบ`]);
+        show(`<img src="${got.thumb}" alt="" title="กดเพื่อดูใบเสร็จทั้งหน้า" data-rc-full>
+          <div><b>อ่านใบเสร็จแล้ว</b> (${ef ? 'e-Filing' : 'ใบเสร็จชมพู'}) · เล่มที่ <b>${esc(a.book || '?')}</b> เลขที่ <b>${esc(a.no || '?')}</b> · เลขคดี ${esc(a.caseText || '?')}
+          · วันที่ <b>${a.dateIso ? esc(thDay(L.parseIso(a.dateIso))) : '?'}</b>${a.dateIso ? ' → ใส่เป็นวันที่จ่ายหมายและวันที่รับเงินแล้ว' : ' — กรอกวันที่จ่ายหมายเอง'}
+          ${warn.length ? `<div>${warn.map((w) => `<span class="sr-chip warn">${esc(w)}</span>`).join(' ')}</div>` : ''}</div>`, warn.length ? 'warn' : 'ok');
+        st.querySelector('[data-rc-full]').onclick = () => { const w = window.open('', '_blank'); if (w) { w.document.write(`<img src="${got.full}" style="max-width:100%">`); w.document.close(); } };
+        return;
+      }
       if (!e.target.closest('#rcNext')) return;
       const ef = ((wrap.querySelector('input[name="rf_rcpt_type"]:checked') || {}).value) === 'efiling';
       const d0 = receiptDefaults(Object.assign({}, it, ef ? { kind: 'LOCAL', t_no: '', black_no: 'E' } : { kind: 'T' }), '');
@@ -1750,6 +1827,7 @@
         <td class="ctr" style="white-space:nowrap">${it.report_status && it.report_status !== 'none'
           ? `<button class="sr-btn sm sr-ico" data-fl-rep="${it.id}" title="แก้ไขรายงานหมาย" aria-label="แก้ไขรายงานหมาย"><i class="fa-solid fa-pen-to-square"></i></button>`
           : `<button class="sr-btn sm primary sr-ico" data-fl-rep="${it.id}" title="รายงานหมาย (กรอกผลการส่ง)" aria-label="รายงานหมาย"><i class="fa-solid fa-file-pen"></i></button>`}
+          ${it.money_type === 'paid' ? `<button class="sr-btn sm sr-ico" data-fl-rcpt="${it.id}" title="อัปโหลดรูปใบเสร็จของคดีนี้ (อ่านเลขใบเสร็จ + วันที่จ่ายหมาย)" aria-label="อัปโหลดรูปใบเสร็จ"><i class="fa-solid fa-receipt"></i></button>` : ''}
           ${it.report ? `<button class="sr-btn sm sr-ico" data-fl-word="${it.id}" title="ดาวน์โหลด Word" aria-label="ดาวน์โหลด Word"><i class="fa-solid fa-file-word"></i></button>` : ''}</td></tr>`;
     };
     const pct = D.issued.length ? Math.round((D.reported.length / D.issued.length) * 100) : 0;
@@ -2138,7 +2216,7 @@
       };
     });
     body.onclick = async (e) => {
-      const a = e.target.closest('[data-fl],[data-fl-dl],[data-fl-rep],[data-fl-word],[data-view],[data-fl-show],[data-fl-nophoto],[data-fl-attach],[data-fl-sync]');
+      const a = e.target.closest('[data-fl],[data-fl-dl],[data-fl-rep],[data-fl-word],[data-view],[data-fl-show],[data-fl-nophoto],[data-fl-attach],[data-fl-sync],[data-fl-rcpt]');
       if (!a) return;
       if (a.tagName === 'A') e.preventDefault();
       try {
@@ -2147,6 +2225,7 @@
         if (a.dataset.flDl) { const p = D.uploads.find((x) => x.id === a.dataset.flDl); if (p) downloadPhoto(p); return; }
         if (a.dataset.flRep) { const id = Number(a.dataset.flRep); const ph = D.photoMap.get(id) || []; return openReportForm(id, { photoIds: ph.map((p) => p.id) }); }
         if (a.dataset.flWord) return quickWord(Number(a.dataset.flWord));
+        if (a.dataset.flRcpt) return receiptForItem(R.issued.find((x) => x.id === Number(a.dataset.flRcpt)));
         if (a.dataset.flAttach) { if (await attachPhoto(R.issued.find((x) => x.id === Number(a.dataset.flAttach)))) { await loadIssued().catch(() => {}); renderFlow(body); } return; }
         if (a.dataset.flSync) {
           const [pid, iid] = a.dataset.flSync.split('|');

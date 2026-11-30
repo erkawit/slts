@@ -646,7 +646,7 @@ actions.sr_issued_receipt = async (d, u) => {
     if (report && typeof report === 'string') { try { report = JSON.parse(report); } catch (_) { report = null; } }
     if (report && typeof report === 'object') {
       report = { ...report, rcpt_type: type, rcpt_book: book, rcpt_no: no };
-      if (date) report.receipt_date = date;
+      if (date) { report.receipt_date = date; report.issue_date = date; } // วันที่ออกใบเสร็จ = วันที่จ่ายหมาย
     }
     await db.query('UPDATE sr_issued SET receipt_scan = $1::jsonb, receipt_ref = $2, report = COALESCE($3::jsonb, report), updated_at = NOW() WHERE id = $4',
       [JSON.stringify(scan), `${book}/${no}`, report ? JSON.stringify(report) : null, r.id]);

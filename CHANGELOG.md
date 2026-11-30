@@ -2,6 +2,11 @@
 
 สร้างอัตโนมัติจาก `version.json` ด้วย `npm run version:bump`
 
+## [2.10.3] - 2026-11-30
+### เพิ่ม
+- `scanReceiptFor(it)` / `receiptForItem(it)`: อัปโหลดรูปใบเสร็จรายคดี (ปุ่ม #rcScan ในแบบรายงาน, `data-fl-rcpt` ในตารางขั้นที่ ④)
+- วันที่ออกใบเสร็จ → `issue_date` (วันที่จ่ายหมาย) + `receipt_date` ทั้งในฟอร์ม, ค่าเริ่มต้นจาก `receipt_scan` และ `sr_issued_receipt`
+
 ## [2.10.2] - 2026-11-30
 ### เพิ่ม
 - `removeReportPhoto` + ปุ่ม `.sr-photo-del` ในแบบรายงานหมาย: เอาออกจากหมาย (`link_issued` = -id) / ลบออกจากระบบ (`delete_photo`); `buildWord` ข้ามรูปที่ไม่มีแล้ว; ฟอร์มกรอง photo_ids ที่ถูกลบ/เอาออก
