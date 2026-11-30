@@ -1356,6 +1356,35 @@
       r.kind = it.kind;
       return r;
     }
+    // ผลการส่งหมายเพิ่มเติม → ผลการปิดหมาย (หน้า 2) = "อื่นๆ" + ข้อ 5: "<ผลการส่งหมาย> เพราะ <ข้อความเพิ่มเติม>"
+    let autoOther = L.otherFromResult(v.result_code, v.result_extra);
+    let autoPostPrev = null;
+    const syncOther = () => {
+      const ex = g('result_extra'); const ot = g('other_text'); if (!ex || !ot) return;
+      const next = L.otherFromResult(g('result_code').value, ex.value);
+      const r5 = wrap.querySelector('input[name="rf_posting"][value="5"]');
+      if (next) {
+        if (!ot.value.trim() || ot.value === autoOther) ot.value = next;
+        if (r5 && !r5.checked) { autoPostPrev = (wrap.querySelector('input[name="rf_posting"]:checked') || {}).value || '2'; r5.checked = true; r5.dispatchEvent(new Event('change', { bubbles: true })); }
+      } else if (ot.value === autoOther) {
+        ot.value = '';
+        if (autoPostPrev && r5 && r5.checked) { const b = wrap.querySelector(`input[name="rf_posting"][value="${autoPostPrev}"]`); if (b) { b.checked = true; b.dispatchEvent(new Event('change', { bubbles: true })); } }
+        autoPostPrev = null;
+      }
+      autoOther = next;
+    };
+    wrap.addEventListener('input', (e) => {
+      if (e.target.id === 'rf_result_extra') syncOther();
+      // พิมพ์/วางข้อความในช่อง อื่นๆ (ข้อ 5) → ติ๊ก "อื่นๆ" ทันที
+      if (e.target.id === 'rf_other_text' && e.target.value.trim()) {
+        const r5 = wrap.querySelector('input[name="rf_posting"][value="5"]');
+        if (r5 && !r5.checked) { r5.checked = true; r5.dispatchEvent(new Event('change', { bubbles: true })); }
+        autoPostPrev = null;
+      }
+    });
+    // เปิดแบบฟอร์มที่มีผลการส่งหมายเพิ่มเติมอยู่แล้ว แต่ข้อ 5 ยังว่าง → เติมให้
+    if (v.result_extra && !String(v.other_text || '').trim()) { autoOther = ''; syncOther(); }
+    wrap.addEventListener('change', (e) => { if (e.target.id === 'rf_result_code' || e.target.id === 'rf_result_extra') syncOther(); });
     wrap.addEventListener('input', (e) => {
       if (e.target.id === 'rf_rcpt_book_in' || e.target.id === 'rf_rcpt_no_in') {
         touchedRc = true;

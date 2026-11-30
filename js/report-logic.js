@@ -157,6 +157,16 @@
   }
   /** "ปิดประกาศ" = หมายประกาศศาล → ใช้แบบรายงานประกาศ */
   const isNoticeResult = (code) => code === '003';
+  /**
+   * ข้อความ "อื่นๆ (ข้อ 5)" ของบันทึกการปิดหมาย จาก "ผลการส่งหมาย" + "ผลการส่งหมายเพิ่มเติม"
+   * เช่น "ส่งได้โดยวิธีปิดหมาย เพราะ ผู้รับย้ายไปทำงานต่างจังหวัด" — ไม่มีรหัส/ขีด, ตัด "เพราะ" ท้ายผลเดิมกันซ้ำ
+   */
+  function otherFromResult(code, extra) {
+    const e = String(extra || '').replace(/\s+/g, ' ').trim().replace(/^เพราะ\s*/, '');
+    if (!e) return '';
+    const t = String(resultText(code) || '').replace(/\s+/g, ' ').trim().replace(/\s*เพราะ$/, '');
+    return t ? `${t} เพราะ ${e}` : e;
+  }
   /** ผลการส่งแบบ "เซ็นรับ" (รับด้วยตนเอง / มีผู้รับแทน) — ไม่มีบันทึกการปิดหมาย (หน้า 2) */
   const isSignedResult = (code) => ['002', '004', '012'].includes(String(code || ''));
   /** รูปแบบหน้า 2 ของแบบรายงาน: เซ็นรับ → มีภาพ = เฉพาะแผนที่+ภาพ / ไม่มีภาพ = ไม่มีหน้า 2 */
@@ -1135,7 +1145,7 @@
 
   const api = {
     parsePhotoDateText,
-    isSignedResult, page2Mode, thNorm, THAI_MONTHS, THAI_MONTHS_SHORT, RESULT_CODES, FILE_TYPES, POSTING_CHOICES, SEND_METHODS, UDON_POSTCODES, TEMPLATE_LABELS,
+    otherFromResult, isSignedResult, page2Mode, thNorm, THAI_MONTHS, THAI_MONTHS_SHORT, RESULT_CODES, FILE_TYPES, POSTING_CHOICES, SEND_METHODS, UDON_POSTCODES, TEMPLATE_LABELS,
     toThaiDigits, toArabicDigits, ymd, toIso, todayIso, parseThaiTextDate, thaiDateLong, thaiDateParts, thaiDateText, thaiDateShort,
     bahtText, money2, moneyShort, parseMoney, resultText, resultCodeOf, isNoticeResult, cleanDistrict, cleanSubdistrict,
     districtKey, subKey, postcodeFor, caseKindOf, parseAddress, isTNo, receiptText, fiscalYearBE, isEfilingCase, normReceipt, receiptDocText, parseReceiptRef, nextReceiptNo,

@@ -2,6 +2,11 @@
 
 สร้างอัตโนมัติจาก `version.json` ด้วย `npm run version:bump`
 
+## [2.10.6] - 2026-11-30
+### เพิ่ม
+- `L.otherFromResult(code, extra)`; แบบฟอร์มรายงาน: result_extra → posting_choice 5 + other_text อัตโนมัติ, พิมพ์ other_text → ติ๊ก 5
+- แม่แบบ local_normal / t_normal: `{{other_text}}` ตัวหนา เว้นวรรค 1 เคาะหลัง "อื่นๆ"
+
 ## [2.10.5] - 2026-11-30
 ### เพิ่ม
 - `summons.recipient` (upload_image/edit_record/link_issued, คอลัมน์ "ผู้รับหมาย" ใน get_data); payload มือถือส่ง `recipient` ของจุดที่เลือก (`sltsActiveStop`); ลายน้ำแสดงผู้รับ
