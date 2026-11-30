@@ -996,6 +996,47 @@
     return signers(kind).map((s) => `<option value="${s.id}" ${String(s.id) === String(selId) ? 'selected' : ''}>${esc(s.full_name)}${s.is_default ? ' (ค่าเริ่มต้น)' : ''}</option>`).join('');
   }
 
+  /**
+   * v2.10.2: ลบรูปที่แนบในรายงานหมาย
+   *  - เอาออกจากหมายนี้: ภาพยังอยู่ในตารางประวัติ แต่ระบบจะไม่นำมาแนบ/จับคู่กับหมายนี้อีก
+   *  - ลบออกจากระบบ: ลบรายการในตารางประวัติส่งหมาย (เฉพาะผู้บันทึกภาพหรือผู้ดูแลระบบ — กู้คืนได้)
+   */
+  async function removeReportPhoto(it, pid) {
+    const p = allPhotos().find((x) => x.id === pid);
+    if (!p) return true;
+    const mine = isAdmin() || !p.uploader || p.uploader === String((currentUser() || {}).username || '').toLowerCase();
+    const r = await Swal.fire({
+      icon: 'warning', title: 'ลบรูปนี้?',
+      html: `<div style="text-align:left;font-size:14px">${p.noPhoto ? '' : `<img src="${esc(p.thumb)}" referrerpolicy="no-referrer" style="width:100%;max-height:220px;object-fit:contain;border-radius:8px;background:#f1f5f9;margin-bottom:8px">`}
+        <b>${esc(p.caseNo)}</b> · ${esc(p.at)}<div class="sr-muted">${esc(p.loc)}</div></div>`,
+      showCancelButton: true, showDenyButton: mine,
+      confirmButtonText: 'เอาออกจากหมายนี้', denyButtonText: 'ลบออกจากระบบ', cancelButtonText: 'ยกเลิก',
+      confirmButtonColor: '#475569', denyButtonColor: '#dc2626',
+      footer: '<span class="sr-muted">"เอาออกจากหมายนี้" = ภาพยังอยู่ในตารางประวัติส่งหมาย · "ลบออกจากระบบ" = ลบจากตารางประวัติด้วย (กู้คืนได้โดยผู้ดูแลระบบ)</span>',
+    });
+    if (!r.isConfirmed && !r.isDenied) return false;
+    try {
+      if (r.isDenied) {
+        const out = await SLTS.api('delete_photo', { recordId: p.rowId, fileId: p.noPhoto ? '' : p.id });
+        if (!out || out.status !== 'success') throw new Error((out && out.message) || 'ลบไม่สำเร็จ');
+        const rows = sheetRows(); const i = rows.findIndex((x) => String(x._id) === String(p.rowId));
+        if (i >= 0) rows.splice(i, 1);
+        toast('success', 'ลบรูปออกจากระบบแล้ว');
+      } else {
+        if (p.rowId) {
+          const out = await SLTS.api('link_issued', { recordId: p.rowId, issuedId: -it.id });
+          if (!out || out.status !== 'success') throw new Error((out && out.message) || 'บันทึกไม่สำเร็จ');
+          const row = sheetRows().find((x) => String(x._id) === String(p.rowId));
+          if (row) row['รหัสหมาย (บัญชีจ่ายหมาย)'] = String(-it.id);
+        }
+        p.issuedId = -it.id;
+        toast('success', 'เอารูปออกจากหมายนี้แล้ว');
+      }
+      if (typeof window.loadGoogleSheetData === 'function') Promise.resolve().then(() => window.loadGoogleSheetData(true, true)).catch(() => {});
+      return true;
+    } catch (e) { fail(e); return false; }
+  }
+
   async function openReportForm(id, opt) {
     try {
       await ensureBoot();
@@ -1006,6 +1047,7 @@
     if (!it) { try { it = (await api('sr_issued_get', { id })).item; } catch (e) { return fail(e); } }
     const v = defaultsFor(it, opt);
     const photos = photosForIssued(it);
+    v.photo_ids = (v.photo_ids || []).filter((pid) => { const p = allPhotos().find((x) => x.id === pid); return p && p.issuedId !== -it.id; });
     const extraIds = (v.photo_ids || []).filter((pid) => !photos.some((p) => p.id === pid));
     extraIds.forEach((pid) => { const p = allPhotos().find((x) => x && x.id === pid); if (p) photos.push(p); });
     const isT = it.kind === 'T';
@@ -1023,6 +1065,7 @@
     const sendOpts = L.SEND_METHODS.map((t) => `<option ${v.send_method === t ? 'selected' : ''}>${esc(t)}</option>`).join('');
     const postOpts = L.POSTING_CHOICES.map(([k, t]) => `<label style="display:flex;gap:6px;align-items:flex-start;margin:3px 0"><input type="radio" name="rf_posting" value="${k}" ${String(v.posting_choice) === k ? 'checked' : ''}> <span>${esc(t)}</span></label>`).join('');
     const photosHtml = (list, sel) => (list.length ? list.map((p) => `<label class="sr-photo"><input type="checkbox" data-photo="${esc(p.id)}" ${(sel || []).includes(p.id) ? 'checked' : ''}>
+        <button type="button" class="sr-photo-del" data-photo-del="${esc(p.id)}" title="ลบรูปนี้" aria-label="ลบรูปนี้"><i class="fa-solid fa-trash-can"></i></button>
         <img src="${esc(p.thumb)}" referrerpolicy="no-referrer" alt="" data-zoom="${esc(p.id)}"><div class="cap">${esc(p.caseNo)}<br>${esc(p.at)}<br>${esc(photoPlaceText(p, it)).slice(0, 70)}</div></label>`).join('')
       : '<div class="sr-muted">ไม่พบภาพส่งหมายของหมายนี้ — กด <b>แนบภาพส่งหมาย</b> เพื่ออัปโหลดเข้าระบบ หรือเลือกไฟล์ภาพเพิ่มเติมด้านล่าง</div>');
     const photoHtml = photosHtml(photos, v.photo_ids);
@@ -1309,6 +1352,17 @@
         }
         return;
       }
+      const del = e.target.closest('[data-photo-del]');
+      if (del) {
+        e.preventDefault(); e.stopPropagation();
+        const pid = del.dataset.photoDel;
+        const sel = $$('input[data-photo]:checked', wrap).map((x) => x.dataset.photo).filter((x) => x !== pid);
+        const ok = await removeReportPhoto(it, pid);
+        if (!ok) return;
+        const list = $$('input[data-photo]', wrap).map((x) => allPhotos().find((p) => p.id === x.dataset.photo)).filter((p) => p && p.id !== pid);
+        wrap.querySelector('#rf_photos').innerHTML = photosHtml(list, sel);
+        return;
+      }
       const act = e.target.closest('[data-act]'); if (!act) return;
       if (act.dataset.act === 'attach') {
         const got = await attachPhoto(it); if (!got) return;
@@ -1383,7 +1437,10 @@
     const name = L.templateFor(it.kind, r.result_code);
     const tpl = await template(name);
     const imgs = [];
-    for (const pid of r.photo_ids || []) { const im = await photoBytes(pid); if (im) imgs.push(im); }
+    for (const pid of r.photo_ids || []) {
+      if (!allPhotos().some((x) => x.id === pid)) continue; // ภาพถูกลบ/เอาออกไปแล้ว
+      const im = await photoBytes(pid).catch(() => null); if (im) imgs.push(im);
+    }
     for (const f of extraFiles || []) imgs.push(await normalizeImage(f));
     const data = L.buildDocData(Object.assign({}, it, r, { kind: it.kind }), { arabic: arabicDocs() });
     const selPh = (r.photo_ids || []).map((pid) => allPhotos().find((x) => x && x.id === pid)).find(Boolean) || photosForIssued(it)[0];

@@ -2,6 +2,10 @@
 
 สร้างอัตโนมัติจาก `version.json` ด้วย `npm run version:bump`
 
+## [2.10.2] - 2026-11-30
+### เพิ่ม
+- `removeReportPhoto` + ปุ่ม `.sr-photo-del` ในแบบรายงานหมาย: เอาออกจากหมาย (`link_issued` = -id) / ลบออกจากระบบ (`delete_photo`); `buildWord` ข้ามรูปที่ไม่มีแล้ว; ฟอร์มกรอง photo_ids ที่ถูกลบ/เอาออก
+
 ## [2.10.1] - 2026-11-30
 ### เพิ่ม
 - ผู้จ่ายเงินตั้งต้นตามประเภทหมาย: settings `payer_free_name` / `payer_paid_name`, `defaultPayer(moneyType)` ใช้ใน `defaultsFor` และ `openMemoForm`; ตั้งค่าได้ในหน้าตั้งค่า; seed ผู้จ่ายเงินหมายเงินในฐานข้อมูลเดิม
