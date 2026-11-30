@@ -1551,6 +1551,9 @@
             if (p && p.rowId && p.issuedId !== it.id) { p.issuedId = it.id; p.recipient = p.recipient || it.recipient || ''; SLTS.api('link_issued', { recordId: p.rowId, issuedId: it.id }).catch(() => {}); }
           });
           it.report = stripReport(r); it.report_status = out.report_status; it.reported_at = new Date().toISOString();
+          // รายการหมายอาจถูกโหลดใหม่ระหว่างเปิดแบบฟอร์ม (อัปเดตอัตโนมัติ) → อัปเดตรายการปัจจุบันด้วย ไม่ให้ใช้ข้อมูลเก่าตอนสร้าง Word รวม
+          const cur = R.issued.find((x) => x.id === it.id);
+          if (cur && cur !== it) { cur.report = it.report; cur.report_status = it.report_status; cur.reported_at = it.reported_at; }
           if (out.rcptLast && R.boot) R.boot.rcptLast = out.rcptLast;
           toast('success', 'บันทึกรายงานผลหมายแล้ว');
         }
@@ -1619,10 +1622,14 @@
    *  - รวมเป็นไฟล์เดียว (.docx) — เลือกจำนวนชุดต่อหมาย (เช่น 2 ชุด) และให้ทุกชุดเริ่มหน้าคี่ สำหรับสั่งพิมพ์หน้าคู่ครั้งเดียว
    */
   async function bulkWord(ids) {
+    // ใช้ข้อมูลรายงานล่าสุดจากเซิร์ฟเวอร์เสมอ (เลขหนังสือส่ง ฯลฯ ที่เพิ่งบันทึก)
+    try { busy('กำลังเตรียมข้อมูลรายงาน...'); await loadIssued(); } catch (_) { /* ใช้ข้อมูลในเครื่อง */ } finally { done(); }
     const list = ids.map((id) => R.issued.find((x) => x.id === id)).filter(Boolean);
     if (!list.length) return;
     let pref = {}; try { pref = JSON.parse(localStorage.getItem('slts_sr_bulkword') || '{}') || {}; } catch (_) {}
     const mode0 = pref.mode === 'merge' ? 'merge' : 'zip'; const copies0 = Number(pref.copies) || 2; const odd0 = pref.odd !== false;
+    const scope0 = ['all', 'paid', 'free', 'split'].includes(pref.scope) ? pref.scope : 'all';
+    const nPaid = list.filter((x) => x.money_type === 'paid').length; const nFree = list.length - nPaid;
     const notReady = list.filter((x) => !x.report);
     const ch = await Swal.fire({
       title: `ดาวน์โหลด Word ${list.length} หมาย`, width: 640, showCancelButton: true, confirmButtonText: '<i class="fa-solid fa-file-arrow-down"></i> สร้างไฟล์', cancelButtonText: 'ยกเลิก',
@@ -1631,28 +1638,45 @@
         <label style="display:flex;gap:8px;align-items:flex-start;padding:8px;border:1px solid #e2e8f0;border-radius:10px"><input type="radio" name="bw_mode" value="merge" ${mode0 === 'merge' ? 'checked' : ''}><span><b>รวมเป็นไฟล์เดียว — .docx</b><br><span class="sr-muted">สั่งพิมพ์ทั้งหมดได้ในครั้งเดียว</span>
           <div id="bw_opts" style="margin-top:6px">
             <div>จำนวนชุดต่อหมาย <select id="bw_copies" class="sr-select" style="width:auto;display:inline-block;padding:3px 8px">${[1, 2, 3].map((n) => `<option value="${n}" ${n === copies0 ? 'selected' : ''}>${n} ชุด</option>`).join('')}</select></div>
+            <div style="margin-top:4px">หมายที่รวม <select id="bw_scope" class="sr-select" style="width:auto;display:inline-block;padding:3px 8px">
+              <option value="all" ${scope0 === 'all' ? 'selected' : ''}>รวมทั้งหมด ${list.length} หมาย (ไฟล์เดียว)</option>
+              <option value="paid" ${scope0 === 'paid' ? 'selected' : ''} ${nPaid ? '' : 'disabled'}>เฉพาะหมายเงิน ${nPaid} หมาย</option>
+              <option value="free" ${scope0 === 'free' ? 'selected' : ''} ${nFree ? '' : 'disabled'}>เฉพาะหมายฟรี ${nFree} หมาย</option>
+              <option value="split" ${scope0 === 'split' ? 'selected' : ''} ${nPaid && nFree ? '' : 'disabled'}>แยก 2 ไฟล์: หมายเงิน + หมายฟรี</option></select></div>
             <label style="display:flex;gap:6px;align-items:flex-start;margin-top:4px"><input type="checkbox" id="bw_odd" ${odd0 ? 'checked' : ''}><span>ให้ทุกชุดเริ่มที่หน้าคี่ (ด้านหน้ากระดาษ) สำหรับพิมพ์หน้าคู่<br><span class="sr-muted">หมายที่มีหน้าเดียว ระบบเว้นหน้าว่างด้านหลังให้ ชุดถัดไปจะไม่พิมพ์ทับด้านหลัง</span></span></label>
           </div></span></label>
         ${notReady.length ? `<div class="sr-chip warn" style="margin-top:8px;white-space:normal">มี ${notReady.length} หมายยังไม่ได้กรอกรายงาน — จะใช้ค่าเริ่มต้นจากบัญชีจ่ายหมาย (ตรวจทานก่อนส่งศาล)</div>` : ''}</div>`,
-      preConfirm: () => ({ mode: (document.querySelector('input[name="bw_mode"]:checked') || {}).value || 'zip', copies: Number($('#bw_copies').value) || 1, odd: $('#bw_odd').checked }),
+      preConfirm: () => ({ mode: (document.querySelector('input[name="bw_mode"]:checked') || {}).value || 'zip', copies: Number($('#bw_copies').value) || 1, odd: $('#bw_odd').checked, scope: $('#bw_scope').value || 'all' }),
     });
     if (!ch.isConfirmed || !ch.value) return;
     const o = ch.value;
     try { localStorage.setItem('slts_sr_bulkword', JSON.stringify(o)); } catch (_) {}
-    busy(`กำลังสร้างไฟล์ Word ${list.length} รายการ...`);
+    const merge = o.mode === 'merge';
+    const isPaid = (x) => x.money_type === 'paid';
+    const work = merge && o.scope === 'paid' ? list.filter(isPaid) : merge && o.scope === 'free' ? list.filter((x) => !isPaid(x)) : list;
+    if (!work.length) return toast('info', 'ไม่มีหมายตามที่เลือก');
+    busy(`กำลังสร้างไฟล์ Word ${work.length} รายการ...`);
     try {
       const built = [];
-      for (let i = 0; i < list.length; i++) {
-        Swal.update({ title: `กำลังสร้างไฟล์ Word (${i + 1}/${list.length})...` }); Swal.showLoading();
-        built.push(await buildWord(list[i], defaultsFor(list[i])));
+      for (let i = 0; i < work.length; i++) {
+        Swal.update({ title: `กำลังสร้างไฟล์ Word (${i + 1}/${work.length})...` }); Swal.showLoading();
+        built.push(Object.assign({ it: work[i] }, await buildWord(work[i], defaultsFor(work[i]))));
       }
-      if (o.mode === 'merge') {
+      if (merge) {
         Swal.update({ title: 'กำลังรวมเป็นไฟล์เดียว...' }); Swal.showLoading();
-        const parts = [];
-        built.forEach((b) => { for (let k = 0; k < o.copies; k++) parts.push(b.blob); });
-        const out = await DOCX.mergeDocx(parts, { oddPage: o.odd });
-        done(); downloadBlob(out, `รายงานผลหมาย_รวม_${list.length}หมาย_${o.copies}ชุด_${L.todayIso()}.docx`);
-        toast('success', `รวม ${list.length} หมาย × ${o.copies} ชุด เป็นไฟล์เดียวแล้ว`);
+        const mergeOf = async (arr) => { const parts = []; arr.forEach((b) => { for (let k = 0; k < o.copies; k++) parts.push(b.blob); }); return DOCX.mergeDocx(parts, { oddPage: o.odd }); };
+        const nm = (label, n) => `รายงานผลหมาย_${label}_${n}หมาย_${o.copies}ชุด_${L.todayIso()}.docx`;
+        if (o.scope === 'split') {
+          const paid = built.filter((b) => isPaid(b.it)); const free = built.filter((b) => !isPaid(b.it));
+          if (paid.length) downloadBlob(await mergeOf(paid), nm('หมายเงิน', paid.length));
+          if (free.length) { await new Promise((r) => setTimeout(r, 600)); downloadBlob(await mergeOf(free), nm('หมายฟรี', free.length)); }
+          done(); toast('success', `รวมไฟล์แล้ว: หมายเงิน ${paid.length} หมาย / หมายฟรี ${free.length} หมาย`);
+          return;
+        }
+        const label = { all: 'รวม', paid: 'หมายเงิน', free: 'หมายฟรี' }[o.scope] || 'รวม';
+        const out = await mergeOf(built);
+        done(); downloadBlob(out, nm(label, built.length));
+        toast('success', `รวม ${built.length} หมาย × ${o.copies} ชุด เป็นไฟล์เดียวแล้ว`);
         return;
       }
       const zip = new window.JSZip(); const names = new Set();
@@ -3541,7 +3565,7 @@
       after.forEach((k) => { if (!before.has(k)) added++; });
       before.forEach((k) => { if (!after.has(k)) removed++; });
       if (!added && !removed && !LIVE.pending) return;
-      if (R.sub === 'flow' || R.sub === 'issued') await loadIssued().catch(() => {});
+      if ((R.sub === 'flow' || R.sub === 'issued') && !userBusy()) await loadIssued().catch(() => {});
       redrawReportView();
       refreshUploadsCard();
       if (added && before.size && (reportVisible() || tableVisible())) toast('info', `มีภาพส่งหมายใหม่จากแอปมือถือ ${added} รายการ — อัปเดตรายการแล้ว`);

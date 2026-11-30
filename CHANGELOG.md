@@ -2,6 +2,12 @@
 
 สร้างอัตโนมัติจาก `version.json` ด้วย `npm run version:bump`
 
+## [2.10.10] - 2026-11-30
+### แก้ไข
+- บันทึกรายงานอัปเดต object ปัจจุบันใน `R.issued` ด้วย (กันข้อมูลเก่าหลัง live sync); `bulkWord` โหลด `loadIssued()` ก่อนสร้าง; live sync ไม่โหลดรายการหมายขณะเปิดแบบฟอร์ม
+### เพิ่ม
+- `bulkWord` แบบรวมไฟล์: scope all / paid / free / split
+
 ## [2.10.9] - 2026-11-30
 ### เพิ่ม
 - `photoWaived(report)` / `photoNotNeeded(it)`: no_photo_ok, ผลการส่งนอก 001–003, คำใน result_extra → ไม่นับใน noPhoto/ตัวกรอง "ยังไม่มีภาพ"/คำเตือนก่อนสร้าง Word; ช่องยืนยัน `rf_no_photo_ok`; สรุป `noPhotoOk`
