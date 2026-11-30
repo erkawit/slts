@@ -52,7 +52,8 @@
     const keyOf = (x) => {
       const c = String(x.caseNumber || '').replace(/\s+/g, '').toLowerCase();
       const a = typeof sltsAddrKey === 'function' ? sltsAddrKey(x.locationText || '') : { house: '', moo: '', flat: String(x.locationText || '').replace(/\s+/g, '') };
-      return c ? c + '|' + (a.house ? a.house + '/' + a.moo : a.flat) : '';
+      const rk = String(x.recipient || '').replace(/\(.*?\)/g, '').replace(/[\s.]+/g, ''); // คดีเดียวกันคนละผู้รับ = คนละหมาย
+      return c ? c + '|' + (a.house ? a.house + '/' + a.moo : a.flat) + '|' + rk : '';
     };
     stops.forEach((s) => { const f = stopFile(s); if (f) { if (!fileUse.has(f)) fileUse.set(f, []); fileUse.get(f).push(s); } });
     const verified = readV();
@@ -79,6 +80,7 @@
         const rc = rowCase(rec), rl = rowLoc(rec);
         if (rc && s.caseNumber && !caseSame(rc, s.caseNumber)) add('err', `ภาพนี้ถูกบันทึกเป็นเลขคดี <b>${esc(rc)}</b> (หมายนี้ ${esc(s.caseNumber)})`);
         else if (rl && s.locationText && !locSame(rl, s.locationText)) add('err', `ที่อยู่ในบันทึกภาพ: <b>${esc(rl)}</b> — ไม่ตรงกับที่อยู่ของหมายนี้`);
+        else if (rec['ผู้รับหมาย'] && s.recipient && window.sltsRecipSame && !sltsRecipSame(rec['ผู้รับหมาย'], s.recipient)) add('err', `ภาพนี้บันทึกเป็นของผู้รับ <b>${esc(rec['ผู้รับหมาย'])}</b> (หมายนี้ ${esc(s.recipient)})`);
         const la = rowLat(rec), ln = rowLng(rec);
         if (!la || !ln) add('warn', 'บันทึกภาพไม่มีพิกัด');
         else if (Number(s.lat) && Number(s.lng) && s.matchType !== 'near') {

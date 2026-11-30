@@ -695,6 +695,7 @@ function sltsStopIs(stop, ref, stops) {
   if (!stop || !ref) return false;
   const rid = ref.id || ref.stopId;
   if (rid && stop.id) return rid === stop.id;
+  if (!sltsRecipSame(stop.recipient, ref.recipient)) return false;
   const rc = ref.originalCaseNumber || ref.caseNumber;
   const sc = stop.caseNumber;
   if (sltsNormCase(sc) && (sltsNormCase(ref.caseNumber) || sltsNormCase(ref.originalCaseNumber))) {
@@ -705,6 +706,37 @@ function sltsStopIs(stop, ref, stops) {
 }
 window.sltsStopIs = sltsStopIs;
 window.sltsCaseShared = sltsCaseShared;
+
+/** v2.10.5: ผู้รับหมาย — คดีเดียวกันแต่ผู้รับต่างกัน = คนละหมาย */
+function sltsRecipKey(v) {
+  return String(v || '').replace(/[๐-๙]/g, (d) => String('๐๑๒๓๔๕๖๗๘๙'.indexOf(d))).replace(/\(.*?\)/g, '').replace(/[\s.]+/g, '');
+}
+function sltsRecipSame(a, b) {
+  const x = sltsRecipKey(a), y = sltsRecipKey(b);
+  return !x || !y || x === y;
+}
+/** จุดส่งหมายที่กำลังถ่าย (เลือกจากรายการ) — ใช้แนบชื่อผู้รับ/รหัสหมายกับภาพ */
+function sltsActiveStop(caseNumber) {
+  const t = state.activeRouteStopTarget;
+  if (!t) return null;
+  const st = (state.currentRouteStops || []).find((x) => x && t.id && x.id === t.id) || null;
+  if (!st) return null;
+  if (caseNumber && st.caseNumber && !sltsCaseSame(st.caseNumber, caseNumber)) return null; // ผู้ใช้เปลี่ยนเลขคดีในฟอร์มเอง
+  return st;
+}
+window.sltsRecipSame = sltsRecipSame;
+/** ฐานะผู้รับ เช่น "จำเลยที่ 2", "โจทก์" และชื่อ (ตัดฐานะออก) */
+function sltsRoleOf(v) {
+  const m = String(v || '').match(/(จำเลยร่วม|จำเลย|โจทก์ร่วม|โจทก์|ผู้ร้องสอด|ผู้ร้องขัดทรัพย์|ผู้ร้อง|ผู้คัดค้าน|ผู้เสียหาย|ผู้ค้ำประกัน|ลูกหนี้|เจ้าหนี้|ผู้จัดการมรดก|ทนาย\S*)\s*(ที่\s*[0-9๐-๙]+)?/);
+  return m ? (m[1] + (m[2] ? m[2].replace(/\s+/g, ' ').replace(/^ที่\s*/, 'ที่ ') : '')).trim() : '';
+}
+function sltsNameOf(v) {
+  const r = sltsRoleOf(v); let t = String(v || '');
+  if (r) { const i = t.search(/(จำเลยร่วม|จำเลย|โจทก์ร่วม|โจทก์|ผู้ร้องสอด|ผู้ร้องขัดทรัพย์|ผู้ร้อง|ผู้คัดค้าน|ผู้เสียหาย|ผู้ค้ำประกัน|ลูกหนี้|เจ้าหนี้|ผู้จัดการมรดก|ทนาย)/); if (i > 0) t = t.slice(0, i); }
+  return t.trim() || String(v || '');
+}
+window.sltsRoleOf = sltsRoleOf; window.sltsNameOf = sltsNameOf;
+window.sltsActiveStop = sltsActiveStop;
 
 // v2.9.5: ภาพที่ผู้ใช้ "เอาออกจากหมายนี้" แล้ว — ไม่ให้ระบบจับคู่ภาพนั้นกลับมาใส่หมายนี้อีก
 const SLTS_DETACH_KEY = 'slts_photo_detached_v1';
@@ -836,6 +868,16 @@ window.sltsRemoveStopPhoto = async function(index) {
 
 function matchStopWithSheetRow(stop, row) {
   if (!stop || !row) return false;
+  // v2.10.5: คดีเดียวกันแต่ผู้รับต่างกัน = คนละหมาย (ภาพระบุผู้รับไว้แล้ว)
+  if (!sltsRecipSame(stop.recipient, row['ผู้รับหมาย'])) return false;
+  // ภาพเก่าที่ไม่ระบุผู้รับ/ไม่ผูกหมาย แต่บ้านนี้มีผู้รับหลายคนในคดีเดียวกัน → ระบุไม่ได้ว่าเป็นของใคร ไม่จับคู่อัตโนมัติ
+  if (stop.recipient && !row['ผู้รับหมาย'] && !Number(row['รหัสหมาย (บัญชีจ่ายหมาย)'] || 0)) {
+    const sk = sltsRecipKey(stop.recipient);
+    const rLoc0 = String(row['ที่ตั้งส่งหมาย (เต็ม)'] || row['ที่ตั้งส่งหมาย'] || '').trim();
+    const twin = (state.currentRouteStops || []).some((x) => x && x !== stop && x.recipient && sltsRecipKey(x.recipient) !== sk
+      && sltsCaseSame(x.caseNumber, stop.caseNumber) && sltsLocSame(x.locationText, stop.locationText) && (!rLoc0 || sltsLocSame(rLoc0, x.locationText)));
+    if (twin) return false;
+  }
 
   const rCase = String(row['เลขคดี'] || row['หมายเลขคดี'] || row['หมายเลขคดีดำ'] || row['เลขคดีดำ'] || row['caseNumber'] || '').trim();
   const sCase = String(stop.caseNumber || '').trim();
@@ -1704,6 +1746,10 @@ async function processBackgroundQueue() {
     if (!currentItem.payload.clientUploadId) currentItem.payload.clientUploadId = currentItem.id;
     // v2.10: ผูกภาพกับหมายในบัญชีจ่ายหมาย (จุดจากบัญชีจ่ายหมาย = "issued_<id>") → หน้ารายงานหมายจับคู่ได้ตรงรายการ
     if (!currentItem.payload.stopId && currentItem.stopId) currentItem.payload.stopId = currentItem.stopId;
+    if (!currentItem.payload.recipient && currentItem.payload.stopId) {
+      const st = (state.currentRouteStops || []).find((x) => x && x.id === currentItem.payload.stopId);
+      if (st && st.recipient) currentItem.payload.recipient = st.recipient;
+    }
     if (!currentItem.payload.uploader) {
       currentItem.payload.uploader = state.currentUser?.username || '';
       currentItem.payload.uploadedBy = state.currentUser?.username || '';
@@ -6866,7 +6912,7 @@ function renderDataTable(rows, filterCriteria = null) {
       <td class="text-xs text-blue-700 font-semibold whitespace-nowrap">จ.${rowProvince}</td>
       <td class="text-xs text-gray-700">${district}</td>
       <td class="text-xs text-gray-700">${subdistrict}</td>
-      <td class="text-xs text-gray-700 max-w-[200px] truncate" title="${locationFull}">${locationFull}</td>
+      <td class="text-xs text-gray-700 max-w-[220px]" title="${locationFull}"><div class="truncate">${locationFull}</div>${latest['ผู้รับหมาย'] ? `<div class="truncate text-[11px] text-blue-800 font-semibold" title="ผู้รับหมาย"><i class="fa-solid fa-user text-[9px]"></i> ${escapeHtml(latest['ผู้รับหมาย'])}</div>` : ''}</td>
       <td>${coordDisplay}</td>
       <td class="whitespace-nowrap">${historyBtn}</td>
       <td class="whitespace-nowrap">${actionBtn}</td>
@@ -11726,6 +11772,7 @@ window.submitMobileNoPhoto = async function (v) {
     noPhoto: true, noPhotoReason: r.value,
     clientUploadId: 'nophoto-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8),
     stopId: (state.activeRouteStopTarget && state.activeRouteStopTarget.id) || '',
+    recipient: (sltsActiveStop(caseNumber) || {}).recipient || '',
   };
   setNoPhotoQueue(getNoPhotoQueue().concat([item]));
   const sent = navigator.onLine ? await flushNoPhotoQueue() : 0;
@@ -16140,7 +16187,8 @@ async function captureAndProcessPhoto() {
       uploader: state.currentUser?.username || '',
       uploadedBy: state.currentUser?.username || '',
       user_id: state.currentUser?.username || '',
-      uploaderRole: state.currentUser?.role || 'user'
+      uploaderRole: state.currentUser?.role || 'user',
+      recipient: (sltsActiveStop(caseNumber) || {}).recipient || '' // v2.10.5: ภาพนี้เป็นของผู้รับคนไหน
     };
 
     // v2.3.1 (แก้บั๊ก: ภาพแนวนอนกลับหัว): การหมุนภาพตอนบันทึกต้องอ้างอิง "ทิศเดียวกับที่หน้าจอกล้องใช้วาง HUD/ลายน้ำ"
@@ -16323,7 +16371,8 @@ async function handleFallbackFile(e) {
       lat: state.lat,
       lng: state.lng,
       heading: currentHeading,
-      dateTime: WatermarkEngine.formatThaiDateTime(new Date())
+      dateTime: WatermarkEngine.formatThaiDateTime(new Date()),
+      recipient: (sltsActiveStop(caseNumber) || {}).recipient || ''
     };
 
     const result = await WatermarkEngine.renderWatermark(img, payloadData);
@@ -27778,6 +27827,7 @@ window.renderMobileRouteList = function() {
               </span>
             </div>
           </div>
+          ${stop.recipient ? `<div class="slts-mrecip"><i class="fa-solid fa-user"></i>${sltsRoleOf(stop.recipient) ? `<b class="slts-role">${escapeHtml(sltsRoleOf(stop.recipient))}</b>` : ''}<span>${escapeHtml(sltsNameOf(stop.recipient))}</span>${stop.summonType ? `<i class="slts-mstype">${escapeHtml(stop.summonType)}</i>` : ''}</div>` : ''}
           <p class="text-[11px] text-gray-700 leading-snug truncate" title="${displayLoc}">${displayLoc}</p>
           <div class="flex items-center justify-between mt-1 text-[10px]">
             ${isExact ? `<span class="text-emerald-700 font-bold flex items-center gap-1"><i class="fa-solid fa-circle-check text-[9px]"></i> มีพิกัดตรง</span>` : (isNear ? `<span class="text-amber-800 font-bold flex items-center gap-1"><i class="fa-solid fa-location-dot text-[9px]"></i> ${stop.matchNote || 'ใกล้เคียง'}</span>` : `<span class="text-gray-400">○ ไม่มีหมุดในระบบ</span>`)}

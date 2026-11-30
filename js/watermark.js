@@ -319,6 +319,15 @@ class WatermarkEngine {
       ...locLines.map(l => ({ text: l, font: locFont, color: '#ffffff' })),
       { text: `⚖️  ${caseStr}`, font: `bold ${fontTitleSize}px 'Sarabun', 'Prompt', sans-serif`, color: '#ffffff' }
     ];
+    // v2.10.5: ผู้รับหมาย (คดีเดียวมีหลายผู้รับ — ระบุว่าภาพนี้เป็นของผู้รับคนไหน)
+    if (data.recipient) {
+      const rf = `600 ${fontSize}px 'Sarabun', 'Prompt', sans-serif`;
+      ctx.font = rf;
+      let rt = String(data.recipient).replace(/\s+/g, ' ').trim();
+      const fit = (t) => ctx.measureText(`👤  ${t}`).width <= maxContentWidth;
+      if (!fit(rt)) { while (rt.length > 4 && !fit(rt + '…')) rt = rt.slice(0, -1); rt += '…'; }
+      lines.push({ text: `👤  ${rt}`, font: rf, color: '#fde68a' });
+    }
 
     // คำนวณความกว้างสูงสุดของข้อความ
     let maxTextWidth = 0;

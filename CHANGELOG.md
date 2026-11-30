@@ -2,6 +2,12 @@
 
 สร้างอัตโนมัติจาก `version.json` ด้วย `npm run version:bump`
 
+## [2.10.5] - 2026-11-30
+### เพิ่ม
+- `summons.recipient` (upload_image/edit_record/link_issued, คอลัมน์ "ผู้รับหมาย" ใน get_data); payload มือถือส่ง `recipient` ของจุดที่เลือก (`sltsActiveStop`); ลายน้ำแสดงผู้รับ
+- ตัวตนของหมาย: `sltsRecipSame` ใน `sltsStopIs` / `matchStopWithSheetRow` / `servedInHistory` / `photosForIssued` / ตรวจภาพ; ภาพเก่าไม่ระบุผู้รับที่กำกวม (`isAmbiguousFor`) ไม่จับคู่อัตโนมัติ; บันทึกรายงานแล้วผูกภาพที่เลือกกับหมาย
+- แบบรายงาน: `page2Mode` (002/004/012) + `trimPage2` ใน report-docx — 'photo' = แผนที่+ภาพ, 'none' = ไม่มีหน้า 2
+
 ## [2.10.4] - 2026-11-30
 ### เพิ่ม
 - ตารางขั้นที่ ④: คอลัมน์ "เลขใบเสร็จ" (`rcptOf` / `rcptCell`), เรียง `rcpt`, ค้นหาด้วยเลขใบเสร็จ; ช่องประเภท/การเบิกของหมายเงินแสดงเฉพาะจำนวนเงิน

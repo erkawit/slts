@@ -25,11 +25,49 @@
     return { cx: Math.round(w * scale), cy: Math.round(h * scale) };
   }
 
+  /** ตำแหน่งเริ่มต้นของย่อหน้า (<w:p> / <w:p ...>) ที่ครอบตำแหน่ง idx */
+  function paraStart(xml, idx) {
+    let i = idx;
+    while (i > 0) {
+      i = xml.lastIndexOf('<w:p', i - 1);
+      if (i < 0) return -1;
+      const c = xml[i + 4];
+      if (c === '>' || c === ' ') return i;
+    }
+    return -1;
+  }
+  /**
+   * หน้า 2 (บันทึกการปิดหมาย + แผนที่/ภาพ)
+   *  - 'full'  : ตามแม่แบบ
+   *  - 'photo' : ไม่มีบันทึกการปิดหมาย — หน้า 2 มีเฉพาะ "แผนที่" (ขีดเส้นใต้) และภาพถ่าย
+   *  - 'none'  : ไม่มีหน้า 2 เลย
+   */
+  function trimPage2(xml, mode) {
+    if (!mode || mode === 'full') return xml;
+    const pb = xml.indexOf('<w:pageBreakBefore/>');
+    const mapAt = xml.indexOf('<w:t>แผนที่</w:t>');
+    if (pb < 0 || mapAt < 0 || mapAt < pb) return xml;
+    const p2 = paraStart(xml, pb);
+    const mapP = paraStart(xml, mapAt);
+    if (p2 < 0 || mapP < 0) return xml;
+    if (mode === 'photo') {
+      let mapPara = xml.slice(mapP);
+      mapPara = mapPara.replace(/<w:pPr>/, '<w:pPr><w:pageBreakBefore/>');
+      // pStyle ต้องมาก่อน pageBreakBefore ตามลำดับ schema
+      mapPara = mapPara.replace('<w:pPr><w:pageBreakBefore/><w:pStyle w:val="Normal"/>', '<w:pPr><w:pStyle w:val="Normal"/><w:pageBreakBefore/>');
+      return xml.slice(0, p2) + mapPara;
+    }
+    // none: ตัดตั้งแต่หน้า 2 ถึงก่อน sectPr ของเอกสาร
+    const sect = xml.lastIndexOf('<w:sectPr');
+    if (sect < p2) return xml;
+    return xml.slice(0, p2) + xml.slice(sect);
+  }
+
   /**
    * @param {ArrayBuffer|Uint8Array|Buffer} template
    * @param {Object<string,string>} data   ค่าที่จะแทน {{key}}
    * @param {Array<{bytes:Uint8Array|ArrayBuffer, width:number, height:number, ext?:string}>} photos
-   * @param {{JSZip?:any, type?:string}} [opt]
+   * @param {{JSZip?:any, type?:string, page2?:'full'|'photo'|'none'}} [opt]
    */
   async function fillReportDocx(template, data, photos, opt) {
     opt = opt || {};
@@ -39,6 +77,7 @@
     let xml = await zip.file('word/document.xml').async('string');
     let rels = await zip.file('word/_rels/document.xml.rels').async('string');
     let types = await zip.file('[Content_Types].xml').async('string');
+    xml = trimPage2(xml, opt.page2);
 
     // ---- ภาพส่งหมาย: ทำซ้ำย่อหน้าภาพตามจำนวนภาพ ----
     const markIdx = xml.indexOf(PHOTO_MARK);
@@ -78,7 +117,7 @@
     });
   }
 
-  const api = { fillReportDocx, fitEmu, escapeXml };
+  const api = { fillReportDocx, fitEmu, escapeXml, trimPage2 };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.SltsReportDocx = api;
 })(typeof window !== 'undefined' ? window : globalThis);

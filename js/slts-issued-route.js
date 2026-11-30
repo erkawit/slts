@@ -96,6 +96,11 @@
     const rf = (r) => (typeof window.sltsRowFileId === 'function' ? window.sltsRowFileId(r) : String(r['Drive File ID'] || ''));
     return (historyIndex(rows).get(ck) || []).some((r) => {
       if (det && det.length && det.includes(rf(r))) return false;
+      const link = Number(r['รหัสหมาย (บัญชีจ่ายหมาย)'] || 0);
+      if (link > 0) return link === it.id; // ภาพผูกกับหมายแล้ว → นับเฉพาะหมายนั้น
+      if (link === -it.id) return false;
+      const rr = String(r['ผู้รับหมาย'] || '').replace(/\(.*?\)/g, '').replace(/[\s.]+/g, '');
+      if (rr && rr !== String(it.recipient || '').replace(/\(.*?\)/g, '').replace(/[\s.]+/g, '')) return false; // ผู้รับคนอื่นในคดีเดียวกัน
       if (h) { const rh = house(r['บ้านเลขที่'] || '') || house(String(r['ที่ตั้งส่งหมาย (เต็ม)'] || r['ที่ตั้งส่งหมาย'] || '').split(/\s/)[0]); if (rh && rh !== h) return false; }
       if (!from) return true;
       const d = rowDate(r); return !d || d >= new Date(from.getTime() - 864e5);
@@ -474,7 +479,7 @@
           district: stop.district || '', subdistrict: stop.subdistrict || '',
           locationType: stop.locationType || 'หมายบ้าน', locationText: locText,
           lat: st.coord ? fc(st.coord.lat) : '', lng: st.coord ? fc(st.coord.lng) : '',
-          heading: 0, dateTime,
+          heading: 0, dateTime, recipient: stop.recipient || '',
           uploader: u.username || '', uploadedBy: u.username || '', user_id: u.username || '', uploaderRole: u.role || 'user',
         };
         let dataUrl = st.dataUrl;

@@ -301,13 +301,14 @@
       <div class="slts-ct-top">
         <span class="slts-ct-no">${order > 0 ? order : '•'}</span>
         <b class="slts-ct-case">${escH(s.caseNumber)}</b>
+        ${s.recipient && window.sltsRoleOf && sltsRoleOf(s.recipient) ? `<span class="slts-ct-role">${escH(sltsRoleOf(s.recipient))}</span>` : ''}
         ${s.summonType ? `<span class="slts-ct-tag">${escH(s.summonType)}</span>` : ''}
         ${done ? '<span class="slts-ct-ok"><i class="fa-solid fa-circle-check"></i> ถ่ายแล้ว</span>' : ''}
         <button type="button" class="slts-ct-ic" data-ct="map" aria-label="กลับแผนที่"><i class="fa-solid fa-map-location-dot"></i></button>
         <button type="button" class="slts-ct-ic" data-ct="min" aria-label="ย่อ/ขยาย"><i class="fa-solid fa-chevron-up"></i></button>
       </div>
       <div class="slts-ct-body">
-        ${s.recipient ? `<div><i class="fa-solid fa-user"></i> ${escH(s.recipient)}</div>` : ''}
+        ${s.recipient ? `<div class="slts-ct-recip"><i class="fa-solid fa-user"></i> ผู้รับหมาย: <b>${escH(s.recipient)}</b></div>` : ''}
         <div><i class="fa-solid fa-location-dot"></i> ${escH(s.locationText || '-')}</div>
         ${s.lat ? '' : '<div class="slts-ct-warn"><i class="fa-solid fa-circle-exclamation"></i> ยังไม่มีหมุด — ถ่ายแล้วระบบปักหมุดจากตำแหน่งที่ถ่าย</div>'}
         ${nx ? `<button type="button" class="slts-ct-next" data-ct="next"><i class="fa-solid fa-forward"></i> หมายถัดไป: ${escH(nx.caseNumber)}</button>` : ''}

@@ -157,6 +157,10 @@
   }
   /** "ปิดประกาศ" = หมายประกาศศาล → ใช้แบบรายงานประกาศ */
   const isNoticeResult = (code) => code === '003';
+  /** ผลการส่งแบบ "เซ็นรับ" (รับด้วยตนเอง / มีผู้รับแทน) — ไม่มีบันทึกการปิดหมาย (หน้า 2) */
+  const isSignedResult = (code) => ['002', '004', '012'].includes(String(code || ''));
+  /** รูปแบบหน้า 2 ของแบบรายงาน: เซ็นรับ → มีภาพ = เฉพาะแผนที่+ภาพ / ไม่มีภาพ = ไม่มีหน้า 2 */
+  const page2Mode = (code, photoCount) => (isSignedResult(code) ? (photoCount > 0 ? 'photo' : 'none') : 'full');
 
   /** ประเภทการส่งหมาย (กล่องเลือกท้ายหน้า 1 ของแบบหมายศาล) */
   const FILE_TYPES = [
@@ -1131,7 +1135,7 @@
 
   const api = {
     parsePhotoDateText,
-    thNorm, THAI_MONTHS, THAI_MONTHS_SHORT, RESULT_CODES, FILE_TYPES, POSTING_CHOICES, SEND_METHODS, UDON_POSTCODES, TEMPLATE_LABELS,
+    isSignedResult, page2Mode, thNorm, THAI_MONTHS, THAI_MONTHS_SHORT, RESULT_CODES, FILE_TYPES, POSTING_CHOICES, SEND_METHODS, UDON_POSTCODES, TEMPLATE_LABELS,
     toThaiDigits, toArabicDigits, ymd, toIso, todayIso, parseThaiTextDate, thaiDateLong, thaiDateParts, thaiDateText, thaiDateShort,
     bahtText, money2, moneyShort, parseMoney, resultText, resultCodeOf, isNoticeResult, cleanDistrict, cleanSubdistrict,
     districtKey, subKey, postcodeFor, caseKindOf, parseAddress, isTNo, receiptText, fiscalYearBE, isEfilingCase, normReceipt, receiptDocText, parseReceiptRef, nextReceiptNo,
