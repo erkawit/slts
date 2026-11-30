@@ -438,6 +438,22 @@
     return photoCache.list;
   }
   const caseOfIssued = (it) => (it.kind === 'T' && it.t_no ? it.t_no : it.black_no);
+  /**
+   * v2.10.9: หมายที่ "ไม่ต้องมีภาพ" — ไม่เตือน/ไม่นับว่ายังไม่มีภาพ
+   *  - ผู้รายงานยืนยันในแบบรายงานว่าไม่มีภาพ (no_photo_ok)
+   *  - ผลการส่งหมายไม่ใช่ 3 ประเภทแรก (ปิดหมาย / รับได้ด้วยตัวเอง / ปิดประกาศ) เช่น รับหมายด้วยตนเอง, ส่งไม่ได้
+   *  - ผลการส่งหมายเพิ่มเติมระบุลักษณะรับหมายแบบไม่มีภาพ / ส่งไม่ได้
+   */
+  const PHOTO_RESULTS = ['001', '002', '003'];
+  const NOPHOTO_WORDS = /รับหมายด้วยตนเอง|รับ(?:ได้)?ด้วยต(?:น|ัว)เอง|เซ็น\S*รับ|ลงชื่อรับ|ลงลายมือชื่อรับ|รับแทน|ผู้แทน|มารับ|ส่งไม่ได้|ไม่มีภาพ|ไม่พบ|ย้าย|รื้อถอน|เสียชีวิต|ถึงแก่ความตาย|ไม่มีตัวตน|ไม่มีบ้านเลขที่/;
+  function photoWaived(r) {
+    if (!r) return false;
+    if (r.no_photo_ok === true || r.no_photo_ok === 'true' || r.no_photo_ok === 'on') return true;
+    const code = String(r.result_code || '');
+    if (code && !PHOTO_RESULTS.includes(code)) return true;
+    return NOPHOTO_WORDS.test(String(r.result_extra || ''));
+  }
+  const photoNotNeeded = (it) => Boolean(it && it.report && it.report_status && it.report_status !== 'none' && photoWaived(it.report));
   const recipKey = (v) => L.toArabicDigits(String(v || '')).replace(/\(.*?\)/g, '').replace(/[\s.]+/g, '');
   const recipSame = (a, b) => { const x = recipKey(a); const y = recipKey(b); return !x || !y || x === y; };
   /**
@@ -1009,7 +1025,7 @@
       court_order: '', judge: '', record_date: L.todayIso(),
       house_no: it.house_no, moo: it.moo, soi: it.soi, road: it.road, province: 'อุดรธานี', district: it.district, subdistrict: it.subdistrict,
       postcode: L.postcodeFor(it.district), phone: '', appt_time: '', detail: '', house_desc: '',
-      posting_choice: '2', absent_name: '', other_text: '', notice_place: it.recipient, notice_time: 'เวลากลางวัน',
+      posting_choice: '2', absent_name: '', other_text: '', notice_place: it.recipient, notice_time: 'เวลากลางวัน', no_photo_ok: false,
       kind: it.kind, t_no: it.t_no, origin_court: it.payer_court || '', payer_court: it.payer_court || '',
       letter_no: '', letter_date: L.todayIso(), ref_no: '',
       black_no: it.black_no, red_no: it.red_no, case_kind: L.caseKindOf(it.black_no),
@@ -1225,6 +1241,7 @@
           </div></div>` : ''}
         <div class="sr-section"><h4 style="display:flex;align-items:center;gap:8px">เอกสาร / ภาพการส่งหมาย (แนบท้ายไฟล์ Word)<span class="grow" style="flex:1"></span><button class="sr-btn sm primary" type="button" data-act="attach" title="อัปโหลดภาพส่งหมายเข้าระบบ (ตรวจลายน้ำ/พิกัดให้)"><i class="fa-solid fa-camera"></i> แนบภาพส่งหมาย</button></h4>
           <div class="sr-photos" id="rf_photos">${photoHtml}</div>
+          <label class="sr-nophoto-ok"><input type="checkbox" id="rf_no_photo_ok" ${v.no_photo_ok === true || v.no_photo_ok === 'true' ? 'checked' : ''}> <span><b>ยืนยันว่าหมายนี้ไม่มีภาพประกอบ</b> (เช่น รับหมายด้วยตนเอง / ผู้รับแทน / ส่งไม่ได้) — ระบบจะไม่เตือนเรื่องภาพอีก</span> <span class="sr-muted" id="rf_np_hint"></span></label>
           <div class="sr-grid sr-g3" style="margin-top:10px">
             ${[1, 2, 3].map((n) => `<div class="sr-field"><label>ชื่อเอกสาร / ภาพเพิ่มเติม ${n}</label><input class="sr-input" type="file" accept="image/jpeg,image/png,image/webp" data-extra="${n}"></div>`).join('')}
           </div></div>
@@ -1385,6 +1402,15 @@
     // เปิดแบบฟอร์มที่มีผลการส่งหมายเพิ่มเติมอยู่แล้ว แต่ข้อ 5 ยังว่าง → เติมให้
     if (v.result_extra && !String(v.other_text || '').trim()) { autoOther = ''; syncOther(); }
     wrap.addEventListener('change', (e) => { if (e.target.id === 'rf_result_code' || e.target.id === 'rf_result_extra') syncOther(); });
+    // ผลการส่งที่ไม่ต้องมีภาพ → บอกผู้ใช้ (ไม่ต้องติ๊กยืนยันก็ได้)
+    const npHint = () => {
+      const h = wrap.querySelector('#rf_np_hint'); if (!h) return;
+      const code = (g('result_code') || {}).value; const ex = (g('result_extra') || {}).value;
+      h.textContent = photoWaived({ result_code: code, result_extra: ex }) ? '· ผลการส่งหมายนี้ถือว่าไม่ต้องมีภาพอยู่แล้ว' : '';
+    };
+    npHint();
+    wrap.addEventListener('change', (e) => { if (e.target.id === 'rf_result_code') npHint(); });
+    wrap.addEventListener('input', (e) => { if (e.target.id === 'rf_result_extra') npHint(); });
     wrap.addEventListener('input', (e) => {
       if (e.target.id === 'rf_rcpt_book_in' || e.target.id === 'rf_rcpt_no_in') {
         touchedRc = true;
@@ -1554,7 +1580,7 @@
     if (r.money_type === 'paid' && !r.amount) p.push('• หมายเงินยังไม่มีค่าบริการ');
     if (r.money_type === 'paid' && (!r.rcpt_book || !r.rcpt_no)) p.push('• หมายเงินยังไม่ได้กรอกเล่มที่/เลขที่ใบเสร็จ');
     if (r.money_type !== 'paid' && r.claim && !r.claim_amount) p.push('• หมายฟรีที่เบิกยังไม่มีอัตราเงิน');
-    if (!(r.photo_ids || []).length) p.push('• ไม่มีภาพการส่งหมาย (เอกสารจะไม่มีภาพแนบท้าย)');
+    if (!(r.photo_ids || []).length && !photoWaived(r)) p.push('• ไม่มีภาพการส่งหมาย (เอกสารจะไม่มีภาพแนบท้าย) — ถ้าหมายนี้ไม่มีภาพจริง ให้ติ๊ก "ยืนยันว่าหมายนี้ไม่มีภาพประกอบ"');
     return p;
   }
 
@@ -1748,11 +1774,13 @@
     issued.forEach((it) => photoMap.set(it.id, photosForIssued(it).filter((p) => p.time >= win.from - 14 * 864e5)));
     const orphan = uploads.filter((p) => !issued.some((it) => (photoMap.get(it.id) || []).some((x) => x.id === p.id)));
     const withPhoto = issued.filter((it) => (photoMap.get(it.id) || []).length);
-    const noPhoto = issued.filter((it) => !(photoMap.get(it.id) || []).length);
+    const noPhotoAll = issued.filter((it) => !(photoMap.get(it.id) || []).length);
+    const noPhotoOk = noPhotoAll.filter(photoNotNeeded); // รายงานแล้วว่าไม่มีภาพ / รับหมายด้วยตนเอง / ส่งไม่ได้ ฯลฯ
+    const noPhoto = noPhotoAll.filter((it) => !photoNotNeeded(it));
     const reported = issued.filter((it) => it.report_status && it.report_status !== 'none');
     // โซนที่ควรเป็นของฉันในรอบจ่ายหมายนี้ (ตามตารางผู้ส่ง + การเลื่อนทุก 2 สัปดาห์)
     const expected = per && roster && mine && mine.role === 'sender' ? L.userZoneAt(groups, roster, myUser(), per.end) : null; // บัญชีจ่ายหมายออกล่วงหน้า → เทียบกับวันสุดท้ายของรอบ
-    return { preset, roster, rs, mine, groups, cur, expected, breakdown, zone, win, cal, per, periods, detected, detectedCount, outside, uploads, issued, recentBatch, photoMap, orphan, withPhoto, noPhoto, reported };
+    return { preset, roster, rs, mine, groups, cur, expected, breakdown, zone, win, cal, per, periods, detected, detectedCount, outside, uploads, issued, recentBatch, photoMap, orphan, withPhoto, noPhoto, noPhotoOk, reported };
   }
 
   function stepHead(n, title, state, sub) {
@@ -1863,7 +1891,7 @@
       ${s3state === 'lock' ? '<div class="sr-muted">ต้องมีภาพส่งหมายในโซนนี้ก่อน</div>' : `<div class="sr-toolbar">
           <button class="sr-btn primary" data-fl="import"><i class="fa-solid fa-file-excel"></i> ${D.recentBatch ? 'นำเข้าบัญชีจ่ายหมายอีกครั้ง' : 'นำเข้าบัญชีจ่ายหมาย (Excel)'}</button>
           <span class="sr-muted">${D.recentBatch ? `นำเข้าล่าสุด: ${esc(D.recentBatch.source_file || '-')} (${esc(new Date(D.recentBatch.created_at).toLocaleString('th-TH'))})` : 'ยังไม่ได้นำเข้าบัญชีจ่ายหมายในช่วงนี้'}</span></div>
-        ${D.issued.length ? `<div class="sr-flow-stats">${chk('หมายในบัญชี (โซนนี้)', D.issued.length, '')}${chk('มีภาพส่งหมายแล้ว', D.withPhoto.length, 'ok')}${chk('ยังไม่มีภาพ', D.noPhoto.length, D.noPhoto.length ? 'warn' : 'ok', 'nophoto')}${chk('ภาพที่ไม่พบในบัญชี', D.orphan.length, D.orphan.length ? 'bad' : 'ok', 'orphan')}</div>
+        ${D.issued.length ? `<div class="sr-flow-stats">${chk('หมายในบัญชี (โซนนี้)', D.issued.length, '')}${chk('มีภาพส่งหมายแล้ว', D.withPhoto.length, 'ok')}${D.noPhotoOk.length ? chk('ไม่ต้องมีภาพ (รายงานแล้ว)', D.noPhotoOk.length, 'ok') : ''}${chk('ยังไม่มีภาพ', D.noPhoto.length, D.noPhoto.length ? 'warn' : 'ok', 'nophoto')}${chk('ภาพที่ไม่พบในบัญชี', D.orphan.length, D.orphan.length ? 'bad' : 'ok', 'orphan')}</div>
           ${D.noPhoto.length ? `<details class="sr-gap" ${FL.open === 'nophoto' ? 'open' : ''}><summary>หมายในบัญชีที่ยังไม่มีภาพส่งหมาย (${D.noPhoto.length})</summary><div class="sr-scroll" style="max-height:260px"><table class="sr-table"><thead><tr><th>เลขคดี</th><th>หมาย</th><th>ผู้รับ</th><th>ที่อยู่</th><th class="ctr"></th></tr></thead><tbody>${gapRows(D.noPhoto, 'nophoto')}</tbody></table></div>
             <div class="sr-muted" style="margin-top:6px">ถ้าส่งแล้วแต่ยังไม่อัปโหลดภาพ <a href="#" data-fl="upload">ไปหน้าอัปโหลดภาพ</a> — ถ้าไม่มีภาพถ่าย (เช่น ผู้รับเซ็นรับหมายเอง) กด <b>บันทึกโดยไม่มีภาพ</b></div></details>` : ''}
           ${D.orphan.length ? `<details class="sr-gap bad" ${FL.open === 'orphan' ? 'open' : ''}><summary>ภาพที่ไม่พบในบัญชีจ่ายหมาย (${D.orphan.length}) — ตรวจเลขคดีที่บันทึกตอนถ่ายภาพ</summary><div class="sr-scroll" style="max-height:220px"><table class="sr-table"><thead><tr><th>เลขคดี (จากภาพ)</th><th colspan="2">สถานที่</th><th>วันที่</th></tr></thead><tbody>${gapRows(D.orphan, 'orphan')}</tbody></table></div></details>` : ''}`
@@ -1898,7 +1926,7 @@
         <td style="min-width:220px;max-width:340px">${locCell(it, ph)}</td>
         <td>${claimCell(it)}</td>
         <td class="sr-rc-cell">${rcptCell(it, hl)}</td>
-        <td><div style="display:flex;align-items:center;gap:6px;white-space:nowrap">${ph.length ? `<img class="sr-thumb" src="${esc(ph[0].thumb)}" data-view="${esc(ph[0].id)}" referrerpolicy="no-referrer" loading="lazy" alt="">${ph.length > 1 ? ` <span class="sr-muted">+${ph.length - 1}</span>` : ''} ` : ''}<button class="sr-btn sm sr-ico" data-fl-attach="${it.id}" title="${ph.length ? 'แนบภาพส่งหมายเพิ่ม' : 'แนบภาพส่งหมาย / บันทึกหมายเซ็นรับ'} (บันทึกเข้าตารางประวัติ)" aria-label="แนบรูป"><i class="fa-solid ${ph.length ? 'fa-camera-rotate' : 'fa-camera'}"></i></button></div></td>
+        <td><div style="display:flex;align-items:center;gap:6px;white-space:nowrap">${ph.length ? `<img class="sr-thumb" src="${esc(ph[0].thumb)}" data-view="${esc(ph[0].id)}" referrerpolicy="no-referrer" loading="lazy" alt="">${ph.length > 1 ? ` <span class="sr-muted">+${ph.length - 1}</span>` : ''} ` : (photoNotNeeded(it) ? '<span class="sr-chip ok" title="รายงานแล้วว่าไม่มีภาพประกอบ (เช่น รับหมายด้วยตนเอง / ส่งไม่ได้) — ไม่ต้องตรวจภาพ">ไม่ต้องมีภาพ</span> ' : '')}<button class="sr-btn sm sr-ico" data-fl-attach="${it.id}" title="${ph.length ? 'แนบภาพส่งหมายเพิ่ม' : 'แนบภาพส่งหมาย / บันทึกหมายเซ็นรับ'} (บันทึกเข้าตารางประวัติ)" aria-label="แนบรูป"><i class="fa-solid ${ph.length ? 'fa-camera-rotate' : 'fa-camera'}"></i></button></div></td>
         <td>${st}</td>
         <td class="ctr" style="white-space:nowrap">${it.report_status && it.report_status !== 'none'
           ? `<button class="sr-btn sm sr-ico" data-fl-rep="${it.id}" title="แก้ไขรายงานหมาย" aria-label="แก้ไขรายงานหมาย"><i class="fa-solid fa-pen-to-square"></i></button>`
@@ -1960,7 +1988,7 @@
     switch (f) {
       case 'todo': return !rep;
       case 'done': return rep;
-      case 'nophoto': return !ph.length;
+      case 'nophoto': return !ph.length && !photoNotNeeded(it);
       case 'norcpt': return it.money_type === 'paid' && !rp.rcpt_book && !L.parseReceiptRef(it.receipt_ref || '') && !(it.receipt_scan && it.receipt_scan.book);
       case 'paid': return it.money_type === 'paid';
       case 'free': return it.money_type !== 'paid';
