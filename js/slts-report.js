@@ -1794,14 +1794,7 @@
     const planOf = (it) => { const k = `${it.owner}|${it.period_start}|${it.period_end}`; if (!planCache.has(k)) planCache.set(k, claimPlan(claimScope(it))); return planCache.get(k).get(it.id); };
     let claimTotal = 0; let claimN = 0;
     const claimCell = (it) => {
-      if (it.money_type === 'paid') {
-        const rp = it.report || {};
-        const sc = it.receipt_scan && it.receipt_scan.book ? it.receipt_scan : null;
-        const rt = rp.rcpt_book ? rp.rcpt_type : sc ? sc.type : '';
-        const ref = rp.rcpt_book ? L.receiptDocText(rp.rcpt_type, rp.rcpt_book, rp.rcpt_no) : sc ? L.receiptDocText(sc.type, sc.book, sc.no) : L.receiptText(it.receipt_ref || '');
-        const dt = (rp.rcpt_book && rp.receipt_date) || (sc && sc.date) || '';
-        return `หมายเงิน ${L.money2(it.price)}<div class="sr-muted">${ref ? esc(ref) + (rt === 'efiling' ? ' <span class="sr-chip">e-Filing</span>' : '') + (dt ? `<div>รับเงิน ${esc(thDay(L.parseIso(dt)))}</div>` : '') + (sc ? ' <span class="sr-chip ok" title="อ่านจากใบเสร็จที่สแกน">สแกน</span>' : '') : `<span class="sr-chip warn">ยังไม่มีใบเสร็จ${L.isEfilingCase(it) ? ' (e-Filing)' : ''}</span>`}</div>`;
-      }
+      if (it.money_type === 'paid') return `หมายเงิน<div><b>${L.money2(it.price)}</b> บาท</div>`;
       const p = planOf(it); if (!p) return 'หมายฟรี';
       const decided = Boolean(claimChoice(it).mode);
       const h = p.blockedBy ? R.issued.find((x) => x.id === p.blockedBy) : null;
@@ -1822,6 +1815,7 @@
       return `<tr><td>${esc(it.seq || '')}${FL.newIds.has(it.id) ? '<div><span class="sr-chip ok">ใหม่</span></div>' : ''}</td><td><b>${hl(it.kind === 'T' ? it.t_no : it.black_no)}</b>${it.kind === 'T' ? `<div class="sr-muted">หมาย ต.${it.black_no ? ' · ' + hl(it.black_no) : ''}</div>` : (it.red_no ? `<div class="sr-muted">แดง ${hl(it.red_no)}</div>` : '')}</td><td>${hl(it.summon_type)}</td><td>${hl(it.recipient)}</td>
         <td style="min-width:220px;max-width:340px">${locCell(it, ph)}</td>
         <td>${claimCell(it)}</td>
+        <td class="sr-rc-cell">${rcptCell(it, hl)}</td>
         <td><div style="display:flex;align-items:center;gap:6px;white-space:nowrap">${ph.length ? `<img class="sr-thumb" src="${esc(ph[0].thumb)}" data-view="${esc(ph[0].id)}" referrerpolicy="no-referrer" loading="lazy" alt="">${ph.length > 1 ? ` <span class="sr-muted">+${ph.length - 1}</span>` : ''} ` : ''}<button class="sr-btn sm sr-ico" data-fl-attach="${it.id}" title="${ph.length ? 'แนบภาพส่งหมายเพิ่ม' : 'แนบภาพส่งหมาย / บันทึกหมายเซ็นรับ'} (บันทึกเข้าตารางประวัติ)" aria-label="แนบรูป"><i class="fa-solid ${ph.length ? 'fa-camera-rotate' : 'fa-camera'}"></i></button></div></td>
         <td>${st}</td>
         <td class="ctr" style="white-space:nowrap">${it.report_status && it.report_status !== 'none'
@@ -1868,7 +1862,8 @@
   function dtHaystack(it, ph) {
     const rp = it.report || {};
     const st = it.report_status === 'printed' ? 'พิมพ์แล้ว รายงานแล้ว' : it.report_status === 'saved' ? 'บันทึกแล้ว รายงานแล้ว' : 'ยังไม่รายงาน';
-    const rc = rp.rcpt_book ? `${rp.rcpt_book}/${rp.rcpt_no} ${rp.rcpt_book} ${rp.rcpt_no}` : String(it.receipt_ref || '');
+    const ro = rcptOf(it);
+    const rc = ro ? `${ro.book}/${ro.no} ${ro.book} ${ro.no} ${String(ro.no).replace(/\D+/g, '')} ใบเสร็จ` : (it.money_type === 'paid' ? 'ยังไม่มีใบเสร็จ' : '');
     return [
       '#' + (it.seq || ''), caseVariants(it.t_no), caseVariants(it.black_no), caseVariants(it.red_no),
       dtNorm(it.summon_type), dtNorm(it.recipient), dtNorm(it.defendant), dtNorm(it.plaintiff), dtNorm(it.payer_court),
@@ -1892,6 +1887,27 @@
     }
   }
   const dtOrder = (a, b) => String(a.period_start || '').localeCompare(String(b.period_start || '')) || (Number(a.batch_id) || 0) - (Number(b.batch_id) || 0) || (Number(a.seq) || 0) - (Number(b.seq) || 0) || a.id - b.id;
+  /** ใบเสร็จของหมาย: ที่บันทึกในรายงาน → ที่สแกน → จากบัญชีใบเสร็จ Excel */
+  function rcptOf(it) {
+    if (it.money_type !== 'paid') return null;
+    const rp = it.report || {};
+    if (rp.rcpt_book || rp.rcpt_no) return { type: rp.rcpt_type || 'pink', book: rp.rcpt_book || '', no: rp.rcpt_no || '', date: rp.receipt_date || '', src: 'report' };
+    const sc = it.receipt_scan;
+    if (sc && sc.book) return { type: sc.type, book: sc.book, no: sc.no, date: sc.date || '', src: 'scan' };
+    const p = L.parseReceiptRef(it.receipt_ref || '');
+    if (p && p.book) return { type: p.type, book: p.book, no: p.no, date: '', src: 'excel' };
+    return null;
+  }
+  /** ช่องเลขใบเสร็จ: เล่มที่/เลขที่ ตามที่พิมพ์บนใบเสร็จ + วันที่ + ที่มา */
+  function rcptCell(it, hl) {
+    if (it.money_type !== 'paid') return '<span class="sr-muted">— (หมายฟรี)</span>';
+    const r = rcptOf(it);
+    if (!r) return `<span class="sr-chip warn">ยังไม่มีใบเสร็จ</span>${L.isEfilingCase(it) ? '<div class="sr-muted">ใช้ใบเสร็จ e-Filing</div>' : ''}`;
+    const src = { report: ['ok', 'ในรายงาน'], scan: ['ok', 'สแกน'], excel: ['', 'จาก Excel'] }[r.src];
+    return `<div class="sr-rc-no">${hl(r.book)}/${hl(r.no)}</div>
+      <div class="sr-muted">${r.type === 'efiling' ? 'e-Filing' : 'ชมพู'}${r.date ? ` · ${esc(thDay(L.parseIso(r.date)))}` : ''}</div>
+      <span class="sr-chip ${src[0]}">${src[1]}</span>`;
+  }
   function dtShell() {
     const o = FL.dt;
     return `<div class="sr-dt-bar">
@@ -1900,7 +1916,7 @@
       </div>
       <div class="sr-dt-chips" id="flDtChips"></div>
       <div class="sr-dt-wrap"><table class="sr-table sr-dt-table"><thead><tr>
-        <th data-dt-sort="seq">ที่</th><th data-dt-sort="case">เลขคดี</th><th>หมาย</th><th data-dt-sort="recipient">ผู้รับหมาย</th><th>ที่ตั้ง (บัญชี / <i class="fa-solid fa-camera"></i> ภาพ)</th><th style="min-width:150px">ประเภท / การเบิก</th><th>ภาพ</th><th data-dt-sort="status">สถานะ</th><th class="ctr">จัดการ</th>
+        <th data-dt-sort="seq">ที่</th><th data-dt-sort="case">เลขคดี</th><th>หมาย</th><th data-dt-sort="recipient">ผู้รับหมาย</th><th>ที่ตั้ง (บัญชี / <i class="fa-solid fa-camera"></i> ภาพ)</th><th style="min-width:150px">ประเภท / การเบิก</th><th data-dt-sort="rcpt" style="min-width:130px">เลขใบเสร็จ</th><th>ภาพ</th><th data-dt-sort="status">สถานะ</th><th class="ctr">จัดการ</th>
       </tr></thead><tbody id="flDtBody"></tbody></table></div>
       <div class="sr-dt-foot"><span id="flDtInfo" class="sr-muted"></span><span class="grow"></span><div class="sr-dt-pager" id="flDtPager"></div></div>`;
   }
@@ -1918,7 +1934,8 @@
     const counts = {}; DT_FILTERS.forEach(([k]) => { counts[k] = qList.filter((it) => dtFilterOk(it, k, phOf(it))).length; });
     if (!counts[o.filter] && o.filter !== 'all') o.filter = 'all';
     let list = qList.filter((it) => dtFilterOk(it, o.filter, phOf(it)));
-    const key = { seq: null, case: (it) => caseKeyLite(it.kind === 'T' ? it.t_no : it.black_no), recipient: (it) => String(it.recipient || ''), status: (it) => (it.report_status === 'printed' ? 2 : it.report_status === 'saved' ? 1 : 0) }[o.sort];
+    const key = { seq: null, case: (it) => caseKeyLite(it.kind === 'T' ? it.t_no : it.black_no), recipient: (it) => String(it.recipient || ''), status: (it) => (it.report_status === 'printed' ? 2 : it.report_status === 'saved' ? 1 : 0),
+      rcpt: (it) => { const r = rcptOf(it); return r ? `${r.type === 'efiling' ? 'b' : 'a'}|${String(r.book).replace(/\D+/g, '').padStart(6, '0')}|${String(r.no).replace(/\D+/g, '').padStart(7, '0')}` : 'z'; } }[o.sort];
     if (key) list = list.slice().sort((a, b) => { const x = key(a); const y = key(b); return (x < y ? -1 : x > y ? 1 : dtOrder(a, b)) * o.dir; });
     else if (o.dir < 0) list = list.slice().reverse();
     const size = o.size || list.length || 1;
@@ -1928,7 +1945,7 @@
     const rx = toks.length ? new RegExp('(' + toks.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|') + ')', 'gi') : null;
     const hl = (v) => { const t = esc(v == null ? '' : v); return rx ? t.replace(rx, '<mark>$1</mark>') : t; };
     $('#flDtBody', host).innerHTML = rows.length ? rows.map((it) => ctx.repRow(it, hl)).join('')
-      : `<tr><td colspan="9"><div class="sr-empty"><i class="fa-solid fa-magnifying-glass"></i> ไม่พบรายการ${o.q ? ` ที่ตรงกับ "<b>${esc(o.q)}</b>"` : ''}</div></td></tr>`;
+      : `<tr><td colspan="10"><div class="sr-empty"><i class="fa-solid fa-magnifying-glass"></i> ไม่พบรายการ${o.q ? ` ที่ตรงกับ "<b>${esc(o.q)}</b>"` : ''}</div></td></tr>`;
     $('#flDtChips', host).innerHTML = DT_FILTERS.filter(([k]) => k === 'all' || counts[k] || o.filter === k)
       .map(([k, t]) => `<button type="button" class="sr-dt-chip ${o.filter === k ? 'on' : ''}" data-dt-f="${k}">${t} <b>${counts[k] || 0}</b></button>`).join('');
     $('#flDtInfo', host).textContent = list.length ? `แสดง ${o.page * size + 1}–${Math.min(list.length, o.page * size + size)} จาก ${list.length} รายการ${list.length !== all.length ? ` (กรองจากทั้งหมด ${all.length})` : ''}` : `0 จาก ${all.length} รายการ`;

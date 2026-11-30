@@ -394,3 +394,5 @@ html.pc-sidebar #srTabs { display: none; } /* เมนูย่อยอยู�
 .rc-scan-st.warn { background: #fffbeb; border-color: #fde68a; }
 .rc-scan-st.bad { background: #fef2f2; border-color: #fecaca; color: #991b1b; }
 .rc-scan-st img { width: 220px; border-radius: 6px; border: 1px solid #e2e8f0; cursor: zoom-in; flex: none; }
+.sr-rc-cell { white-space: nowrap; }
+.sr-rc-no { font-weight: 700; font-variant-numeric: tabular-nums; color: #0f172a; }
