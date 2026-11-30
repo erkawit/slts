@@ -2,6 +2,10 @@
 
 สร้างอัตโนมัติจาก `version.json` ด้วย `npm run version:bump`
 
+## [2.10.1] - 2026-11-30
+### เพิ่ม
+- ผู้จ่ายเงินตั้งต้นตามประเภทหมาย: settings `payer_free_name` / `payer_paid_name`, `defaultPayer(moneyType)` ใช้ใน `defaultsFor` และ `openMemoForm`; ตั้งค่าได้ในหน้าตั้งค่า; seed ผู้จ่ายเงินหมายเงินในฐานข้อมูลเดิม
+
 ## [2.10.0] - 2026-11-30
 ### เพิ่ม
 - `js/report-receipt.js` (`SltsReceipt`): อ่านใบเสร็จจาก PDF (pdf.js) / ภาพ — แยกกระดาษชมพู/ขาวด้วยสีพื้น, แยกหมึก (น้ำเงิน/ดำ) ก่อน OCR (Tesseract psm 11), `parseWords` จัดแถวและหาค่าตามรูปแบบ, อ่านแถววันที่ซ้ำเมื่อหาชื่อเดือนไม่พบ, `matchIssued` (ทน OCR อ่าน E→6, ต→ล)

@@ -331,6 +331,12 @@
   }
   const signers = (kind) => ((R.boot && R.boot.signers) || []).filter((s) => s.kind === kind);
   const defaultSigner = (kind) => { const l = signers(kind); return l.find((s) => s.is_default) || l[0] || null; };
+  /** ผู้จ่ายเงินตั้งต้นตามประเภทหมาย: หมายฟรี / หมายเงิน (ตั้งค่าในหน้าตั้งค่า) → ผู้จ่ายเงินค่าเริ่มต้น */
+  const nameKey = (v) => String(v || '').replace(/\s+/g, '');
+  const defaultPayer = (moneyType) => {
+    const want = nameKey(settings()[moneyType === 'paid' ? 'payer_paid_name' : 'payer_free_name']);
+    return (want && signers('payer').find((s) => nameKey(s.full_name) === want)) || defaultSigner('payer');
+  };
   const freeRateFor = (it) => { const r = L.findRate((R.boot && R.boot.rates) || [], 'free', it.district, it.subdistrict, it.moo); return r ? Number(r.rate_amount) : 0; };
   const paidRateFor = (it) => { const r = L.findRate((R.boot && R.boot.rates) || [], 'paid', it.district, it.subdistrict, it.moo); return r ? Number(r.rate_amount) : 0; };
 
@@ -912,7 +918,7 @@
   // ---------------- แบบฟอร์มรายงานผลหมาย (ภาพที่ 1–2) ----------------
   function defaultsFor(it, opt) {
     const rep = it.report || {};
-    const insp = defaultSigner('inspector'); const payer = defaultSigner('payer');
+    const insp = defaultSigner('inspector'); const payer = defaultPayer(it.money_type);
     const photos = photosForIssued(it);
     // วันที่ส่งหมาย = วันที่ของภาพส่งหมายที่เลือก (วันเวลาบนภาพ/ข้อมูลภาพ) → ภาพล่าสุดของหมายนี้
     const selId = opt && opt.photoIds && opt.photoIds[0];
@@ -2690,7 +2696,7 @@
   function openMemoForm(type, existing) {
     const m = (existing && existing.memo) || {};
     let items = ((existing && existing.items) || []).map((x) => Object.assign({}, x));
-    const officer = defaultSigner('officer'); const director = defaultSigner('director'); const payer = defaultSigner('payer');
+    const officer = defaultSigner('officer'); const director = defaultSigner('director'); const payer = defaultPayer(type);
     const prof = profile();
     const val = (k, d) => (m[k] != null && m[k] !== '' ? m[k] : d);
     const wrap = document.createElement('div'); wrap.className = 'sr-modal sr-wrap';
@@ -2975,6 +2981,7 @@
         <div class="sr-field"><label>ตัวเลขในไฟล์ Word</label><select class="sr-select" id="st_doc_digits" ${admin ? '' : 'disabled'}><option value="thai" ${s.doc_digits !== 'arabic' ? 'selected' : ''}>เลขไทย (๑๒๓) ตามแบบฟอร์มศาล</option><option value="arabic" ${s.doc_digits === 'arabic' ? 'selected' : ''}>เลขอารบิก (123)</option></select></div>
         <div class="sr-field"><label>ที่อยู่ผู้รับเงิน (ใบสำคัญรับเงิน)</label><input class="sr-input" id="st_reporter_address" value="${esc(s.reporter_address || '')}" ${admin ? '' : 'readonly'}></div>
         <div class="sr-field"><label>ตำแหน่ง ผอ. (ข้อความใต้ผู้ตรวจ)</label><input class="sr-input" id="st_director_title" value="${esc(s.director_title || '')}" ${admin ? '' : 'readonly'}></div>
+        ${['free', 'paid'].map((t) => `<div class="sr-field"><label>ผู้จ่ายเงินตั้งต้น — ${t === 'paid' ? 'หมายเงิน' : 'หมายฟรี'}</label><select class="sr-select" id="st_payer_${t}" ${admin ? '' : 'disabled'}>${signers('payer').map((p) => `<option value="${esc(p.full_name)}" ${nameKey(p.full_name) === nameKey(defaultPayer(t) && defaultPayer(t).full_name) ? 'selected' : ''}>${esc(p.full_name)}${p.position ? ' · ' + esc(p.position) : ' · (ยังไม่ระบุตำแหน่ง)'}</option>`).join('')}</select></div>`).join('')}
         ${admin ? '<div class="sr-field"><button class="sr-btn primary" id="st_save"><i class="fa-solid fa-floppy-disk"></i> บันทึกการตั้งค่า</button></div>' : ''}</div></div>`;
     const reload = async () => { await ensureBoot(true); renderSettings(body); };
 
@@ -3011,7 +3018,7 @@
           });
           if (out.isConfirmed) { await api('sr_order_save', out.value); await reload(); }
         } else if (b.id === 'st_save') {
-          await api('sr_settings_save', { values: { doc_digits: $('#st_doc_digits').value, reporter_address: $('#st_reporter_address').value, director_title: $('#st_director_title').value } });
+          await api('sr_settings_save', { values: { doc_digits: $('#st_doc_digits').value, reporter_address: $('#st_reporter_address').value, director_title: $('#st_director_title').value, payer_free_name: ($('#st_payer_free') || {}).value || '', payer_paid_name: ($('#st_payer_paid') || {}).value || '' } });
           await reload(); toast('success', 'บันทึกการตั้งค่าแล้ว');
         }
       } catch (er) { fail(er); }

@@ -41,6 +41,14 @@ async function ensureReportSchema() {
             [sg.kind, sg.full_name, sg.position, sg.acting, sg.acting_title, sg.is_default, 'system']);
         }
       }
+      // v2.10.1: ผู้จ่ายเงินหมายเงิน — เพิ่มในรายชื่อถ้ายังไม่มี (ฐานข้อมูลเดิมที่ seed ไปแล้ว)
+      if (c.signers) {
+        for (const sg of DEFAULT_SIGNERS.filter((x) => x.kind === 'payer')) {
+          await db.query(`INSERT INTO sr_signers (kind, full_name, position, acting, acting_title, is_default, created_by)
+            SELECT $1,$2,$3,$4,$5,false,'system' WHERE NOT EXISTS (SELECT 1 FROM sr_signers WHERE kind = $1 AND regexp_replace(full_name, '\\s+', '', 'g') = regexp_replace($2, '\\s+', '', 'g'))`,
+          [sg.kind, sg.full_name, sg.position, sg.acting, sg.acting_title]);
+        }
+      }
       if (!c.orders) {
         await db.query('INSERT INTO sr_court_orders (order_text, order_no, order_date, note, created_by) VALUES ($1,$2,$3,$4,$5)',
           [DEFAULT_ORDER.order_text, DEFAULT_ORDER.order_no, DEFAULT_ORDER.order_date, DEFAULT_ORDER.note, 'system']);
