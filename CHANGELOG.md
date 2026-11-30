@@ -2,6 +2,10 @@
 
 สร้างอัตโนมัติจาก `version.json` ด้วย `npm run version:bump`
 
+## [2.10.8] - 2026-11-30
+### แก้ไข
+- `paidItemsFor(from, to)`: เลือกหมายเงินตามรอบจ่ายหมาย (period_start/end) — ตรงพอดี หรือรอบที่อยู่ในช่วง ≥ 50%; รายการไม่มีรอบใช้วันที่ส่ง/วันที่ลงข้อมูล (แปลงเป็นวันที่); ข้อความสรุปแสดงรอบและจำนวนที่ไม่มีใบเสร็จ
+
 ## [2.10.7] - 2026-11-30
 ### เพิ่ม
 - `SltsReportDocx.mergeDocx(parts, {oddPage})`: รวม .docx เป็น section ต่อกัน (คัดลอกภาพ/ตั้ง rId ใหม่, ล้าง paraId/bookmark, docPr id ไม่ซ้ำ, section type oddPage)

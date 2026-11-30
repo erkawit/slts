@@ -2885,13 +2885,33 @@
       + (p ? `<div class="sr-muted" style="margin-top:2px">${photoPlaceHtml(p, it, { sync: true })}</div>` : '');
   }
 
-  /** หมายเงินในช่วงวันที่ (วันที่ส่งหมายตามรายงาน → วันที่ลงข้อมูล → ช่วงจ่ายหมาย) ของผู้ใช้ */
+  /**
+   * หมายเงินของช่วงวันที่ในบันทึกข้อความ (v2.10.8)
+   *  - ยึด "รอบจ่ายหมาย" (ช่วงวันที่ในบัญชีจ่ายหมาย Excel) เป็นหลัก: หมายเงินทุกรายการของรอบที่ตรงกับช่วงนี้
+   *    (เดิมยึดวันที่ส่งหมาย/วันที่ลงข้อมูลใบเสร็จ ซึ่งมักอยู่นอกช่วง และเป็นข้อความวันที่ไทยเทียบกันไม่ได้ → นับขาด)
+   *  - รายการที่ไม่มีรอบ: ใช้วันที่ส่งหมายตามรายงาน → วันที่ลงข้อมูล (แปลงเป็นวันที่ก่อนเทียบ)
+   */
   function paidItemsFor(from, to) {
     const me = myUser();
-    const dOf = (it) => (it.report && it.report.serve_date) || it.entry_date || it.period_end || '';
-    return R.issued.filter((it) => it.money_type === 'paid' && (!me || !it.owner || it.owner === me || isAdmin()))
-      .filter((it) => { const d = dOf(it); return (!from || d >= from) && (!to || d <= to); })
-      .sort((a, b) => String(a.entry_date || a.period_start || '').localeCompare(String(b.entry_date || b.period_start || '')) || (a.seq || 0) - (b.seq || 0));
+    const iso = (v) => { const t = String(v || '').trim(); if (!t) return ''; if (/^\d{4}-\d{2}-\d{2}/.test(t)) return t.slice(0, 10); try { return L.toIso(L.parseThaiTextDate(t) || t) || ''; } catch (_) { return ''; } };
+    const mine = R.issued.filter((it) => it.money_type === 'paid' && (!me || !it.owner || it.owner === me || isAdmin()));
+    const ps = (it) => iso(it.period_start || it.period_end); const pe = (it) => iso(it.period_end || it.period_start);
+    // รอบที่ตรงกับช่วงพอดี → ใช้รอบนั้น, ไม่มี → รอบที่อยู่ในช่วง/คาบเกี่ยวช่วง
+    const exact = mine.filter((it) => ps(it) && ps(it) === from && pe(it) === to);
+    // ไม่ตรงพอดี → รอบที่อยู่ในช่วงนี้อย่างน้อยครึ่งหนึ่งของรอบ (กันดึงรอบข้างเคียงที่คาบเกี่ยวเล็กน้อยมาซ้ำ)
+    const day = (d) => Date.parse(d + 'T00:00:00Z') / 864e5;
+    const mostlyIn = (it) => {
+      const a = day(ps(it)); const b = day(pe(it)); if (!Number.isFinite(a) || !Number.isFinite(b)) return false;
+      const lo = Math.max(a, from ? day(from) : a); const hi = Math.min(b, to ? day(to) : b);
+      return hi >= lo && (hi - lo + 1) / (b - a + 1) >= 0.5;
+    };
+    const inRound = exact.length ? exact : mine.filter((it) => ps(it) && mostlyIn(it));
+    const noRound = mine.filter((it) => !ps(it)).filter((it) => {
+      const d = iso(it.report && it.report.serve_date) || iso(it.entry_date);
+      return d && (!from || d >= from) && (!to || d <= to);
+    });
+    return inRound.concat(noRound)
+      .sort((a, b) => String(ps(a)).localeCompare(String(ps(b))) || (Number(a.batch_id) || 0) - (Number(b.batch_id) || 0) || (Number(a.seq) || 0) - (Number(b.seq) || 0));
   }
   /** ใบเสร็จแบบบัญชีเบิก: "97335/110(900)" — e-Filing ตัด D/ค/เลข 0 นำหน้า → "2570/544(850)" */
   function accReceipt(it) {
@@ -3003,7 +3023,9 @@
         const from = g('period_start').value; const to = g('period_end').value;
         const list = paidItemsFor(from, to);
         g('item_count').value = list.length; g('total_amount').value = list.reduce((a, it) => a + (Number((it.report && it.report.amount) || it.price) || 0), 0);
-        g('paid_info').textContent = `พบหมายเงิน ${list.length} รายการ`;
+        const rounds = Array.from(new Set(list.map((it) => it.period_start ? `${thDay(L.parseIso(it.period_start))} – ${thDay(L.parseIso(it.period_end || it.period_start))}` : 'ไม่มีรอบ')));
+        const noRc = list.filter((it) => !rcptOf(it)).length;
+        g('paid_info').textContent = `พบหมายเงิน ${list.length} รายการ · รอบจ่ายหมาย ${rounds.join(', ')}${noRc ? ` · ยังไม่มีเลขใบเสร็จ ${noRc} รายการ` : ''}`;
         return;
       }
       if (e.target.closest('#mf_save')) {
@@ -3513,5 +3535,5 @@
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => { init(); startLiveSync(); }); else { init(); startLiveSync(); }
   // ให้ทดสอบ/เรียกจากที่อื่นได้
-  window.SltsReportUI = { open: () => window.switchTab('report'), openSub: (sub) => { R.sub = sub; window.switchTab('report'); }, openFlow: () => { R.sub = 'flow'; window.switchTab('report'); }, openData: () => { if (R.sub === 'flow') R.sub = 'issued'; window.switchTab('report'); }, FL, openReportForm, refreshUploadsCard, openPdf, htmlToPdfBlob, accRowsOf, R, photosForIssued };
+  window.SltsReportUI = { open: () => window.switchTab('report'), openSub: (sub) => { R.sub = sub; window.switchTab('report'); }, openFlow: () => { R.sub = 'flow'; window.switchTab('report'); }, openData: () => { if (R.sub === 'flow') R.sub = 'issued'; window.switchTab('report'); }, FL, openReportForm, refreshUploadsCard, openPdf, htmlToPdfBlob, accRowsOf, R, photosForIssued, paidItemsFor };
 })();
