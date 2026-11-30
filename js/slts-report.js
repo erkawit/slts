@@ -646,7 +646,7 @@
           <button class="sr-btn" id="srImportRc" title="ไฟล์ PDF รวมใบเสร็จ หรือภาพใบเสร็จรายคดี"><i class="fa-solid fa-receipt"></i> นำเข้าใบเสร็จ (PDF/ภาพ)</button>
           <button class="sr-btn" id="srAddManual"><i class="fa-solid fa-plus"></i> เพิ่มหมายเอง</button>
           <span class="grow"></span>
-          <button class="sr-btn" id="srZip" disabled><i class="fa-solid fa-file-zipper"></i> ดาวน์โหลด Word ที่เลือก (.zip)</button>
+          <button class="sr-btn" id="srZip" disabled><i class="fa-solid fa-file-zipper"></i> ดาวน์โหลด Word ที่เลือก (แยก / รวมไฟล์)</button>
           <button class="sr-btn" id="srExport"><i class="fa-solid fa-file-arrow-down"></i> ส่งออก Excel</button>
           <button class="sr-btn danger" id="srDelSel" disabled><i class="fa-solid fa-trash"></i> ลบที่เลือก</button>
         </div>
@@ -1587,22 +1587,53 @@
     if (!it || !it.report) return openReportForm(id);
     try { await generateWord(it, defaultsFor(it)); } catch (e) { fail(e); }
   }
+  /**
+   * ดาวน์โหลด Word หลายหมาย
+   *  - แยกไฟล์ (.zip) — ค่าเริ่มต้น
+   *  - รวมเป็นไฟล์เดียว (.docx) — เลือกจำนวนชุดต่อหมาย (เช่น 2 ชุด) และให้ทุกชุดเริ่มหน้าคี่ สำหรับสั่งพิมพ์หน้าคู่ครั้งเดียว
+   */
   async function bulkWord(ids) {
     const list = ids.map((id) => R.issued.find((x) => x.id === id)).filter(Boolean);
+    if (!list.length) return;
+    let pref = {}; try { pref = JSON.parse(localStorage.getItem('slts_sr_bulkword') || '{}') || {}; } catch (_) {}
+    const mode0 = pref.mode === 'merge' ? 'merge' : 'zip'; const copies0 = Number(pref.copies) || 2; const odd0 = pref.odd !== false;
     const notReady = list.filter((x) => !x.report);
-    if (notReady.length) {
-      const ok = await Swal.fire({ icon: 'info', title: `มี ${notReady.length} รายการยังไม่ได้กรอกรายงาน`, text: 'รายการเหล่านี้จะใช้ค่าเริ่มต้นจากบัญชีจ่ายหมาย (ตรวจทานก่อนส่งศาล)', showCancelButton: true, confirmButtonText: 'สร้างทั้งหมด', cancelButtonText: 'ยกเลิก' });
-      if (!ok.isConfirmed) return;
-    }
+    const ch = await Swal.fire({
+      title: `ดาวน์โหลด Word ${list.length} หมาย`, width: 640, showCancelButton: true, confirmButtonText: '<i class="fa-solid fa-file-arrow-down"></i> สร้างไฟล์', cancelButtonText: 'ยกเลิก',
+      html: `<div style="text-align:left;font-size:14px;line-height:1.7">
+        <label style="display:flex;gap:8px;align-items:flex-start;padding:8px;border:1px solid #e2e8f0;border-radius:10px;margin-bottom:6px"><input type="radio" name="bw_mode" value="zip" ${mode0 === 'zip' ? 'checked' : ''}><span><b>แยกไฟล์ (หมายละไฟล์) — .zip</b><br><span class="sr-muted">แบบเดิม</span></span></label>
+        <label style="display:flex;gap:8px;align-items:flex-start;padding:8px;border:1px solid #e2e8f0;border-radius:10px"><input type="radio" name="bw_mode" value="merge" ${mode0 === 'merge' ? 'checked' : ''}><span><b>รวมเป็นไฟล์เดียว — .docx</b><br><span class="sr-muted">สั่งพิมพ์ทั้งหมดได้ในครั้งเดียว</span>
+          <div id="bw_opts" style="margin-top:6px">
+            <div>จำนวนชุดต่อหมาย <select id="bw_copies" class="sr-select" style="width:auto;display:inline-block;padding:3px 8px">${[1, 2, 3].map((n) => `<option value="${n}" ${n === copies0 ? 'selected' : ''}>${n} ชุด</option>`).join('')}</select></div>
+            <label style="display:flex;gap:6px;align-items:flex-start;margin-top:4px"><input type="checkbox" id="bw_odd" ${odd0 ? 'checked' : ''}><span>ให้ทุกชุดเริ่มที่หน้าคี่ (ด้านหน้ากระดาษ) สำหรับพิมพ์หน้าคู่<br><span class="sr-muted">หมายที่มีหน้าเดียว ระบบเว้นหน้าว่างด้านหลังให้ ชุดถัดไปจะไม่พิมพ์ทับด้านหลัง</span></span></label>
+          </div></span></label>
+        ${notReady.length ? `<div class="sr-chip warn" style="margin-top:8px;white-space:normal">มี ${notReady.length} หมายยังไม่ได้กรอกรายงาน — จะใช้ค่าเริ่มต้นจากบัญชีจ่ายหมาย (ตรวจทานก่อนส่งศาล)</div>` : ''}</div>`,
+      preConfirm: () => ({ mode: (document.querySelector('input[name="bw_mode"]:checked') || {}).value || 'zip', copies: Number($('#bw_copies').value) || 1, odd: $('#bw_odd').checked }),
+    });
+    if (!ch.isConfirmed || !ch.value) return;
+    const o = ch.value;
+    try { localStorage.setItem('slts_sr_bulkword', JSON.stringify(o)); } catch (_) {}
     busy(`กำลังสร้างไฟล์ Word ${list.length} รายการ...`);
     try {
-      const zip = new window.JSZip(); const names = new Set();
+      const built = [];
       for (let i = 0; i < list.length; i++) {
         Swal.update({ title: `กำลังสร้างไฟล์ Word (${i + 1}/${list.length})...` }); Swal.showLoading();
-        const { blob, fileName } = await buildWord(list[i], defaultsFor(list[i]));
+        built.push(await buildWord(list[i], defaultsFor(list[i])));
+      }
+      if (o.mode === 'merge') {
+        Swal.update({ title: 'กำลังรวมเป็นไฟล์เดียว...' }); Swal.showLoading();
+        const parts = [];
+        built.forEach((b) => { for (let k = 0; k < o.copies; k++) parts.push(b.blob); });
+        const out = await DOCX.mergeDocx(parts, { oddPage: o.odd });
+        done(); downloadBlob(out, `รายงานผลหมาย_รวม_${list.length}หมาย_${o.copies}ชุด_${L.todayIso()}.docx`);
+        toast('success', `รวม ${list.length} หมาย × ${o.copies} ชุด เป็นไฟล์เดียวแล้ว`);
+        return;
+      }
+      const zip = new window.JSZip(); const names = new Set();
+      built.forEach(({ blob, fileName }) => {
         let n = fileName; let k = 2; while (names.has(n)) n = fileName.replace(/\.docx$/, `(${k++}).docx`); names.add(n);
         zip.file(n, blob);
-      }
+      });
       const out = await zip.generateAsync({ type: 'blob' });
       done(); downloadBlob(out, `รายงานผลหมาย_${L.todayIso()}.zip`);
     } catch (e) { done(); fail(e); }
@@ -1881,7 +1912,7 @@
     const s4 = `<div class="sr-card sr-step ${s4state === 'lock' ? 'locked' : ''}">${stepHead(4, 'สร้างแบบรายงานหมาย (Word)', s4state, '<i class="fa-solid fa-camera"></i> แนบภาพ (บันทึกเข้าตารางประวัติให้) · <i class="fa-solid fa-file-pen"></i> รายงานหมาย · <i class="fa-solid fa-pen-to-square"></i> แก้ไขรายงาน · <i class="fa-solid fa-file-word"></i> ดาวน์โหลด Word')}
       ${s4state === 'lock' ? '<div class="sr-muted">นำเข้าบัญชีจ่ายหมายที่มีหมายของโซนนี้ก่อน</div>' : `<div class="sr-toolbar"><div class="sr-progress"><div style="width:${pct}%"></div></div><span><b>${D.reported.length}</b> / ${D.issued.length} รายการรายงานแล้ว</span><span class="sr-muted">· เบิกหมายฟรี <b>${claimN}</b> หมาย รวม <b>${L.money2(claimTotal)}</b> บาท</span><span class="grow"></span>
           <button class="sr-btn primary" data-fl="receipts" title="อัปโหลดไฟล์ PDF รวมใบเสร็จ หรือภาพใบเสร็จรายคดี — ระบบอ่านเล่มที่/เลขที่/เลขคดี/วันที่ แล้วบันทึกในรายงานหมายให้"><i class="fa-solid fa-receipt"></i> นำเข้าใบเสร็จ (PDF/ภาพ)</button>
-          <button class="sr-btn" data-fl="wordall" ${D.reported.length ? '' : 'disabled'}><i class="fa-solid fa-file-zipper"></i> ดาวน์โหลด Word ที่รายงานแล้ว (.zip)</button>
+          <button class="sr-btn" data-fl="wordall" ${D.reported.length ? '' : 'disabled'}><i class="fa-solid fa-file-zipper"></i> ดาวน์โหลด Word ที่รายงานแล้ว (แยกไฟล์ / รวมไฟล์เดียว)</button>
           <button class="sr-btn" data-fl="memo"><i class="fa-solid fa-file-invoice"></i> ทำบันทึกข้อความขออนุมัติเบิก</button></div>
         <div id="flDt" class="sr-dt">${dtShell()}</div>`}
     </div>`;

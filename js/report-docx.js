@@ -117,7 +117,85 @@
     });
   }
 
-  const api = { fillReportDocx, fitEmu, escapeXml, trimPage2 };
+  /**
+   * รวมไฟล์ Word หลายไฟล์ (แบบรายงานที่สร้างจากแม่แบบของระบบ) เป็นไฟล์เดียว
+   * แต่ละไฟล์เป็น section แยก ขึ้นหน้าใหม่ — opt.oddPage: เริ่มทุกชุดที่หน้าคี่ (ด้านหน้า) สำหรับพิมพ์หน้าคู่
+   * ภาพ/ความสัมพันธ์ของแต่ละไฟล์ถูกคัดลอกและตั้งรหัสใหม่ ไม่ชนกัน
+   * @param {Array<ArrayBuffer|Uint8Array|Blob|Buffer>} parts
+   * @param {{JSZip?:any, type?:string, node?:boolean, oddPage?:boolean}} [opt]
+   */
+  async function mergeDocx(parts, opt) {
+    opt = opt || {};
+    const JSZip = opt.JSZip || root.JSZip || (typeof require === 'function' ? require('jszip') : null);
+    if (!JSZip) throw new Error('ไม่พบไลบรารี JSZip');
+    if (!parts || !parts.length) throw new Error('ไม่มีไฟล์ที่จะรวม');
+    const base = await JSZip.loadAsync(parts[0]);
+    const baseXml = await base.file('word/document.xml').async('string');
+    let rels = await base.file('word/_rels/document.xml.rels').async('string');
+    const bOpen = baseXml.indexOf('<w:body>') + '<w:body>'.length;
+    const bClose = baseXml.lastIndexOf('</w:body>');
+    const head = baseXml.slice(0, bOpen); const tail = baseXml.slice(bClose);
+    const split = (xml) => {
+      const o = xml.indexOf('<w:body>') + '<w:body>'.length; const c = xml.lastIndexOf('</w:body>');
+      const inner = xml.slice(o, c);
+      const sp = inner.lastIndexOf('<w:sectPr');
+      return sp >= 0 ? { content: inner.slice(0, sp), sect: inner.slice(sp) } : { content: inner, sect: '<w:sectPr/>' };
+    };
+    const setType = (sect, type) => {
+      if (/<w:type\b[^>]*\/>/.test(sect)) return sect.replace(/<w:type\b[^>]*\/>/, `<w:type w:val="${type}"/>`);
+      return sect.replace(/^<w:sectPr([^>]*)>/, `<w:sectPr$1><w:type w:val="${type}"/>`).replace(/^<w:sectPr([^>]*)\/>$/, `<w:sectPr$1><w:type w:val="${type}"/></w:sectPr>`);
+    };
+    const clean = (x) => x.replace(/\s+w14:(paraId|textId)="[^"]*"/g, '').replace(/<w:bookmark(Start|End)\b[^>]*\/>/g, '');
+    const pieces = [];
+    for (let i = 0; i < parts.length; i++) {
+      const z = i === 0 ? base : await JSZip.loadAsync(parts[i]);
+      const xml = i === 0 ? baseXml : await z.file('word/document.xml').async('string');
+      let { content, sect } = split(xml);
+      if (i > 0) {
+        // คัดลอกภาพของไฟล์นี้ + ตั้งรหัสความสัมพันธ์ใหม่
+        const r = await z.file('word/_rels/document.xml.rels').async('string');
+        const map = {};
+        const re = /<Relationship\b[^>]*>/g; let m;
+        while ((m = re.exec(r))) {
+          const tag = m[0];
+          const id = (tag.match(/\bId="([^"]+)"/) || [])[1]; const type = (tag.match(/\bType="([^"]+)"/) || [])[1] || ''; const target = (tag.match(/\bTarget="([^"]+)"/) || [])[1] || '';
+          if (!id || !/\/(image|hyperlink)$/.test(type)) continue;
+          const nid = `rIdMg${i}_${id}`;
+          if (/\/image$/.test(type)) {
+            const f = z.file('word/' + target.replace(/^\.?\//, ''));
+            if (!f) continue;
+            const name = `media/mg${i}_${target.split('/').pop()}`;
+            base.file('word/' + name, await f.async('uint8array'));
+            rels = rels.replace('</Relationships>', `<Relationship Id="${nid}" Type="${type}" Target="${name}"/></Relationships>`);
+          } else {
+            rels = rels.replace('</Relationships>', tag.replace(/\bId="[^"]+"/, `Id="${nid}"`).replace(/\/?>$/, '/>') + '</Relationships>');
+          }
+          map[id] = nid;
+        }
+        const swap = (x) => x.replace(/\b(r:(?:embed|id|link|pict))="([^"]+)"/g, (all, k, v) => (map[v] ? `${k}="${map[v]}"` : all));
+        content = swap(clean(content)); sect = swap(sect);
+      }
+      sect = setType(sect, i === 0 ? 'nextPage' : (opt.oddPage ? 'oddPage' : 'nextPage'));
+      pieces.push({ content, sect });
+    }
+    let body = '';
+    pieces.forEach((pc, i) => {
+      body += pc.content;
+      body += i < pieces.length - 1 ? `<w:p><w:pPr>${pc.sect}</w:pPr></w:p>` : pc.sect;
+    });
+    // รหัสภาพ (docPr) ต้องไม่ซ้ำทั้งเอกสาร
+    let n = 1;
+    body = body.replace(/(<wp:docPr\b[^>]*?\bid=")\d+(")/g, (all, a, b) => `${a}${n++}${b}`);
+    base.file('word/document.xml', head + body + tail);
+    base.file('word/_rels/document.xml.rels', rels);
+    return base.generateAsync({
+      type: opt.type || (typeof Blob !== 'undefined' && !opt.node ? 'blob' : 'nodebuffer'),
+      compression: 'DEFLATE',
+      mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+    });
+  }
+
+  const api = { fillReportDocx, fitEmu, escapeXml, trimPage2, mergeDocx };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.SltsReportDocx = api;
 })(typeof window !== 'undefined' ? window : globalThis);

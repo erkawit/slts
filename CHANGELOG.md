@@ -2,6 +2,11 @@
 
 สร้างอัตโนมัติจาก `version.json` ด้วย `npm run version:bump`
 
+## [2.10.7] - 2026-11-30
+### เพิ่ม
+- `SltsReportDocx.mergeDocx(parts, {oddPage})`: รวม .docx เป็น section ต่อกัน (คัดลอกภาพ/ตั้ง rId ใหม่, ล้าง paraId/bookmark, docPr id ไม่ซ้ำ, section type oddPage)
+- `bulkWord`: หน้าต่างเลือก แยกไฟล์ (.zip) / รวมไฟล์เดียว + จำนวนชุดต่อหมาย + เริ่มหน้าคี่
+
 ## [2.10.6] - 2026-11-30
 ### เพิ่ม
 - `L.otherFromResult(code, extra)`; แบบฟอร์มรายงาน: result_extra → posting_choice 5 + other_text อัตโนมัติ, พิมพ์ other_text → ติ๊ก 5
