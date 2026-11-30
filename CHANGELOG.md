@@ -2,6 +2,12 @@
 
 สร้างอัตโนมัติจาก `version.json` ด้วย `npm run version:bump`
 
+## [2.10.11] - 2026-11-30
+### เพิ่ม
+- `actions.sr_zone_current` (รอบ/โซนปัจจุบันของผู้ใช้ + stamp); `SLTS.issuedRoute` กรองรอบ (`roundOk`), `invalidate`, `roundOf`
+- หน้ารายงานหมาย: ยึดรอบของตารางผู้ส่งเมื่ออยู่ในตาราง (`win.fromRoster`), `afterZoneChange()` หลังเลื่อน, `zoneCheck()` ตรวจการเปลี่ยนจากเครื่องอื่นทุก 60 วิ
+- มือถือ: การ์ดรายการ `.slts-mcard` (ปุ่มสัญลักษณ์ `sltsStopAction`) + หน้ารายละเอียด `sltsOpenStopDetail`
+
 ## [2.10.10] - 2026-11-30
 ### แก้ไข
 - บันทึกรายงานอัปเดต object ปัจจุบันใน `R.issued` ด้วย (กันข้อมูลเก่าหลัง live sync); `bulkWord` โหลด `loadIssued()` ก่อนสร้าง; live sync ไม่โหลดรายการหมายขณะเปิดแบบฟอร์ม

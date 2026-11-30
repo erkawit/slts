@@ -1758,8 +1758,16 @@
     let per = null;
     if (FL.periodKey === 'cal') per = null;
     else if (FL.periodKey) per = periods.find((p) => p.key === FL.periodKey) || null;
-    else per = periods.find((p) => p.end >= cal.startIso && p.start <= cal.endIso) || (FL.weekOffset === 0 ? periods.find((p) => p.end >= recentIso) : null) || null;
+    else if (mine && roster && roster.period_start && FL.weekOffset === 0) {
+      // v2.10.11: อยู่ในตารางผู้ส่ง → ยึดรอบปัจจุบันของตารางผู้ส่ง (เลื่อนโซนแล้ว = แสดงรอบ/โซนใหม่ทันที)
+      per = periods.find((p) => p.end >= roster.period_start && p.start <= roster.period_end) || null;
+    } else per = periods.find((p) => p.end >= cal.startIso && p.start <= cal.endIso) || (FL.weekOffset === 0 ? periods.find((p) => p.end >= recentIso) : null) || null;
     let win = cal;
+    if (!per && !FL.periodKey && mine && roster && roster.period_start && roster.period_end && FL.weekOffset === 0) {
+      // รอบใหม่ยังไม่นำเข้าบัญชีจ่ายหมาย → ใช้ช่วงวันที่ของรอบในตารางผู้ส่ง
+      const st0 = L.parseIso(roster.period_start); const en0 = L.parseIso(roster.period_end);
+      win = { start: st0, end: en0, startIso: roster.period_start, endIso: roster.period_end, from: st0.getTime(), to: Math.min(en0.getTime() + 15 * 864e5 - 1, Date.now() + 864e5), fromRoster: true };
+    }
     if (per) {
       const st = L.parseIso(per.start); const en = L.parseIso(per.end);
       // ภาพส่งหมาย: ตั้งแต่วันแรกที่จ่ายหมาย ถึง 14 วันหลังวันสุดท้าย (เวลาออกส่งหมาย) แต่ไม่เกินวันนี้
@@ -1868,7 +1876,8 @@
           <div class="sr-flow-box"><div class="sr-kicker">${win.fromExcel ? 'ช่วงวันที่จ่ายหมาย (ตามบัญชีจ่ายหมาย Excel)' : 'ช่วงเวลาเบื้องต้น (ยังไม่มีบัญชีจ่ายหมายของช่วงนี้)'}</div><div class="sr-flow-big">${thDay(win.start)} – ${thDay(win.end)}</div><div class="sr-muted">วัน${thDayLong(win.start)} ถึงวัน${thDayLong(win.end)}</div>
             ${win.fromExcel ? '<div class="sr-muted">ภาพส่งหมาย: ตั้งแต่วันแรกที่จ่ายหมาย ถึง 14 วันหลังวันสุดท้าย</div>' : '<div class="sr-muted">จันทร์สัปดาห์ก่อน – ศุกร์สัปดาห์นี้ · เมื่อนำเข้าบัญชีจ่ายหมายแล้วจะใช้ช่วงวันที่ใน Excel แทน</div>'}
             <div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap;align-items:center">
-              ${D.periods.length ? `<select class="sr-select" id="flPeriod" style="max-width:300px">${D.periods.map((p) => `<option value="${esc(p.key)}" ${D.per && D.per.key === p.key ? 'selected' : ''}>รอบจ่ายหมาย ${thDay(L.parseIso(p.start))} – ${thDay(L.parseIso(p.end))} (${p.items.length})</option>`).join('')}<option value="cal" ${!D.per ? 'selected' : ''}>ช่วงปฏิทิน (จันทร์สัปดาห์ก่อน – ศุกร์)</option></select>` : ''}
+              ${D.periods.length ? `<select class="sr-select" id="flPeriod" style="max-width:300px">${D.periods.map((p) => `<option value="${esc(p.key)}" ${D.per && D.per.key === p.key ? 'selected' : ''}>รอบจ่ายหมาย ${thDay(L.parseIso(p.start))} – ${thDay(L.parseIso(p.end))} (${p.items.length})</option>`).join('')}${D.win.fromRoster ? `<option value="" selected>รอบปัจจุบันตามตารางผู้ส่ง ${thDay(D.win.start)} – ${thDay(D.win.end)} (ยังไม่นำเข้าบัญชีจ่ายหมาย)</option>` : ''}<option value="cal" ${!D.per && !D.win.fromRoster ? 'selected' : ''}>ช่วงปฏิทิน (จันทร์สัปดาห์ก่อน – ศุกร์)</option></select>` : ''}
+              ${D.win.fromRoster ? `<div class="sr-note warn" style="margin-top:6px">เลื่อนโซนแล้ว — รอบปัจจุบัน ${thDay(D.win.start)} – ${thDay(D.win.end)}${D.cur && D.cur.zone ? ` · โซน <b>${esc(D.cur.zone.label)}</b>` : ''} ยังไม่ได้นำเข้าบัญชีจ่ายหมาย (Excel) ของรอบนี้ · รายงานหมายของรอบเดิมเลือกได้จากรายการรอบด้านบน</div>` : ''}
               ${!D.per ? `<button class="sr-btn sm" data-fl="wkprev"><i class="fa-solid fa-chevron-left"></i> สัปดาห์ก่อน</button>${FL.weekOffset ? '<button class="sr-btn sm" data-fl="wknow">สัปดาห์นี้</button>' : ''}<button class="sr-btn sm" data-fl="wknext" ${FL.weekOffset >= 0 ? 'disabled' : ''}>สัปดาห์ถัดไป <i class="fa-solid fa-chevron-right"></i></button>` : ''}</div></div>
         </div>
         ${D.detected && D.expected && !FL.viewZone && D.detected.key !== D.expected.key ? `<div class="sr-note warn" style="margin-top:10px"><i class="fa-solid fa-triangle-exclamation"></i> บัญชีจ่ายหมายรอบนี้เป็นของ <b>${esc(D.detected.label)}</b> แต่ตามตารางผู้ส่ง รอบวันที่นี้คุณอยู่ <b>${esc(D.expected.label)}</b> — ตรวจว่านำเข้าไฟล์ถูกคน/ถูกรอบ หรือ <a href="#" data-fl="zsettings">แก้ไขตารางผู้ส่ง</a></div>` : ''}
@@ -2462,8 +2471,20 @@
     busy('กำลังเลื่อนผู้ส่ง...');
     try {
       await api('sr_zone_roster_save', { preset_id: preset.id, mode: 'shift', roster: next, expect_period_start: r.period_start });
-      await ensureBoot(true); done(); toast('success', 'เลื่อนผู้ส่งลง 1 โซนแล้ว'); return true;
+      await ensureBoot(true); afterZoneChange(); done(); toast('success', 'เลื่อนผู้ส่งลง 1 โซนแล้ว — หน้ารายงานหมายและแผนที่แสดงโซน/รอบใหม่แล้ว'); return true;
     } catch (er) { done(); await ensureBoot(true).catch(() => {}); fail(er); return true; }
+  }
+  /**
+   * v2.10.11: หลังเลื่อนโซน (ที่เครื่องนี้หรือผู้อื่นเลื่อน) — หน้ารายงานหมายกลับไปที่รอบ/โซนปัจจุบัน
+   * และแผนที่และหมุดดึงรายการจ่ายหมายของรอบใหม่
+   */
+  function afterZoneChange() {
+    FL.periodKey = ''; FL.viewZone = ''; FL.weekOffset = 0; FL.dt.page = 0;
+    const IR = window.SLTS && SLTS.issuedRoute;
+    if (IR && IR.invalidate) IR.invalidate();
+    const mapTab = document.getElementById('tabContentMap');
+    if (mapTab && !mapTab.classList.contains('hidden') && typeof window.sltsSyncIssuedIntoMap === 'function') window.sltsSyncIssuedIntoMap({ fresh: true }).catch(() => {});
+    LIVE.zoneStamp = '';
   }
   const snoozeKey = (p) => `slts_zone_shift_snooze_${p.id}_${(p.roster && p.roster.period_start) || ''}`;
   /** เข้าหน้ารายงานหมาย: ถึงรอบเลื่อนแล้ว และวันนี้ยังไม่ได้ถาม → ถาม (เฉพาะคนที่อยู่ในตารางผู้ส่ง หรือผู้ดูแล) */
@@ -3531,7 +3552,23 @@
   // ตรวจ "เวอร์ชันข้อมูล" (คำขอเล็กมาก) ทุก 15 วิ เฉพาะตอนเปิดหน้ารายงานอยู่ + ทันทีเมื่อกลับมาที่หน้าต่าง
   // ข้อมูลเปลี่ยนจริงจึงโหลดใหม่และวาดเฉพาะส่วนที่แสดงอยู่
   // ------------------------------------------------------------------
-  const LIVE = { busy: false, pending: false, last: 0 };
+  const LIVE = { busy: false, pending: false, last: 0, zoneStamp: '', zoneAt: 0 };
+  /** ตรวจว่ามีการเลื่อนโซน/แก้ตารางผู้ส่ง (จากเครื่องอื่น) — ทุก 60 วินาทีขณะเปิดหน้ารายงานหมาย */
+  async function zoneCheck() {
+    if (Date.now() - LIVE.zoneAt < 60000 || !reportVisible() || document.hidden || !navigator.onLine) return;
+    LIVE.zoneAt = Date.now();
+    try {
+      const r = await api('sr_zone_current', {});
+      const stamp = (r && r.current && r.current.stamp) || 'none';
+      if (LIVE.zoneStamp && stamp !== LIVE.zoneStamp) {
+        await ensureBoot(true); afterZoneChange(); LIVE.zoneStamp = stamp;
+        if (userBusy()) LIVE.pending = true; else redrawReportView();
+        toast('info', 'ตารางผู้ส่ง/โซนจ่ายหมายมีการเปลี่ยนแปลง — แสดงรอบและโซนปัจจุบันแล้ว');
+        return;
+      }
+      LIVE.zoneStamp = stamp;
+    } catch (_) { /* ตรวจรอบหน้า */ }
+  }
   // ตารางประวัติส่งหมาย (PC) — ภาพจากมือถือขึ้นในตารางเองเช่นกัน (loadGoogleSheetData วาดตารางใหม่ให้)
   const tableVisible = () => { const p = document.getElementById('tabContentTable'); return Boolean(p && !p.classList.contains('hidden') && isPc()); };
   const reportVisible = () => { const p = document.getElementById('tabContentReport'); return Boolean(p && !p.classList.contains('hidden') && p.dataset.ready); };
@@ -3577,7 +3614,7 @@
       const w = function (t) { const r = sw.apply(this, arguments); if (t === 'table') setTimeout(() => liveCheck(false), 400); return r; };
       w.__srLive = true; Object.keys(sw).forEach((k) => { w[k] = sw[k]; }); window.switchTab = w;
     }
-    setInterval(() => { if (LIVE.pending && !userBusy()) redrawReportView(); liveCheck(false); }, 15000);
+    setInterval(() => { if (LIVE.pending && !userBusy()) redrawReportView(); liveCheck(false); zoneCheck(); }, 15000);
     const kick = () => { if ((reportVisible() || tableVisible()) && Date.now() - LIVE.last > 3000) liveCheck(false); };
     document.addEventListener('visibilitychange', () => { if (!document.hidden) kick(); });
     window.addEventListener('focus', kick);

@@ -107,19 +107,34 @@
     });
   }
 
-  const cache = { items: null, at: 0, pending: null };
+  const cache = { items: null, at: 0, pending: null, round: null };
+  /**
+   * v2.10.11: รอบจ่ายหมายปัจจุบันตามตารางผู้ส่ง (โซน) — เลื่อนโซนแล้ว แผนที่แสดงเฉพาะหมายของรอบใหม่ทันที
+   * ไม่อยู่ในตารางผู้ส่ง / ไม่มีตาราง → ไม่กรอง (แสดงทุกรายการที่ยังไม่ส่ง)
+   * (หมายของรอบเดิมที่ยังไม่รายงาน ยังทำรายงานได้ตามปกติในหน้ารายงานหมาย — เลือกรอบเดิมได้)
+   */
+  function roundOk(it) {
+    const r = cache.round;
+    if (!r || !r.in_roster || !r.period_start) return true;
+    if (!it.period_start && !it.period_end) return true;
+    const ps = it.period_start || it.period_end; const pe = it.period_end || it.period_start;
+    // รอบที่จบก่อนรอบปัจจุบันเริ่ม = โซนเดิม (เลื่อนแล้ว) → ไม่แสดง · รอบปัจจุบันและรอบถัดไป (นำเข้าล่วงหน้า) → แสดง
+    void ps;
+    return pe >= r.period_start;
+  }
   /** รายการจ่ายหมายที่ยังไม่ส่ง/ยังไม่รายงาน ของผู้ใช้ (เจ้าของบัญชีจ่ายหมาย) */
   async function fetchPending(opt) {
     if (!(SLTS.auth && SLTS.auth.getToken && SLTS.auth.getToken())) return [];
     const fresh = opt && opt.fresh;
     if (!fresh && cache.items && Date.now() - cache.at < 60000) return computePending();
     try {
-      const r = await reportApi('sr_issued_list', {});
+      const [r, zc] = await Promise.all([reportApi('sr_issued_list', {}), reportApi('sr_zone_current', {}).catch(() => null)]);
       cache.items = Array.isArray(r.items) ? r.items : []; cache.at = Date.now();
-      try { localStorage.setItem('slts_issued_cache', JSON.stringify({ at: cache.at, items: cache.items })); } catch (_) {}
+      if (zc && zc.status === 'success') cache.round = zc.current || null;
+      try { localStorage.setItem('slts_issued_cache', JSON.stringify({ at: cache.at, items: cache.items, round: cache.round })); } catch (_) {}
     } catch (e) {
       // ออฟไลน์ → ใช้รายการที่เก็บไว้ในเครื่อง
-      try { const c = JSON.parse(localStorage.getItem('slts_issued_cache') || 'null'); if (c && Array.isArray(c.items)) { cache.items = c.items; cache.at = c.at || 0; } } catch (_) {}
+      try { const c = JSON.parse(localStorage.getItem('slts_issued_cache') || 'null'); if (c && Array.isArray(c.items)) { cache.items = c.items; cache.at = c.at || 0; cache.round = c.round || cache.round || null; } } catch (_) {}
       if (!cache.items) return [];
     }
     return computePending();
@@ -133,10 +148,10 @@
   }
   let pendingSig = '';
   function computePending() {
-    const sig = histVer() + '|' + (cache.at || 0) + '|' + ((cache.items || []).length);
+    const sig = histVer() + '|' + (cache.at || 0) + '|' + ((cache.items || []).length) + '|' + ((cache.round && cache.round.stamp) || '');
     if (cache.pending && pendingSig === sig) return cache.pending;
     const rows = (APP() && Array.isArray(APP().allSheetRows)) ? APP().allSheetRows : [];
-    cache.pending = (cache.items || []).filter((it) => (!it.report_status || it.report_status === 'none') && !servedInHistory(it, rows));
+    cache.pending = (cache.items || []).filter((it) => (!it.report_status || it.report_status === 'none') && roundOk(it) && !servedInHistory(it, rows));
     pendingSig = sig;
     return cache.pending;
   }
@@ -252,7 +267,7 @@
       if (sig === lastQuietSig) return { stops: list, changed: false, removed: 0 };
     }
     if (!cache.items && !pendingItems) {
-      try { const c = JSON.parse(localStorage.getItem('slts_issued_cache') || 'null'); if (c && Array.isArray(c.items)) { cache.items = c.items; cache.at = c.at || 0; } } catch (_) {}
+      try { const c = JSON.parse(localStorage.getItem('slts_issued_cache') || 'null'); if (c && Array.isArray(c.items)) { cache.items = c.items; cache.at = c.at || 0; cache.round = c.round || cache.round || null; } } catch (_) {}
     }
     if (!cache.items && !pendingItems) return { stops: list, changed: false, removed: 0 };
     const pend = pendingItems || cache.pending || computePending();
@@ -322,7 +337,9 @@
     return `ปักหมุดได้ ${sm.exact} · ใกล้เคียง ${sm.near} · ยังปักหมุดไม่ได้ ${sm.none}`;
   }
 
-  SLTS.issuedRoute = { fetchPending, computePending, buildStops, stopFromIssued, mergeInto, reconcile, addrText, placeOf, summary, summaryText, unpinnedBannerHtml, caseKey, issuedLocText, cache };
+  /** ล้างแคช (เช่น หลังเลื่อนโซน) — ครั้งถัดไปดึงจากเซิร์ฟเวอร์ใหม่ */
+  function invalidate() { cache.at = 0; cache.pending = null; pendingSig = ''; }
+  SLTS.issuedRoute = { invalidate, roundOf: () => cache.round, fetchPending, computePending, buildStops, stopFromIssued, mergeInto, reconcile, addrText, placeOf, summary, summaryText, unpinnedBannerHtml, caseKey, issuedLocText, cache };
 })();
 
 /**

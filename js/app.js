@@ -27784,96 +27784,33 @@ window.renderMobileRouteList = function() {
       statusPillHtml = `<span class="text-[10px] font-bold text-amber-800 bg-amber-100 border border-amber-300 px-1.5 py-0.2 rounded-md flex items-center gap-1"><i class="fa-solid fa-camera text-amber-600"></i> ถ่ายแล้ว (รอส่ง)</span>`;
     }
 
-    let captureBtnHtml = `
-      <button type="button" onclick="loadRouteStopIntoSummonsFormAndCamera(sltsIdxFor(this, ${index}))" class="flex-1 py-1.5 px-2 bg-emerald-600 hover:bg-emerald-700 active:scale-95 text-white rounded-xl text-[11px] font-bold flex items-center justify-center gap-1 shadow-2xs transition cursor-pointer">
-        <i class="fa-solid fa-camera text-[10px]"></i> ถ่ายภาพหมายนี้
-      </button>
-    `;
-    if (hasCameraDelivery && delStatus === 'uploaded') {
-      captureBtnHtml = `
-        <button type="button" onclick="loadRouteStopIntoSummonsFormAndCamera(sltsIdxFor(this, ${index}))" class="flex-1 py-1.5 px-2 bg-gray-600 hover:bg-gray-700 active:scale-95 text-white rounded-xl text-[11px] font-bold flex items-center justify-center gap-1 shadow-2xs transition cursor-pointer">
-          <i class="fa-solid fa-camera-rotate text-[10px]"></i> ถ่ายภาพซ้ำจุดนี้
-        </button>
-      `;
-    } else if (hasCameraDelivery && delStatus === 'captured_offline') {
-      captureBtnHtml = `
-        <button type="button" onclick="loadRouteStopIntoSummonsFormAndCamera(sltsIdxFor(this, ${index}))" class="flex-1 py-1.5 px-2 bg-amber-600 hover:bg-amber-700 active:scale-95 text-white rounded-xl text-[11px] font-bold flex items-center justify-center gap-1 shadow-2xs transition cursor-pointer">
-          <i class="fa-solid fa-camera-rotate text-[10px]"></i> ถ่ายภาพใหม่จุดนี้
-        </button>
-      `;
-    }
-
-    const safePhoto = photoData.rawUrl.replace(/'/g, "\\'");
-    const safeCaseNo = (stop.caseNumber || 'รูปภาพประกอบ').replace(/'/g, "\\'");
+    const camCls = hasCameraDelivery && delStatus === 'uploaded' ? 'is-done' : (hasCameraDelivery && delStatus === 'captured_offline' ? 'is-wait' : '');
+    const camIcon = hasCameraDelivery ? 'fa-camera-rotate' : 'fa-camera';
+    const camTitle = hasCameraDelivery && delStatus === 'uploaded' ? 'ถ่ายภาพซ้ำจุดนี้' : (hasCameraDelivery ? 'ถ่ายภาพใหม่จุดนี้' : 'ถ่ายภาพหมายนี้');
     const displayLoc = typeof getStopDisplayLocationText === 'function' ? getStopDisplayLocationText(stop) : (stop.locationText || '');
-    const safeLocText = displayLoc.replace(/'/g, "\\'");
-    const safeDateTime = photoData.isReference ? 'ภาพอ้างอิงประกอบการจัดเส้นทาง' : ((stop.dateTime || stop.uploadedAt || '').replace(/'/g, "\\'"));
-    const sLat = (stop.lat !== null && stop.lat !== undefined) ? stop.lat : '';
-    const sLng = (stop.lng !== null && stop.lng !== undefined) ? stop.lng : '';
-
+    const stIcon = delStatus === 'uploaded' ? '<i class="fa-solid fa-cloud-check slts-mst done" title="ส่ง Server แล้ว"></i>'
+      : delStatus === 'captured_offline' ? '<i class="fa-solid fa-clock slts-mst wait" title="ถ่ายแล้ว (รอส่ง)"></i>' : '';
+    const pinIcon = isExact ? '<i class="fa-solid fa-location-dot slts-mpin exact" title="มีพิกัดตรง"></i>' : (isNear ? '<i class="fa-solid fa-location-dot slts-mpin near" title="' + escapeHtml(stop.matchNote || 'พิกัดใกล้เคียง') + '"></i>' : '<i class="fa-regular fa-circle slts-mpin none" title="ยังไม่มีหมุด"></i>');
     const searchText = [stop.caseNumber, stop.recipient, stop.summonType, displayLoc, stop.houseNo, stop.moo ? 'ม.' + stop.moo : '', stop.subdistrict, stop.district].filter(Boolean).join(' ').toLowerCase().replace(/"/g, '');
+    const B = (act, icon, title, cls) => `<button type="button" class="slts-mib ${cls || ''}" data-sd-act="${act}" onclick="event.stopPropagation(); sltsStopAction('${act}', sltsIdxFor(this, ${index}))" title="${title}" aria-label="${title}"><i class="fa-solid ${icon}"></i></button>`;
+    // v2.10.11: รายการแบบ list view — ปุ่มเป็นสัญลักษณ์ · แตะรายการเพื่อดูรายละเอียด/คำสั่งทั้งหมด
     return `
-      <div class="slts-mstop p-2.5 rounded-2xl border flex items-start gap-2 text-xs transition shadow-2xs ${itemClass}" data-stop-idx="${index}" data-stop-id="${String(stop.id || '').replace(/[^\w\-]/g, '')}" data-done="${delStatus === 'uploaded' || delStatus === 'captured_offline' ? '1' : '0'}" data-pin="${hasPin ? '1' : '0'}" data-q="${(typeof escapeHtml === 'function' ? escapeHtml(searchText) : searchText)}">
-        <span class="w-6 h-6 rounded-full ${badgeBg} text-[11px] font-bold flex items-center justify-center flex-shrink-0 mt-0.5 shadow-xs">
-          ${currentPin !== null ? currentPin : '-'}
-        </span>
-        <div class="flex-1 min-w-0">
-          <div class="flex items-center justify-between gap-1 mb-0.5">
-            <span class="font-bold text-xs ${hasCameraDelivery && delStatus === 'uploaded' ? 'text-gray-900' : (hasCameraDelivery && delStatus === 'captured_offline' ? 'text-amber-950' : (isExact ? 'text-emerald-900' : (isNear ? 'text-amber-950' : 'text-gray-900')))} truncate">${stop.caseNumber}</span>
-            <div class="flex items-center gap-1 flex-shrink-0">
-              ${statusPillHtml}
-              <span class="text-[10px] font-semibold ${isExact ? 'text-emerald-700 bg-emerald-100/80 border-emerald-200' : (isNear ? 'text-amber-800 bg-amber-100/80 border-amber-200' : 'text-gray-500 bg-gray-100 border-gray-200')} px-1.5 py-0.2 rounded-md border flex-shrink-0">
-                ${distText}
-              </span>
-            </div>
-          </div>
-          ${stop.recipient ? `<div class="slts-mrecip"><i class="fa-solid fa-user"></i>${sltsRoleOf(stop.recipient) ? `<b class="slts-role">${escapeHtml(sltsRoleOf(stop.recipient))}</b>` : ''}<span>${escapeHtml(sltsNameOf(stop.recipient))}</span>${stop.summonType ? `<i class="slts-mstype">${escapeHtml(stop.summonType)}</i>` : ''}</div>` : ''}
-          <p class="text-[11px] text-gray-700 leading-snug truncate" title="${displayLoc}">${displayLoc}</p>
-          <div class="flex items-center justify-between mt-1 text-[10px]">
-            ${isExact ? `<span class="text-emerald-700 font-bold flex items-center gap-1"><i class="fa-solid fa-circle-check text-[9px]"></i> มีพิกัดตรง</span>` : (isNear ? `<span class="text-amber-800 font-bold flex items-center gap-1"><i class="fa-solid fa-location-dot text-[9px]"></i> ${stop.matchNote || 'ใกล้เคียง'}</span>` : `<span class="text-gray-400">○ ไม่มีหมุดในระบบ</span>`)}
-            ${hasPin ? `
-              <a href="https://www.google.com/maps?q=${stop.lat},${stop.lng}" target="_blank" class="text-blue-600 hover:text-blue-800 font-bold underline flex items-center gap-1">
-                <i class="fa-solid fa-location-arrow"></i> นำทาง
-              </a>
-            ` : ''}
-          </div>
-          <div class="mt-2 pt-1.5 border-t border-gray-100 flex items-center gap-1.5 flex-wrap">
-            ${captureBtnHtml}
-            <button type="button" onclick="triggerManualStopUpload(sltsIdxFor(this, ${index}))" class="py-1.5 px-2.5 bg-purple-50 hover:bg-purple-100 active:scale-95 text-purple-700 border border-purple-200 rounded-xl text-[11px] font-bold flex items-center justify-center gap-1 transition cursor-pointer shadow-2xs" title="แนบภาพถ่ายส่งหมาย">
-              <i class="fa-solid fa-file-arrow-up text-[10px]"></i> แนบภาพ
-            </button>
-            ${delStatus === 'captured_offline' ? `<button type="button" onclick="retryStopUpload(sltsIdxFor(this, ${index}))" class="py-1.5 px-2.5 bg-amber-500 hover:bg-amber-600 active:scale-95 text-white border border-amber-600 rounded-xl text-[11px] font-bold flex items-center justify-center gap-1 transition cursor-pointer shadow-xs" title="อัพโหลดหมายนี้อีกครั้ง">
-              <i class="fa-solid fa-cloud-arrow-up text-[10px]"></i> อัพโหลดอีกครั้ง
-            </button>` : ''}
-            ${(delStatus === 'uploaded' || delStatus === 'captured_offline') ? `<button type="button" onclick="sltsRemoveStopPhoto(sltsIdxFor(this, ${index}))" class="py-1.5 px-2.5 bg-red-50 hover:bg-red-100 active:scale-95 text-red-700 border border-red-200 rounded-xl text-[11px] font-bold flex items-center justify-center gap-1 transition cursor-pointer shadow-2xs" title="ลบภาพของหมายนี้">
-              <i class="fa-solid fa-image text-[10px]"></i><i class="fa-solid fa-xmark text-[9px] -ml-0.5"></i> ลบภาพ
-            </button>` : ''}
-            ${delStatus !== 'uploaded' ? `
-              <button type="button" onclick="markStopDeliveredManually(sltsIdxFor(this, ${index}))" class="py-1.5 px-2.5 bg-slate-100 hover:bg-slate-200 active:scale-95 text-slate-700 border border-slate-300 rounded-xl text-[11px] font-bold flex items-center justify-center gap-1 transition cursor-pointer shadow-2xs" title="แจ้งส่งหมายแล้ว">
-                <i class="fa-solid fa-check-double text-[10px] text-emerald-600"></i> ส่งแล้ว
-              </button>
-            ` : ''}
+      <div class="slts-mstop slts-mcard ${itemClass}" data-stop-idx="${index}" data-stop-id="${String(stop.id || '').replace(/[^\w\-]/g, '')}" data-done="${delStatus === 'uploaded' || delStatus === 'captured_offline' ? '1' : '0'}" data-pin="${hasPin ? '1' : '0'}" data-q="${(typeof escapeHtml === 'function' ? escapeHtml(searchText) : searchText)}" onclick="sltsOpenStopDetail(sltsIdxFor(this, ${index}))" role="button" tabindex="0">
+        <span class="slts-mnum ${badgeBg}">${currentPin !== null ? currentPin : '-'}</span>
+        <div class="slts-mmain">
+          <div class="slts-mrow1"><b class="slts-mcase">${escapeHtml(stop.caseNumber || '')}</b>${stIcon}<span class="slts-mdist">${hasPin ? (stop.legDistanceKm || 0).toFixed(1) + ' กม.' : ''}</span></div>
+          ${stop.recipient ? `<div class="slts-mrecip"><i class="fa-solid fa-user"></i>${sltsRoleOf(stop.recipient) ? `<b class="slts-role">${escapeHtml(sltsRoleOf(stop.recipient))}</b>` : ''}<span>${escapeHtml(sltsNameOf(stop.recipient))}</span></div>` : ''}
+          <div class="slts-mloc">${pinIcon}<span>${escapeHtml(displayLoc)}</span></div>
+          <div class="slts-mact">
+            ${B('cam', camIcon, camTitle, 'primary ' + camCls)}
+            ${B('attach', 'fa-paperclip', 'แนบภาพ')}
+            ${delStatus === 'captured_offline' ? B('retry', 'fa-cloud-arrow-up', 'อัพโหลดอีกครั้ง', 'warn') : ''}
+            ${hasPin ? B('nav', 'fa-diamond-turn-right', 'นำทาง', 'nav') : ''}
+            ${delStatus !== 'uploaded' ? B('done', 'fa-check-double', 'แจ้งส่งหมายแล้ว') : ''}
+            <span class="slts-mmore"><i class="fa-solid fa-chevron-right"></i></span>
           </div>
         </div>
-        ${photoData.hasPhoto ? `
-          <div class="w-12 h-12 rounded-xl overflow-hidden bg-gray-100 border ${photoData.isReference ? 'border-blue-300 ring-1 ring-blue-200' : 'border-emerald-300 ring-1 ring-emerald-200'} shrink-0 self-center cursor-pointer shadow-2xs hover:opacity-90 active:scale-95 transition relative group" onclick="if(window.pushMobileModalState) window.pushMobileModalState(() => showMobileRouteMapModal()); if(window.viewPhotoModal) window.viewPhotoModal('${safePhoto}', '${safeCaseNo}', '${safeLocText}', '${safeDateTime}', '${sLat}', '${sLng}')" title="${photoData.isReference ? 'ภาพอ้างอิงประกอบการวางแผน' : 'ภาพถ่ายการส่งหมาย'}">
-            <img src="${photoData.thumbUrl}" alt="รูปประกอบ" class="w-full h-full object-cover" loading="lazy" referrerpolicy="no-referrer" onerror="if(this.dataset.fallback !== '1'){ this.dataset.fallback = '1'; this.src = '${photoData.fallbackUrl}'; } else { this.parentElement.style.display = 'none'; }">
-            <span class="absolute bottom-0 inset-x-0 text-[8px] text-center font-bold py-0.5 leading-none text-white ${photoData.isReference ? 'bg-blue-600/85' : 'bg-emerald-600/85'}">
-              ${photoData.isReference ? 'ภาพอ้างอิง' : 'ภาพส่งหมาย'}
-            </span>
-            <div class="absolute inset-0 bg-black/20 opacity-0 group-hover:opacity-100 transition flex items-center justify-center text-white text-[10px]">
-              <i class="fa-solid fa-magnifying-glass-plus"></i>
-            </div>
-          </div>
-        ` : ''}
-        <div class="flex items-center gap-1 flex-shrink-0 self-center">
-          <button type="button" onclick="openAddRouteStopModal(sltsIdxFor(this, ${index}))" class="p-1.5 text-blue-600 hover:bg-blue-100/60 rounded-lg cursor-pointer" title="แก้ไข">
-            <i class="fa-solid fa-pen-to-square text-xs"></i>
-          </button>
-          <button type="button" onclick="deleteRouteStop(sltsIdxFor(this, ${index}), event); renderMobileRouteList(); initMobileModalMapInstance();" class="p-1.5 text-red-600 hover:bg-red-100/60 rounded-lg cursor-pointer" title="ลบ">
-            <i class="fa-solid fa-trash-can text-xs"></i>
-          </button>
-        </div>
+        ${photoData.hasPhoto ? `<div class="slts-mthumb ${photoData.isReference ? 'ref' : ''}" onclick="event.stopPropagation(); sltsStopAction('photo', sltsIdxFor(this, ${index}))" title="${photoData.isReference ? 'ภาพอ้างอิง' : 'ภาพส่งหมาย'}"><img src="${photoData.thumbUrl}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="if(this.dataset.fallback !== '1'){ this.dataset.fallback = '1'; this.src = '${photoData.fallbackUrl}'; } else { this.parentElement.style.display = 'none'; }"></div>` : ''}
       </div>
     `;
   }).join('');
@@ -27925,6 +27862,82 @@ window.renderMobileRouteList = function() {
 /**
  * v2.8.0: ค้นหา/กรองรายการในแผนที่เส้นทางส่งหมาย (มือถือ) — เลขคดี ผู้รับ ที่อยู่ + ตัวกรอง "ยังไม่ส่ง" / "ไม่มีหมุด"
  */
+/** v2.10.11: คำสั่งของรายการส่งหมาย (มือถือ) — ใช้ทั้งปุ่มสัญลักษณ์ในรายการและหน้ารายละเอียด */
+window.sltsStopAction = function(act, index) {
+  const stop = (state.currentRouteStops || [])[index];
+  if (!stop) return;
+  switch (act) {
+    case 'cam': return loadRouteStopIntoSummonsFormAndCamera(index);
+    case 'attach': return triggerManualStopUpload(index);
+    case 'retry': return retryStopUpload(index);
+    case 'done': return markStopDeliveredManually(index);
+    case 'delphoto': return window.sltsRemoveStopPhoto(index);
+    case 'edit': return openAddRouteStopModal(index);
+    case 'del': return deleteRouteStop(index, { stopPropagation() {} }); // ถามยืนยันในตัว
+    case 'nav': if (stop.lat && stop.lng) window.open(`https://www.google.com/maps/dir/?api=1&destination=${stop.lat},${stop.lng}`, '_blank'); return;
+    case 'photo': {
+      const pd = getStopDisplayPhotoData(stop); if (!pd.hasPhoto) return;
+      const loc = typeof getStopDisplayLocationText === 'function' ? getStopDisplayLocationText(stop) : (stop.locationText || '');
+      if (window.pushMobileModalState) window.pushMobileModalState(() => showMobileRouteMapModal());
+      if (window.viewPhotoModal) window.viewPhotoModal(pd.rawUrl, stop.caseNumber || '', loc, pd.isReference ? 'ภาพอ้างอิงประกอบการจัดเส้นทาง' : (stop.dateTime || stop.uploadedAt || ''), stop.lat || '', stop.lng || '');
+      return;
+    }
+    default:
+  }
+};
+
+/** v2.10.11: หน้ารายละเอียดหมาย (มือถือ) — แตะรายการในแผนที่เส้นทางส่งหมาย */
+window.sltsOpenStopDetail = function(index) {
+  const stop = (state.currentRouteStops || [])[index];
+  if (!stop) return;
+  const e = (v) => escapeHtml(String(v == null ? '' : v));
+  const del = stop.deliveryStatus || 'pending';
+  const pd = getStopDisplayPhotoData(stop);
+  const loc = typeof getStopDisplayLocationText === 'function' ? getStopDisplayLocationText(stop) : (stop.locationText || '');
+  const hasPin = stop.lat && stop.lng && !isNaN(stop.lat) && !isNaN(stop.lng) && stop.lat > 0 && stop.lng > 0;
+  const st = del === 'uploaded' ? ['done', 'fa-cloud-check', 'ส่งภาพขึ้นระบบแล้ว'] : del === 'captured_offline' ? ['wait', 'fa-clock', 'ถ่ายแล้ว · รอส่งขึ้นระบบ'] : ['todo', 'fa-hourglass-half', 'ยังไม่ส่ง'];
+  const pinTxt = stop.matchType === 'exact' || stop.isMatched ? 'มีพิกัดตรง' : stop.matchType === 'near' ? (stop.matchNote || 'พิกัดใกล้เคียง') : 'ยังไม่มีหมุด';
+  const row = (icon, label, val) => val ? `<div class="sd-row"><i class="fa-solid ${icon}"></i><div><span>${label}</span><b>${val}</b></div></div>` : '';
+  const btn = (act, icon, label, cls) => `<button type="button" class="sd-btn ${cls || ''}" data-sd="${act}"><i class="fa-solid ${icon}"></i><span>${label}</span></button>`;
+  const html = `<div class="slts-sd">
+    <div class="sd-status ${st[0]}"><i class="fa-solid ${st[1]}"></i> ${st[2]}</div>
+    ${pd.hasPhoto ? `<div class="sd-photo" data-sd="photo"><img src="${pd.thumbUrl}" alt="" referrerpolicy="no-referrer"><span>${pd.isReference ? 'ภาพอ้างอิง' : 'ภาพส่งหมาย'} · แตะเพื่อขยาย</span></div>` : ''}
+    <div class="sd-card">
+      ${row('fa-scale-balanced', 'เลขคดี', e(stop.caseNumber))}
+      ${stop.recipient ? row('fa-user', 'ผู้รับหมาย', `${sltsRoleOf(stop.recipient) ? `<em class="slts-role">${e(sltsRoleOf(stop.recipient))}</em> ` : ''}${e(sltsNameOf(stop.recipient))}`) : ''}
+      ${row('fa-file-lines', 'หมาย', e(stop.summonType))}
+      ${row('fa-house', 'ที่ตั้ง', e(loc))}
+      ${row('fa-location-dot', 'พิกัด', `${e(pinTxt)}${hasPin ? ` · ${Number(stop.lat).toFixed(5)}, ${Number(stop.lng).toFixed(5)}` : ''}${hasPin && stop.legDistanceKm ? ` · +${Number(stop.legDistanceKm).toFixed(1)} กม.` : ''}`)}
+      ${stop.uploadedAt || stop.capturedAt ? row('fa-clock', 'บันทึกภาพ', e(new Date(stop.uploadedAt || stop.capturedAt).toLocaleString('th-TH'))) : ''}
+    </div>
+    <div class="sd-grid">
+      ${btn('cam', del === 'pending' ? 'fa-camera' : 'fa-camera-rotate', del === 'pending' ? 'ถ่ายภาพหมายนี้' : 'ถ่ายภาพใหม่', 'primary')}
+      ${btn('attach', 'fa-paperclip', 'แนบภาพ')}
+      ${hasPin ? btn('nav', 'fa-diamond-turn-right', 'นำทาง') : ''}
+      ${del === 'captured_offline' ? btn('retry', 'fa-cloud-arrow-up', 'อัพโหลดอีกครั้ง', 'warn') : ''}
+      ${del !== 'uploaded' ? btn('done', 'fa-check-double', 'แจ้งส่งแล้ว') : ''}
+      ${del === 'uploaded' || del === 'captured_offline' ? btn('delphoto', 'fa-image', 'ลบภาพ', 'danger') : ''}
+      ${btn('edit', 'fa-pen-to-square', 'แก้ไขข้อมูล')}
+      ${btn('del', 'fa-trash-can', 'ลบจุดนี้', 'danger')}
+    </div></div>`;
+  Swal.fire({
+    title: stop.caseNumber || 'รายละเอียดหมาย', html, showConfirmButton: false, showCloseButton: false,
+    customClass: { popup: 'slts-stop-detail' },
+    didOpen: (popup) => {
+      popup.addEventListener('click', (ev) => {
+        const b = ev.target.closest('[data-sd]'); if (!b) return;
+        const act = b.getAttribute('data-sd');
+        const id = stop.id;
+        const idx = () => { const i = (state.currentRouteStops || []).findIndex((x) => x && x.id === id); return i >= 0 ? i : index; };
+        if (act === 'photo') return window.sltsStopAction('photo', idx()); // ซ้อนบนหน้ารายละเอียด
+        if (act === 'nav') return window.sltsStopAction('nav', idx());
+        Swal.close();
+        setTimeout(() => window.sltsStopAction(act, idx()), 60);
+      });
+    },
+  });
+};
+
 window.sltsRouteSearch = window.sltsRouteSearch || { q: '', todo: false, nopin: false };
 window.sltsApplyRouteSearch = function() {
   const box = document.getElementById('mobileMapRouteStopsList');

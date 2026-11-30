@@ -299,6 +299,27 @@ actions.sr_zone_roster_save = async (d, u) => {
   await zoneLog(p.id, action, cur.roster, roster, u);
   return { status: 'success', preset: presetRow(rows[0]) };
 };
+/**
+ * v2.10.11: รอบ/โซนปัจจุบันของผู้ใช้ (เบา — ใช้ในแผนที่และหมุด/มือถือ เพื่อแสดงเฉพาะหมายของรอบที่ใช้งาน)
+ * คืน { period_start, period_end, zone_name, role, stamp } — stamp เปลี่ยนทุกครั้งที่เลื่อน/แก้ตารางผู้ส่ง
+ */
+actions.sr_zone_current = async (d, u) => {
+  const settings = await settingsMap();
+  const pid = Number(settings.zone_active_preset) || 0;
+  if (!pid) return { status: 'success', current: null };
+  const { rows: [p] } = await db.query('SELECT id, zones, roster, updated_at FROM sr_zone_presets WHERE id = $1', [pid]);
+  if (!p) return { status: 'success', current: null };
+  const pr = presetRow(p); const r = pr.roster || {};
+  if (!r.period_start || !r.period_end) return { status: 'success', current: null };
+  let zone = null; let role = '';
+  Object.entries(r.assign || {}).forEach(([zid, a]) => {
+    if (!a || zone) return;
+    if (a.sender_username === u.username) { zone = zid; role = 'sender'; } else if (a.backup_username === u.username) { zone = zid; role = 'backup'; }
+  });
+  const z = zone ? (pr.zones || []).find((x) => x.id === zone) : null;
+  return { status: 'success', current: { preset_id: pr.id, period_start: r.period_start, period_end: r.period_end, zone_id: zone || '', zone_name: z ? z.name : '', role, in_roster: Boolean(zone), stamp: `${pr.id}|${r.period_start}|${r.period_end}|${zone || ''}|${new Date(p.updated_at).getTime()}` } };
+};
+
 /** ย้อนการเปลี่ยนผู้ส่งครั้งล่าสุด */
 actions.sr_zone_roster_undo = async (d, u) => {
   const { rows: [p] } = await db.query('SELECT * FROM sr_zone_presets WHERE id = $1', [Number(d.preset_id)]);
