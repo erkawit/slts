@@ -2,6 +2,17 @@
 
 สร้างอัตโนมัติจาก `version.json` ด้วย `npm run version:bump`
 
+## [2.10.0] - 2026-11-30
+### เพิ่ม
+- `js/report-receipt.js` (`SltsReceipt`): อ่านใบเสร็จจาก PDF (pdf.js) / ภาพ — แยกกระดาษชมพู/ขาวด้วยสีพื้น, แยกหมึก (น้ำเงิน/ดำ) ก่อน OCR (Tesseract psm 11), `parseWords` จัดแถวและหาค่าตามรูปแบบ, อ่านแถววันที่ซ้ำเมื่อหาชื่อเดือนไม่พบ, `matchIssued` (ทน OCR อ่าน E→6, ต→ล)
+- `actions.sr_issued_receipt` + คอลัมน์ `sr_issued.receipt_scan` — อัปเดต rcpt_type/book/no/receipt_date ในรายงานที่มีอยู่โดยไม่เปลี่ยนสถานะ
+- ตารางขั้นที่ ④ แบบ DataTables (`dtRender`): ค้นหา/กรอง/เรียง/แบ่งหน้า, จำขนาดหน้า
+- `summons.issued_id` + `actions.link_issued`; upload_image รับ `issuedId`/`stopId` ("issued_<id>"); edit_record ล้างการผูกเมื่อเปลี่ยนเลขคดี
+### เปลี่ยน
+- `sr_issued_import`: ไม่อัปเดตรายการที่มีอยู่แล้ว (เติมเฉพาะเลขใบเสร็จที่ว่าง) คืน insertedList/skippedList
+- `photosForIssued`: ภาพที่ผูกกับหมายก่อน, ไม่ใช้ภาพที่ผูกกับหมายอื่น/ระบุว่าไม่ใช่, fallback เฉพาะภาพที่ไม่ตรงบ้านของหมายอื่นในคดีเดียวกัน; แคชรายการภาพ (`allPhotos`)
+- Live sync ครอบคลุมแท็บตารางประวัติส่งหมาย
+
 ## [2.9.6] - 2026-11-29
 ### ปรับปรุง
 - `js/slts-report.js`: `SLTS.reportLive` — live sync หน้ารายงาน (data_version ทุก 15 วิ, visibilitychange/focus/online, ตรวจทันทีเมื่อเปิดแท็บ) → `loadIssued` + `renderFlow`/`fillIssuedRows` + `refreshUploadsCard`; เลื่อนการวาดเมื่อมีหน้าต่าง Swal/กำลังพิมพ์

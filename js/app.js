@@ -718,6 +718,13 @@ function sltsRowFileId(row) {
 }
 function sltsRowDetachedFor(stop, row) {
   if (!stop || !stop.id) return false;
+  // v2.10: ภาพที่ผูกกับหมายอื่นในบัญชีจ่ายหมาย / ระบุว่าไม่ใช่ของหมายนี้ → ไม่ใช้กับจุดนี้
+  const link = Number((row && row['รหัสหมาย (บัญชีจ่ายหมาย)']) || 0);
+  if (link) {
+    const m = String(stop.id).match(/^issued_(\d+)$/);
+    if (m && (link === -Number(m[1]) || (link > 0 && link !== Number(m[1])))) return true;
+    if (!m && link > 0 && stop.source === 'issued') return true;
+  }
   const list = sltsDetachedMap()[stop.id];
   if (!list || !list.length) return false;
   const f = sltsRowFileId(row);
@@ -752,6 +759,15 @@ window.sltsDetachStopPhoto = function(stop, opts = {}) {
   if (stop.id && fid) {
     const m = sltsDetachedMap(); m[stop.id] = Array.from(new Set([...(m[stop.id] || []), fid])).slice(-20);
     try { localStorage.setItem(SLTS_DETACH_KEY, JSON.stringify(m)); } catch (_) {}
+  }
+  // v2.10: หมายจากบัญชีจ่ายหมาย → แจ้งเซิร์ฟเวอร์ว่าภาพนี้ "ไม่ใช่ของหมายนี้" (หน้ารายงานหมายจะไม่นับภาพนี้ให้หมายนี้)
+  const im = String(stop.id || '').match(/^issued_(\d+)$/);
+  if (im && fid && window.SLTS && SLTS.api) {
+    const row = (state.allSheetRows || []).find((r) => sltsRowFileId(r) === fid);
+    if (row && row._id) {
+      row['รหัสหมาย (บัญชีจ่ายหมาย)'] = String(-Number(im[1]));
+      SLTS.api('link_issued', { recordId: row._id, issuedId: -Number(im[1]) }).catch(() => {});
+    }
   }
   // งานในคิวของหมายนี้ (ยังไม่ส่ง) → ยกเลิก
   try {
@@ -1686,6 +1702,8 @@ async function processBackgroundQueue() {
     currentItem.payload.action = 'upload_image';
     // v2.0: รหัสอ้างอิงงานถ่ายภาพ → เซิร์ฟเวอร์ใช้กันบันทึกซ้ำ เมื่อเน็ตหลุดตอนรอคำตอบแล้วส่งใหม่
     if (!currentItem.payload.clientUploadId) currentItem.payload.clientUploadId = currentItem.id;
+    // v2.10: ผูกภาพกับหมายในบัญชีจ่ายหมาย (จุดจากบัญชีจ่ายหมาย = "issued_<id>") → หน้ารายงานหมายจับคู่ได้ตรงรายการ
+    if (!currentItem.payload.stopId && currentItem.stopId) currentItem.payload.stopId = currentItem.stopId;
     if (!currentItem.payload.uploader) {
       currentItem.payload.uploader = state.currentUser?.username || '';
       currentItem.payload.uploadedBy = state.currentUser?.username || '';
@@ -11707,6 +11725,7 @@ window.submitMobileNoPhoto = async function (v) {
     dateTime: WatermarkEngine.formatThaiDateTime(new Date()),
     noPhoto: true, noPhotoReason: r.value,
     clientUploadId: 'nophoto-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8),
+    stopId: (state.activeRouteStopTarget && state.activeRouteStopTarget.id) || '',
   };
   setNoPhotoQueue(getNoPhotoQueue().concat([item]));
   const sent = navigator.onLine ? await flushNoPhotoQueue() : 0;
@@ -16168,6 +16187,7 @@ async function captureAndProcessPhoto() {
     };
 
     const activeTarget = state.activeRouteStopTarget;
+    if (activeTarget && activeTarget.id) uploadPayload.stopId = activeTarget.id; // v2.10: ผูกกับหมายในบัญชีจ่ายหมาย
     const origCaseNumber = activeTarget?.caseNumber || caseNumber;
     const targetStopIndex = (activeTarget && typeof activeTarget.index === 'number') ? activeTarget.index : undefined;
 

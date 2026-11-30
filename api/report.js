@@ -138,6 +138,7 @@ function issuedRow(r) {
     entry_date: r.entry_date, period_start: r.period_start, period_end: r.period_end, report: r.report || null,
     report_status: r.report_status, reported_at: r.reported_at, updated_at: r.updated_at,
     free_claim: (r.free_claim && typeof r.free_claim === 'object' ? r.free_claim : (() => { try { return JSON.parse(r.free_claim || '{}'); } catch (_) { return {}; } })()) || {},
+    receipt_scan: r.receipt_scan && typeof r.receipt_scan === 'object' ? r.receipt_scan : (r.receipt_scan ? (() => { try { return JSON.parse(r.receipt_scan); } catch (_) { return null; } })() : null),
   };
 }
 
@@ -441,29 +442,56 @@ actions.sr_issued_import = async (d, u) => {
   if (!items.length) throw new HttpError(422, 'ไม่พบรายการหมายในไฟล์');
   const period = d.period || {};
   const ps = s(period.start, 20); const pe = s(period.end, 20);
+  /*
+   * v2.10: ยึด "รอบการส่ง" ของรายการเดิมเป็นหลัก — หมายที่มีอยู่แล้ว (เลข ต./เลขคดี + ผู้รับ + บ้านเลขที่) ไม่นำเข้าซ้ำ
+   * ไม่ย้ายรอบ/ลำดับ/ข้อมูลเดิม (กันรายการของรอบก่อนเลื่อนมาซ้อนในรอบใหม่) — เติมได้เฉพาะเลขใบเสร็จที่ยังว่าง
+   * นำเข้าเฉพาะรายการใหม่ตามลำดับในไฟล์
+   */
   const out = await db.tx(async (c) => {
-    const { rows: [b] } = await c.query('INSERT INTO sr_batches (owner, kind, source_file, period_start, period_end, item_count) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id',
-      [owner, 'issued', s(d.source_file, 300), ps, pe, items.length]);
-    let inserted = 0; let updated = 0;
-    for (const it of items) {
-      const key = dedupeKey(it);
-      const cols = ISSUED_FIELDS;
-      const vals = cols.map((f) => it[f]);
+    const keys = items.map(dedupeKey);
+    const { rows: ex } = await c.query(
+      'SELECT id, dedupe_key, period_start, period_end, seq, t_no, black_no, recipient FROM sr_issued WHERE owner = $1 AND dedupe_key = ANY($2::text[])', [owner, keys]);
+    const have = new Map(ex.map((r) => [r.dedupe_key, r]));
+    const fresh = []; const skipped = []; const seenInFile = new Set();
+    items.forEach((it, i) => {
+      const k = keys[i];
+      if (seenInFile.has(k)) { skipped.push({ seq: it.seq, case_no: it.t_no || it.black_no, recipient: it.recipient, reason: 'ซ้ำในไฟล์เดียวกัน' }); return; }
+      seenInFile.add(k);
+      const old = have.get(k);
+      if (old) {
+        skipped.push({ id: Number(old.id), seq: it.seq, case_no: it.t_no || it.black_no, recipient: it.recipient,
+          reason: 'มีอยู่แล้ว', period_start: old.period_start, period_end: old.period_end, same_round: old.period_start === ps && old.period_end === pe });
+        if (it.receipt_ref) fresh.push({ fill: old.id, it });
+        return;
+      }
+      fresh.push({ it, k });
+    });
+    const toInsert = fresh.filter((x) => !x.fill);
+    let b = null;
+    if (toInsert.length) {
+      ({ rows: [b] } = await c.query('INSERT INTO sr_batches (owner, kind, source_file, period_start, period_end, item_count) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id',
+        [owner, 'issued', s(d.source_file, 300), ps, pe, toInsert.length]));
+    }
+    const cols = ISSUED_FIELDS;
+    const insertedIds = []; const inserted = [];
+    for (const x of toInsert) {
+      const vals = cols.map((f) => x.it[f]);
       const { rows: [r] } = await c.query(`
         INSERT INTO sr_issued (owner, batch_id, dedupe_key, period_start, period_end, ${cols.join(', ')})
         VALUES ($1,$2,$3,$4,$5, ${cols.map((_, i) => '$' + (i + 6)).join(', ')})
-        ON CONFLICT (owner, dedupe_key) DO UPDATE SET
-          batch_id = EXCLUDED.batch_id, period_start = EXCLUDED.period_start, period_end = EXCLUDED.period_end,
-          ${cols.filter((f) => f !== 'receipt_ref' && f !== 'entry_date').map((f) => `${f} = EXCLUDED.${f}`).join(', ')},
-          receipt_ref = CASE WHEN EXCLUDED.receipt_ref <> '' THEN EXCLUDED.receipt_ref ELSE sr_issued.receipt_ref END,
-          entry_date = CASE WHEN EXCLUDED.entry_date <> '' THEN EXCLUDED.entry_date ELSE sr_issued.entry_date END,
-          updated_at = NOW()
-        RETURNING (xmax = 0) AS inserted`, [owner, b.id, key, ps, pe, ...vals]);
-      if (r.inserted) inserted++; else updated++;
+        ON CONFLICT (owner, dedupe_key) DO NOTHING RETURNING id`, [owner, b.id, x.k, ps, pe, ...vals]);
+      if (r) { insertedIds.push(Number(r.id)); inserted.push({ id: Number(r.id), seq: x.it.seq, case_no: x.it.t_no || x.it.black_no, recipient: x.it.recipient }); }
     }
-    return { batch_id: Number(b.id), inserted, updated };
+    let filled = 0;
+    for (const x of fresh.filter((y) => y.fill)) {
+      const { rowCount } = await c.query(`UPDATE sr_issued SET receipt_ref = $1, entry_date = CASE WHEN entry_date = '' THEN $2 ELSE entry_date END, updated_at = NOW()
+        WHERE id = $3 AND coalesce(receipt_ref, '') = ''`, [x.it.receipt_ref, x.it.entry_date || '', x.fill]);
+      filled += rowCount;
+    }
+    return { batch_id: b ? Number(b.id) : null, inserted: insertedIds.length, skipped: skipped.length, filled, insertedList: inserted, skippedList: skipped.slice(0, 500) };
   });
-  return { status: 'success', ...out, message: `นำเข้าบัญชีจ่ายหมาย ${items.length} รายการ (ใหม่ ${out.inserted} / อัปเดต ${out.updated})` };
+  return { status: 'success', ...out, updated: 0, period: { start: ps, end: pe },
+    message: `บัญชีจ่ายหมาย ${items.length} รายการ — เพิ่มใหม่ ${out.inserted} · มีอยู่แล้ว ${out.skipped} (ไม่นำเข้าซ้ำ)${out.filled ? ` · เติมเลขใบเสร็จ ${out.filled}` : ''}` };
 };
 
 /** นำเข้าบัญชีใบเสร็จ (accexpense): จับคู่กับหมายที่มีอยู่แล้วด้วยเลข ต./เลขคดี + ผู้รับ */
@@ -581,6 +609,42 @@ actions.sr_claims_save = async (d, u) => {
     saved += 1;
   }
   return { status: 'success', saved };
+};
+
+/**
+ * v2.10: บันทึกใบเสร็จที่อ่านจากไฟล์สแกน (PDF/ภาพ) ให้หมาย — d.items = [{ id, type: 'pink'|'efiling', book, no, date }]
+ * เก็บที่ receipt_scan + receipt_ref และอัปเดตแบบรายงานที่บันทึกไว้แล้ว (เล่มที่/เลขที่/วันที่รับเงิน) โดยไม่เปลี่ยนสถานะรายงาน
+ */
+actions.sr_issued_receipt = async (d, u) => {
+  const items = (Array.isArray(d.items) ? d.items : []).slice(0, 1000);
+  const ids = items.map((x) => Number(x && x.id) || 0).filter(Boolean);
+  if (!ids.length) throw new HttpError(422, 'ไม่มีรายการใบเสร็จที่จะบันทึก');
+  const { rows } = await db.query('SELECT id, owner, report FROM sr_issued WHERE id = ANY($1::bigint[])', [ids]);
+  const byId = new Map(rows.map((r) => [Number(r.id), r]));
+  const digits = (v) => str(v).replace(/[๐-๙]/g, (c) => '๐๑๒๓๔๕๖๗๘๙'.indexOf(c)).replace(/\D+/g, '');
+  let saved = 0; const skipped = [];
+  for (const x of items) {
+    const r = byId.get(Number(x.id));
+    if (!r) { skipped.push({ id: x.id, reason: 'ไม่พบหมาย' }); continue; }
+    if (r.owner !== u.username && !isAdmin(u)) { skipped.push({ id: x.id, reason: 'ไม่ใช่หมายของคุณ' }); continue; }
+    const type = x.type === 'efiling' ? 'efiling' : 'pink';
+    const b = digits(x.book); const n = digits(x.no);
+    if (!b || !n) { skipped.push({ id: x.id, reason: 'เลขใบเสร็จไม่ครบ' }); continue; }
+    const book = type === 'efiling' ? 'D' + b.slice(-4) : b;
+    const no = type === 'efiling' ? 'ค ' + n.slice(-6).padStart(6, '0') : String(parseInt(n, 10));
+    const date = /^\d{4}-\d{2}-\d{2}$/.test(str(x.date)) ? str(x.date) : '';
+    const scan = { type, book, no, date, src: s(x.src, 200), at: new Date().toISOString(), by: u.username };
+    let report = r.report;
+    if (report && typeof report === 'string') { try { report = JSON.parse(report); } catch (_) { report = null; } }
+    if (report && typeof report === 'object') {
+      report = { ...report, rcpt_type: type, rcpt_book: book, rcpt_no: no };
+      if (date) report.receipt_date = date;
+    }
+    await db.query('UPDATE sr_issued SET receipt_scan = $1::jsonb, receipt_ref = $2, report = COALESCE($3::jsonb, report), updated_at = NOW() WHERE id = $4',
+      [JSON.stringify(scan), `${book}/${no}`, report ? JSON.stringify(report) : null, r.id]);
+    saved += 1;
+  }
+  return { status: 'success', saved, skipped, message: `บันทึกใบเสร็จ ${saved} รายการ${skipped.length ? ` · ข้าม ${skipped.length}` : ''}` };
 };
 
 actions.sr_report_save = async (d, u) => {

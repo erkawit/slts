@@ -486,7 +486,7 @@
         const small = typeof window.compressImageToMax1MB === 'function' ? await window.compressImageToMax1MB(dataUrl) : dataUrl;
         const id = 'up_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8);
         const fileName = (caseNumber || 'summons').replace(/\//g, '-') + '.jpg';
-        const uploadPayload = Object.assign({ action: 'upload_image' }, payloadData, { clientUploadId: id, fileName, imageBase64: small });  // v2.9.1: เป็นรายการใหม่เสมอ (ไม่แทนที่รายการอื่นของเลขคดีเดียวกัน)
+        const uploadPayload = Object.assign({ action: 'upload_image' }, payloadData, { clientUploadId: id, fileName, imageBase64: small, stopId: stop.id || '' });  // v2.9.1: เป็นรายการใหม่เสมอ (ไม่แทนที่รายการอื่นของเลขคดีเดียวกัน)
         const enq = typeof window.enqueueBackgroundUpload === 'function' ? window.enqueueBackgroundUpload : null;
         if (!enq) throw new Error('ไม่พบคิวอัปโหลด');
         const idx = typeof stopIndex === 'number' ? stopIndex : null;

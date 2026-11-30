@@ -422,16 +422,40 @@
     const t = ' ' + L.toArabicDigits(loc).replace(/\s+/g, ' ') + ' ';
     return t.includes(' ' + L.toArabicDigits(h) + ' ') || t.includes(' ' + L.toArabicDigits(h) + 'ม') || t.startsWith(' ' + L.toArabicDigits(h));
   };
+  // รายการภาพทั้งหมด (คำนวณครั้งเดียวต่อชุดข้อมูล — เดิมแปลงใหม่ทุกครั้งที่ถามทีละหมาย)
+  let photoCache = { rows: null, n: -1, list: [] };
+  function allPhotos() {
+    const rows = sheetRows();
+    if (photoCache.rows !== rows || photoCache.n !== rows.length) {
+      photoCache = { rows, n: rows.length, list: rows.map((r) => { const p = photoFromRow(r); if (p) p.issuedId = Number(r['รหัสหมาย (บัญชีจ่ายหมาย)'] || 0) || 0; return p; }).filter(Boolean) };
+    }
+    return photoCache.list;
+  }
+  const caseOfIssued = (it) => (it.kind === 'T' && it.t_no ? it.t_no : it.black_no);
+  /**
+   * ภาพของหมายในบัญชีจ่ายหมาย (v2.10 แม่นยำขึ้น):
+   *  1) ภาพที่ผูกกับหมายนี้โดยตรง (ถ่ายจากจุดในบัญชีจ่ายหมายบนมือถือ / แนบจากหน้ารายงาน)
+   *  2) ภาพเลขคดีเดียวกันที่ "ยังไม่ผูก" และบ้านเลขที่ตรง
+   *  3) ถ้าไม่มีบ้านตรง: ภาพเลขคดีเดียวกันที่ยังไม่ผูก และไม่ตรงบ้านของหมายอื่นในคดีเดียวกัน
+   *  ไม่นำภาพที่ผูกกับหมายอื่น หรือที่ผู้ใช้ระบุว่า "ไม่ใช่ของหมายนี้" มาใช้
+   */
   function photosForIssued(it) {
-    const list = sheetRows().map(photoFromRow).filter(Boolean)
-      .filter((p) => (it.kind === 'T' && it.t_no ? caseMatch(p.caseNo, it.t_no) : caseMatch(p.caseNo, it.black_no)));
-    const exact = list.filter((p) => houseIn(p.loc, it));
-    const out = (exact.length ? exact : list).sort((a, b) => b.time - a.time);
+    const all = allPhotos();
+    const linked = all.filter((p) => p.issuedId === it.id);
+    const cand = all.filter((p) => !p.issuedId || (p.issuedId < 0 && p.issuedId !== -it.id))
+      .filter((p) => caseMatch(p.caseNo, caseOfIssued(it)));
+    let pick = cand.filter((p) => houseIn(p.loc, it));
+    if (!pick.length && cand.length) {
+      const sib = (R.issued || []).filter((x) => x.id !== it.id && caseMatch(caseOfIssued(x), caseOfIssued(it)));
+      pick = cand.filter((p) => !sib.some((x) => houseIn(p.loc, x)));
+    }
+    const out = linked.concat(pick).sort((a, b) => b.time - a.time);
     const seen = new Set();
     return out.filter((p) => (seen.has(p.id) ? false : seen.add(p.id)));
   }
   function issuedForPhoto(p) {
-    const list = R.issued.filter((it) => (it.kind === 'T' && it.t_no ? caseMatch(p.caseNo, it.t_no) : caseMatch(p.caseNo, it.black_no)));
+    if (p.issuedId > 0) { const x = R.issued.find((it) => it.id === p.issuedId); if (x) return [x]; }
+    const list = R.issued.filter((it) => (p.issuedId >= 0 || it.id !== -p.issuedId) && caseMatch(p.caseNo, caseOfIssued(it)));
     const exact = list.filter((it) => houseIn(p.loc, it));
     return exact.length ? exact : list;
   }
@@ -598,6 +622,7 @@
       <div class="sr-card">
         <div class="sr-toolbar">
           <button class="sr-btn primary" id="srImport"><i class="fa-solid fa-file-excel"></i> นำเข้าไฟล์ Excel บัญชีจ่ายหมาย / ใบเสร็จ</button>
+          <button class="sr-btn" id="srImportRc" title="ไฟล์ PDF รวมใบเสร็จ หรือภาพใบเสร็จรายคดี"><i class="fa-solid fa-receipt"></i> นำเข้าใบเสร็จ (PDF/ภาพ)</button>
           <button class="sr-btn" id="srAddManual"><i class="fa-solid fa-plus"></i> เพิ่มหมายเอง</button>
           <span class="grow"></span>
           <button class="sr-btn" id="srZip" disabled><i class="fa-solid fa-file-zipper"></i> ดาวน์โหลด Word ที่เลือก (.zip)</button>
@@ -625,6 +650,7 @@
     $('#srMoney').onchange = (e) => { R.f.money = e.target.value; rerender(); };
     $('#srStatus').onchange = (e) => { R.f.status = e.target.value; rerender(); };
     $('#srImport').onclick = importExcelFlow;
+    if ($('#srImportRc')) $('#srImportRc').onclick = () => importReceiptsFlow(filteredIssued());
     $('#srAddManual').onclick = () => openIssuedEditor(null);
     $('#srExport').onclick = async () => { const wb = E.issuedWorkbook(filteredIssued()); downloadBlob(await wb.toBlob(), `บัญชีจ่ายหมาย_${L.todayIso()}.xlsx`); };
     $('#srZip').onclick = () => bulkWord(Array.from(R.sel));
@@ -678,11 +704,119 @@
     else if (t.dataset.view) viewPhoto(t.dataset.view);
   }
   function viewPhoto(id) {
-    const p = sheetRows().map(photoFromRow).find((x) => x && x.id === id);
+    const p = allPhotos().find((x) => x && x.id === id);
     if (p && p.noPhoto) return Swal.fire({ icon: 'info', title: 'ไม่มีภาพถ่าย', html: `<b>${esc(p.caseNo)}</b><br>${esc(p.reason)}<br><span class="sr-muted">${esc(p.loc)} · ${esc(p.at)}</span>` });
     const m = p && R.issued && R.issued.length ? issuedForPhoto(p) : [];
     if (p && typeof window.viewPhotoModal === 'function') window.viewPhotoModal(p.url, p.caseNo, m.length === 1 ? photoPlaceText(p, m[0]) : p.loc, p.at, p.lat, p.lng);
     else window.open(window.sltsImgUrl(id, 1600), '_blank');
+  }
+
+  // ------------------------------------------------------------------
+  // v2.10: นำเข้าใบเสร็จจากไฟล์ PDF (รวมหลายใบ) หรือภาพรายคดี → อ่าน เล่มที่/เลขที่/เลขคดี/วันที่ → จับคู่หมาย → บันทึก
+  // ------------------------------------------------------------------
+  const RC_TYPES = [['pink_t', 'ชมพู · หมาย ต.'], ['pink_court', 'ชมพู · หมายศาล'], ['efiling', 'e-Filing (ขาว A4)']];
+  const rcItemLabel = (it) => `${it.seq ? it.seq + '. ' : ''}${it.kind === 'T' ? it.t_no : it.black_no} · ${it.recipient || ''}${it.money_type === 'paid' ? ` · ${L.money2(it.price)}` : ' · หมายฟรี'}`;
+  async function importReceiptsFlow(scope) {
+    const RC = window.SltsReceipt;
+    if (!RC) return fail(new Error('ไม่พบโมดูลอ่านใบเสร็จ'));
+    if (!R.loadedIssued) await loadIssued().catch(() => {});
+    const files = await pickFiles('.pdf,application/pdf,image/*', true);
+    if (!files.length) return;
+    Swal.fire({ title: 'กำลังอ่านใบเสร็จ...', html: '<div id="rcProg" class="sr-muted">เตรียมไฟล์</div><div class="sr-progress" style="margin-top:10px"><div id="rcBar" style="width:2%"></div></div>', allowOutsideClick: false, showConfirmButton: false });
+    let pages;
+    try {
+      pages = await RC.readFiles(files, (t, pct) => { const a = $('#rcProg'); if (a) a.textContent = t; const b = $('#rcBar'); if (b && pct != null) b.style.width = Math.max(2, pct) + '%'; });
+    } catch (e) { done(); return fail(e); }
+    // วันที่ที่อ่านไม่ครบ: ใช้วันของใบเสร็จเล่มเดียวกัน เดือน/ปีเดียวกัน ที่เลขที่ใกล้กัน (ออกพร้อมกัน) — ให้ผู้ใช้ตรวจ
+    pages.forEach((p) => {
+      const a = p.parsed || {};
+      if (a.dateIso || !a.book || !a.month) return;
+      const near = pages.map((q) => q.parsed || {}).filter((b) => b !== a && b.dateIso && b.book === a.book && b.month === a.month && (!a.year || b.year === a.year))
+        .sort((x, y) => Math.abs(parseInt(x.no, 10) - parseInt(a.no, 10)) - Math.abs(parseInt(y.no, 10) - parseInt(a.no, 10)))[0];
+      if (near && Math.abs(parseInt(near.no, 10) - parseInt(a.no, 10)) <= 40) { a.dateIso = near.dateIso; a.dayGuess = true; a.warn = (a.warn || []).filter((w) => !/วันที่/.test(w)).concat(['วันที่ใช้ตามใบเสร็จเลขใกล้กัน — ตรวจ']); }
+    });
+    // จับคู่กับหมาย (หมายของฉัน — ให้ความสำคัญกับรอบที่แสดงอยู่)
+    const me = myUser();
+    const pool = R.issued.filter((it) => isAdmin() || !me || !it.owner || it.owner === me);
+    const inScope = new Set((scope || []).map((x) => x.id));
+    const used = new Set();
+    const rows = pages.map((p, i) => {
+      const rc = Object.assign({}, p.parsed || {}, { type: p.type });
+      const m = RC.matchIssued(rc, pool, used);
+      m.list.forEach((x) => { if (inScope.has(x.it.id)) x.score += 0.75; });
+      m.list.sort((a, b) => b.score - a.score || (Number(a.it.seq) || 0) - (Number(b.it.seq) || 0));
+      const best = m.list.length && m.list[0].score >= 8 ? m.list[0].it : null;
+      if (best) used.add(best.id);
+      const dup = best && m.list.filter((x) => x.score >= m.list[0].score - 0.6).length > 1;
+      return { i, p, rc, cands: m.list.slice(0, 12).map((x) => x.it), matchId: best ? best.id : 0, dup };
+    });
+    done();
+    const opts = (r) => {
+      const ids = new Set(r.cands.map((x) => x.id));
+      const others = pool.filter((it) => !ids.has(it.id) && it.money_type === 'paid').sort((a, b) => dtOrder(a, b)).slice(0, 400);
+      return `<option value="0" ${!r.matchId ? 'selected' : ''}>— ไม่บันทึก / ยังไม่พบหมาย —</option>`
+        + (r.cands.length ? `<optgroup label="ที่ตรงกับเลขคดีบนใบเสร็จ">${r.cands.map((it) => `<option value="${it.id}" ${it.id === r.matchId ? 'selected' : ''}>${esc(rcItemLabel(it))}</option>`).join('')}</optgroup>` : '')
+        + `<optgroup label="หมายเงินอื่น ๆ">${others.map((it) => `<option value="${it.id}">${esc(rcItemLabel(it))}</option>`).join('')}</optgroup>`;
+    };
+    const rowHtml = (r) => {
+      const a = r.rc; const ex = r.matchId ? R.issued.find((x) => x.id === r.matchId) : null;
+      const old = ex && ((ex.report && ex.report.rcpt_book) ? `${ex.report.rcpt_book}/${ex.report.rcpt_no}` : ex.receipt_scan && ex.receipt_scan.book ? `${ex.receipt_scan.book}/${ex.receipt_scan.no}` : '');
+      const warn = (a.warn || []).concat(r.p.error ? [r.p.error] : []).concat(r.dup ? ['คดีนี้มีหลายหมาย — ตรวจผู้รับ'] : []).concat(!r.matchId ? ['ยังไม่จับคู่หมาย'] : []);
+      return `<tr data-rc="${r.i}" class="${warn.length ? 'rc-warn' : 'rc-ok'}">
+        <td class="rc-thumb"><img src="${r.p.thumb || ''}" data-rc-view="${r.i}" alt="" title="ดูใบเสร็จทั้งหน้า"><div class="sr-muted">${esc(r.p.name || '')}</div></td>
+        <td><select class="sr-select" data-k="type">${RC_TYPES.map(([v, t]) => `<option value="${v}" ${r.p.type === v ? 'selected' : ''}>${t}</option>`).join('')}</select>
+          <div class="rc-in"><label>เล่มที่<input class="sr-input" data-k="book" value="${esc(a.book || '')}"></label><label>เลขที่<input class="sr-input" data-k="no" value="${esc(a.no || '')}"></label></div></td>
+        <td><div class="rc-case">${esc(a.caseText || '—')}</div><label class="rc-date">วันที่ออกใบเสร็จ<input type="date" class="sr-input" data-k="date" value="${esc(a.dateIso || '')}"></label></td>
+        <td><select class="sr-select rc-match" data-k="match">${opts(r)}</select>
+          ${old && old.replace(/\s/g, '') !== `${a.book}/${a.no}`.replace(/\s/g, '') ? `<div class="sr-muted" style="color:#b45309">ใบเสร็จเดิมของหมายนี้: ${esc(old)} (จะแทนที่)</div>` : ''}
+          <div class="rc-st">${warn.length ? warn.map((w) => `<span class="sr-chip warn">${esc(w)}</span>`).join(' ') : '<span class="sr-chip ok">ข้อมูลครบ · จับคู่แล้ว</span>'}</div></td></tr>`;
+    };
+    const nOk = () => rows.filter((r) => r.matchId).length;
+    const res = await Swal.fire({
+      title: `ตรวจข้อมูลใบเสร็จ ${rows.length} ใบ`, width: 1180, showCancelButton: true,
+      confirmButtonText: '<i class="fa-solid fa-floppy-disk"></i> บันทึกใบเสร็จลงรายงานหมาย', cancelButtonText: 'ยกเลิก',
+      html: `<div class="sr-muted" style="text-align:left;margin-bottom:8px">ตรวจ/แก้ เล่มที่ เลขที่ วันที่ และหมายที่จับคู่ (สีเหลือง = ควรตรวจ) — กดภาพเพื่อดูใบเสร็จทั้งหน้า · บันทึกแล้วเลขใบเสร็จและวันที่รับเงินจะขึ้นในแบบรายงานหมายทันที</div>
+        <div class="rc-table-wrap"><table class="sr-table rc-table"><thead><tr><th>ใบเสร็จ</th><th>ชนิด / เล่มที่ / เลขที่</th><th>เลขคดีที่อ่านได้ / วันที่</th><th>บันทึกให้หมาย</th></tr></thead><tbody>${rows.map(rowHtml).join('')}</tbody></table></div>`,
+      didOpen: (popup) => {
+        popup.addEventListener('click', (e) => {
+          const v = e.target.closest('[data-rc-view]'); if (!v) return;
+          const r = rows[Number(v.dataset.rcView)];
+          const w = window.open('', '_blank'); if (w) { w.document.write(`<title>${esc(r.p.name)}</title><img src="${r.p.full}" style="max-width:100%">`); w.document.close(); }
+        });
+        popup.addEventListener('change', (e) => {
+          const tr = e.target.closest('tr[data-rc]'); if (!tr) return;
+          const r = rows[Number(tr.dataset.rc)];
+          if (e.target.dataset.k === 'match') { r.matchId = Number(e.target.value) || 0; tr.classList.toggle('rc-warn', !r.matchId); }
+          if (e.target.dataset.k === 'type') r.p.type = e.target.value;
+        });
+      },
+      preConfirm: () => {
+        const out = []; const seen = new Map(); let bad = '';
+        $$('tr[data-rc]', Swal.getPopup()).forEach((tr) => {
+          if (bad) return;
+          const r = rows[Number(tr.dataset.rc)];
+          const g = (k) => (tr.querySelector(`[data-k="${k}"]`) || {}).value || '';
+          const id = Number(g('match')) || 0; if (!id) return;
+          const type = g('type') === 'efiling' ? 'efiling' : 'pink';
+          if (!g('book') || !g('no')) { bad = `ใบเสร็จ "${r.p.name}" ยังไม่มีเล่มที่/เลขที่`; return; }
+          if (seen.has(id)) { bad = `ใบเสร็จ 2 ใบบันทึกให้หมายเดียวกัน (${rcItemLabel(R.issued.find((x) => x.id === id))})`; return; }
+          seen.set(id, 1);
+          out.push({ id, type, book: g('book'), no: g('no'), date: g('date'), src: r.p.name });
+        });
+        if (bad) { Swal.showValidationMessage(bad); return false; }
+        if (!out.length) { Swal.showValidationMessage('ยังไม่มีใบเสร็จที่จับคู่กับหมาย'); return false; }
+        return out;
+      },
+    });
+    if (!res.isConfirmed || !res.value) return;
+    busy('กำลังบันทึกใบเสร็จ...');
+    try {
+      const r = await api('sr_issued_receipt', { items: res.value });
+      await loadIssued();
+      done(); renderSub(); refreshStats();
+      toast('success', r.message);
+    } catch (e) { done(); fail(e); }
+    return nOk();
   }
 
   async function importExcelFlow() {
@@ -711,12 +845,20 @@
         done();
         return Swal.fire({ icon: 'warning', title: 'ต้องนำเข้าบัญชีจ่ายหมายก่อน', html: 'ไฟล์ที่เลือกเป็นบัญชีใบเสร็จ — กรุณานำเข้าไฟล์ <b>"บัญชีจ่ายหมาย พนักงานศาลนี้ส่ง"</b> ก่อน (เลือกพร้อมกันทั้ง 2 ไฟล์ได้)' });
       }
-      const msgs = [];
+      const msgs = []; const results = []; let lastPeriod = '';
+      FL.newIds = new Set();
       for (const p of issued) {
         // เติมใบเสร็จจากไฟล์ accexpense ที่เลือกมาพร้อมกัน
         acc.forEach((a) => L.matchReceipts(p.items, a.items).forEach((m) => { p.items[m.index].receipt_ref = m.receipt.receipt_ref; p.items[m.index].entry_date = m.receipt.entry_date; }));
         const r = await api('sr_issued_import', { items: p.items, period: p.period, source_file: p.file });
-        msgs.push(`${esc(p.file)}: ${esc(r.message)}`);
+        results.push(r);
+        (r.insertedList || []).forEach((x) => FL.newIds.add(x.id));
+        if (r.period && r.period.start) lastPeriod = `${r.period.start}|${r.period.end || r.period.start}`;
+        const tbl = (list, cols) => `<div class="sr-imp-list"><table class="sr-table"><thead><tr>${cols.map((c) => `<th>${c[0]}</th>`).join('')}</tr></thead><tbody>${list.map((x) => `<tr>${cols.map((c) => `<td>${c[1](x)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+        const rd = (x) => x.period_start ? `${esc(thDay(L.parseIso(x.period_start)))} – ${esc(thDay(L.parseIso(x.period_end)))}${x.same_round ? '' : ' <span class="sr-chip warn">รอบอื่น</span>'}` : '-';
+        msgs.push(`<div style="text-align:left"><b>${esc(p.file)}</b><div>${esc(r.message)}</div>
+          ${(r.insertedList || []).length ? `<details open><summary>เพิ่มใหม่ ${r.insertedList.length} รายการ</summary>${tbl(r.insertedList, [['ที่', (x) => esc(x.seq || '')], ['เลขคดี', (x) => `<b>${esc(x.case_no)}</b>`], ['ผู้รับหมาย', (x) => esc(x.recipient)]])}</details>` : ''}
+          ${(r.skippedList || []).length ? `<details><summary>ไม่นำเข้าซ้ำ ${r.skippedList.length} รายการ (มีอยู่แล้ว — คงรอบการส่งเดิม)</summary>${tbl(r.skippedList, [['ที่', (x) => esc(x.seq || '')], ['เลขคดี', (x) => `<b>${esc(x.case_no)}</b>`], ['ผู้รับหมาย', (x) => esc(x.recipient)], ['อยู่ในรอบ', rd]])}</details>` : ''}</div>`);
       }
       for (const a of acc) {
         const r = await api('sr_receipts_import', { receipts: a.items });
@@ -724,9 +866,11 @@
       }
       await loadIssued();
       R.f.batch = '';
+      // แสดงรายการของรอบที่นำเข้า (ทั้งรายการเดิมและรายการใหม่) — ไม่ปนกับรอบอื่น
+      if (lastPeriod) { FL.periodKey = lastPeriod; FL.viewZone = ''; FL.dt = Object.assign(FL.dt || {}, { page: 0, q: '' }); }
       done();
       renderSub(); refreshStats();
-      Swal.fire({ icon: 'success', title: 'นำเข้าเรียบร้อย', html: msgs.join('<br>') });
+      Swal.fire({ icon: 'success', title: 'นำเข้าเรียบร้อย', width: 760, html: msgs.join('<hr style="margin:10px 0">') });
     } catch (e) { done(); fail(e); }
   }
 
@@ -772,7 +916,7 @@
     const photos = photosForIssued(it);
     // วันที่ส่งหมาย = วันที่ของภาพส่งหมายที่เลือก (วันเวลาบนภาพ/ข้อมูลภาพ) → ภาพล่าสุดของหมายนี้
     const selId = opt && opt.photoIds && opt.photoIds[0];
-    const selPhoto = (selId && (photos.find((p) => p.id === selId) || sheetRows().map(photoFromRow).find((x) => x && x.id === selId))) || photos[0];
+    const selPhoto = (selId && (photos.find((p) => p.id === selId) || allPhotos().find((x) => x && x.id === selId))) || photos[0];
     const firstTime = selPhoto && selPhoto.time ? new Date(selPhoto.time) : null;
     const code = L.resultCodeOf(it.result_text) || (/ประกาศ/.test(it.summon_type) ? '003' : '001');
     const fr = freeRateFor(it);
@@ -804,7 +948,12 @@
     // ค่าที่เคยบันทึกไว้ทับค่าเริ่มต้น (ยกเว้นกด "ล้าง")
     if (!(opt && opt.reset)) Object.keys(rep).forEach((k) => { if (rep[k] !== undefined && rep[k] !== null) d[k] = rep[k]; });
     if (opt && opt.photoIds && opt.photoIds.length) d.photo_ids = Array.from(new Set([...(opt.photoIds), ...((!opt.reset && rep.photo_ids) || [])]));
-    // ใบเสร็จ (หมายเงิน): ที่บันทึกไว้ → จากบัญชีใบเสร็จ Excel → เลขล่าสุดของผู้ใช้ +1
+    // ใบเสร็จ (หมายเงิน): ที่บันทึกไว้ → ใบเสร็จที่สแกน (PDF/ภาพ) → จากบัญชีใบเสร็จ Excel → เลขล่าสุดของผู้ใช้ +1
+    const scn = it.receipt_scan && it.receipt_scan.book ? it.receipt_scan : null;
+    if (!d.rcpt_book && !d.rcpt_no && scn) {
+      Object.assign(d, { rcpt_type: scn.type, rcpt_book: scn.book, rcpt_no: scn.no, rcpt_hint: 'จากใบเสร็จที่สแกน' });
+      if (scn.date && it.money_type === 'paid' && !(rep && rep.receipt_date)) d.receipt_date = scn.date;
+    }
     if (!d.rcpt_book && !d.rcpt_no) Object.assign(d, receiptDefaults(it, d.receipt_ref || it.receipt_ref));
     if (!d.rcpt_type) d.rcpt_type = L.isEfilingCase(it) ? 'efiling' : 'pink';
     // หมายฟรี: การเบิกตามที่เลือกไว้ (กฎบ้าน/หมู่บ้านเดียวกัน) เป็นหลัก
@@ -852,7 +1001,7 @@
     const v = defaultsFor(it, opt);
     const photos = photosForIssued(it);
     const extraIds = (v.photo_ids || []).filter((pid) => !photos.some((p) => p.id === pid));
-    extraIds.forEach((pid) => { const p = sheetRows().map(photoFromRow).find((x) => x && x.id === pid); if (p) photos.push(p); });
+    extraIds.forEach((pid) => { const p = allPhotos().find((x) => x && x.id === pid); if (p) photos.push(p); });
     const isT = it.kind === 'T';
     const inp = (k, label, o) => {
       o = o || {};
@@ -990,7 +1139,7 @@
     wrap.addEventListener('change', async (e) => {
       const el = e.target;
       if (el.matches && el.matches('input[data-photo]') && el.checked) {
-        const p = sheetRows().map(photoFromRow).find((x) => x && x.id === el.dataset.photo);
+        const p = allPhotos().find((x) => x && x.id === el.dataset.photo);
         if (p && p.time) setServe(new Date(p.time), 'จากภาพส่งหมายที่เลือก');
       }
       if (el.matches && el.matches('input[data-extra]') && el.files && el.files[0] && !photosForIssued(it).some((p) => !p.noPhoto)) {
@@ -1160,7 +1309,7 @@
         const sel = $$('input[data-photo]:checked', wrap).map((x) => x.dataset.photo);
         if (got.photoId) sel.unshift(got.photoId);
         const list = photosForIssued(it);
-        sel.forEach((pid) => { if (!list.some((p) => p.id === pid)) { const p = sheetRows().map(photoFromRow).find((x) => x && x.id === pid); if (p) list.push(p); } });
+        sel.forEach((pid) => { if (!list.some((p) => p.id === pid)) { const p = allPhotos().find((x) => x && x.id === pid); if (p) list.push(p); } });
         wrap.querySelector('#rf_photos').innerHTML = photosHtml(list, sel);
         const np = got.photoId && list.find((p) => p.id === got.photoId);
         if (np && np.time) setServe(new Date(np.time), 'จากภาพส่งหมายที่แนบ');
@@ -1231,7 +1380,7 @@
     for (const pid of r.photo_ids || []) { const im = await photoBytes(pid); if (im) imgs.push(im); }
     for (const f of extraFiles || []) imgs.push(await normalizeImage(f));
     const data = L.buildDocData(Object.assign({}, it, r, { kind: it.kind }), { arabic: arabicDocs() });
-    const selPh = (r.photo_ids || []).map((pid) => sheetRows().map(photoFromRow).find((x) => x && x.id === pid)).find(Boolean) || photosForIssued(it)[0];
+    const selPh = (r.photo_ids || []).map((pid) => allPhotos().find((x) => x && x.id === pid)).find(Boolean) || photosForIssued(it)[0];
     return { blob: await DOCX.fillReportDocx(tpl, data, imgs), fileName: L.docFileName(Object.assign({}, it, r), selPh && selPh.caseNo) };
   }
   async function generateWord(it, r, extraFiles) {
@@ -1275,7 +1424,7 @@
   //    ③ นำเข้าบัญชีจ่ายหมาย (Excel) → ตรวจความครบถ้วน
   //    ④ สร้างแบบรายงานหมาย (Word) ทีละรายการ/ทั้งหมด
   // ==================================================================
-  const FL = { weekOffset: 0, viewZone: '', all: false, checkedAt: 0 };
+  const FL = { weekOffset: 0, viewZone: '', all: false, checkedAt: 0, newIds: new Set(), dt: { q: '', page: 0, size: 25, filter: 'all', sort: 'seq', dir: 1 } };
   const ADDR = () => (typeof THAILAND_ADDRESS_DATA !== 'undefined' ? THAILAND_ADDRESS_DATA : (window.THAILAND_ADDRESS_DATA || {}));
   const PROVINCES = () => (typeof THAILAND_PROVINCES !== 'undefined' ? THAILAND_PROVINCES.map((p) => p.name) : Object.keys(ADDR()));
   /** จังหวัดที่ตั้งค่าไว้ (จังหวัดของผู้ใช้ → จังหวัดที่เลือกในระบบ → อุดรธานี) */
@@ -1362,7 +1511,7 @@
     const inScope = (z) => Boolean(z) && scope.has(z.key);
     const me = myUser();
     const seen = new Set();
-    const uploads = !zone ? [] : sheetRows().map(photoFromRow).filter(Boolean)
+    const uploads = !zone ? [] : allPhotos()
       .filter((p) => (FL.all && isAdmin()) || !me || p.uploader === me)
       .filter((p) => p.time >= win.from && p.time <= win.to)
       .filter((p) => { const z = L.zoneFor(groups, photoInfoOf(p)); return z ? inScope(z) : L.inZone(zone, p.district, p.subdistrict, p.loc); })
@@ -1507,12 +1656,14 @@
     const claimCell = (it) => {
       if (it.money_type === 'paid') {
         const rp = it.report || {};
-        const ref = rp.rcpt_book ? L.receiptDocText(rp.rcpt_type, rp.rcpt_book, rp.rcpt_no) : L.receiptText(it.receipt_ref || '');
-        return `หมายเงิน ${L.money2(it.price)}<div class="sr-muted">${ref ? esc(ref) + (rp.rcpt_type === 'efiling' ? ' <span class="sr-chip">e-Filing</span>' : '') : `<span class="sr-chip warn">ยังไม่มีใบเสร็จ${L.isEfilingCase(it) ? ' (e-Filing)' : ''}</span>`}</div>`;
+        const sc = it.receipt_scan && it.receipt_scan.book ? it.receipt_scan : null;
+        const rt = rp.rcpt_book ? rp.rcpt_type : sc ? sc.type : '';
+        const ref = rp.rcpt_book ? L.receiptDocText(rp.rcpt_type, rp.rcpt_book, rp.rcpt_no) : sc ? L.receiptDocText(sc.type, sc.book, sc.no) : L.receiptText(it.receipt_ref || '');
+        const dt = (rp.rcpt_book && rp.receipt_date) || (sc && sc.date) || '';
+        return `หมายเงิน ${L.money2(it.price)}<div class="sr-muted">${ref ? esc(ref) + (rt === 'efiling' ? ' <span class="sr-chip">e-Filing</span>' : '') + (dt ? `<div>รับเงิน ${esc(thDay(L.parseIso(dt)))}</div>` : '') + (sc ? ' <span class="sr-chip ok" title="อ่านจากใบเสร็จที่สแกน">สแกน</span>' : '') : `<span class="sr-chip warn">ยังไม่มีใบเสร็จ${L.isEfilingCase(it) ? ' (e-Filing)' : ''}</span>`}</div>`;
       }
       const p = planOf(it); if (!p) return 'หมายฟรี';
       const decided = Boolean(claimChoice(it).mode);
-      if (p.mode !== 'none') { claimTotal += p.amount; claimN += 1; }
       const h = p.blockedBy ? R.issued.find((x) => x.id === p.blockedBy) : null;
       const stale = it.report_status === 'printed' && it.report && it.report.claim !== false && p.mode !== 'none' && Number(it.report.claim_amount || 0) !== p.amount;
       return `<div style="white-space:nowrap">หมายฟรี</div>
@@ -1525,10 +1676,10 @@
         ${h ? `<div class="sr-muted" style="color:#b45309">บ้านเดียวกับที่ ${esc(h.seq || '-')} (เบิกแล้ว)</div>` : ''}
         ${stale ? '<div class="sr-chip red">ยอดเบิกเปลี่ยน — พิมพ์ใหม่</div>' : ''}`;
     };
-    const repRows = D.issued.map((it) => {
+    const repRow = (it, hl) => {
       const ph = D.photoMap.get(it.id) || [];
       const st = it.report_status === 'printed' ? '<span class="sr-chip ok">พิมพ์แล้ว</span>' : it.report_status === 'saved' ? '<span class="sr-chip ok">บันทึกแล้ว</span>' : '<span class="sr-chip">ยังไม่รายงาน</span>';
-      return `<tr><td>${esc(it.seq || '')}</td><td><b>${esc(it.kind === 'T' ? it.t_no : it.black_no)}</b>${it.kind === 'T' ? '<div class="sr-muted">หมาย ต.</div>' : ''}</td><td>${esc(it.summon_type)}</td><td>${esc(it.recipient)}</td>
+      return `<tr><td>${esc(it.seq || '')}${FL.newIds.has(it.id) ? '<div><span class="sr-chip ok">ใหม่</span></div>' : ''}</td><td><b>${hl(it.kind === 'T' ? it.t_no : it.black_no)}</b>${it.kind === 'T' ? `<div class="sr-muted">หมาย ต.${it.black_no ? ' · ' + hl(it.black_no) : ''}</div>` : (it.red_no ? `<div class="sr-muted">แดง ${hl(it.red_no)}</div>` : '')}</td><td>${hl(it.summon_type)}</td><td>${hl(it.recipient)}</td>
         <td style="min-width:220px;max-width:340px">${locCell(it, ph)}</td>
         <td>${claimCell(it)}</td>
         <td><div style="display:flex;align-items:center;gap:6px;white-space:nowrap">${ph.length ? `<img class="sr-thumb" src="${esc(ph[0].thumb)}" data-view="${esc(ph[0].id)}" referrerpolicy="no-referrer" loading="lazy" alt="">${ph.length > 1 ? ` <span class="sr-muted">+${ph.length - 1}</span>` : ''} ` : ''}<button class="sr-btn sm sr-ico" data-fl-attach="${it.id}" title="${ph.length ? 'แนบภาพส่งหมายเพิ่ม' : 'แนบภาพส่งหมาย / บันทึกหมายเซ็นรับ'} (บันทึกเข้าตารางประวัติ)" aria-label="แนบรูป"><i class="fa-solid ${ph.length ? 'fa-camera-rotate' : 'fa-camera'}"></i></button></div></td>
@@ -1537,19 +1688,145 @@
           ? `<button class="sr-btn sm sr-ico" data-fl-rep="${it.id}" title="แก้ไขรายงานหมาย" aria-label="แก้ไขรายงานหมาย"><i class="fa-solid fa-pen-to-square"></i></button>`
           : `<button class="sr-btn sm primary sr-ico" data-fl-rep="${it.id}" title="รายงานหมาย (กรอกผลการส่ง)" aria-label="รายงานหมาย"><i class="fa-solid fa-file-pen"></i></button>`}
           ${it.report ? `<button class="sr-btn sm sr-ico" data-fl-word="${it.id}" title="ดาวน์โหลด Word" aria-label="ดาวน์โหลด Word"><i class="fa-solid fa-file-word"></i></button>` : ''}</td></tr>`;
-    }).join('');
+    };
     const pct = D.issued.length ? Math.round((D.reported.length / D.issued.length) * 100) : 0;
+    D.issued.forEach((it) => { if (it.money_type === 'paid') return; const p = planOf(it); if (p && p.mode !== 'none') { claimTotal += p.amount; claimN += 1; } });
+    FL.dtCtx = { D, repRow };
     const s4 = `<div class="sr-card sr-step ${s4state === 'lock' ? 'locked' : ''}">${stepHead(4, 'สร้างแบบรายงานหมาย (Word)', s4state, '<i class="fa-solid fa-camera"></i> แนบภาพ (บันทึกเข้าตารางประวัติให้) · <i class="fa-solid fa-file-pen"></i> รายงานหมาย · <i class="fa-solid fa-pen-to-square"></i> แก้ไขรายงาน · <i class="fa-solid fa-file-word"></i> ดาวน์โหลด Word')}
       ${s4state === 'lock' ? '<div class="sr-muted">นำเข้าบัญชีจ่ายหมายที่มีหมายของโซนนี้ก่อน</div>' : `<div class="sr-toolbar"><div class="sr-progress"><div style="width:${pct}%"></div></div><span><b>${D.reported.length}</b> / ${D.issued.length} รายการรายงานแล้ว</span><span class="sr-muted">· เบิกหมายฟรี <b>${claimN}</b> หมาย รวม <b>${L.money2(claimTotal)}</b> บาท</span><span class="grow"></span>
+          <button class="sr-btn primary" data-fl="receipts" title="อัปโหลดไฟล์ PDF รวมใบเสร็จ หรือภาพใบเสร็จรายคดี — ระบบอ่านเล่มที่/เลขที่/เลขคดี/วันที่ แล้วบันทึกในรายงานหมายให้"><i class="fa-solid fa-receipt"></i> นำเข้าใบเสร็จ (PDF/ภาพ)</button>
           <button class="sr-btn" data-fl="wordall" ${D.reported.length ? '' : 'disabled'}><i class="fa-solid fa-file-zipper"></i> ดาวน์โหลด Word ที่รายงานแล้ว (.zip)</button>
           <button class="sr-btn" data-fl="memo"><i class="fa-solid fa-file-invoice"></i> ทำบันทึกข้อความขออนุมัติเบิก</button></div>
-        <div class="sr-scroll" style="margin-top:10px;max-height:560px"><table class="sr-table"><thead><tr><th>ที่</th><th>เลขคดี</th><th>หมาย</th><th>ผู้รับหมาย</th><th>ที่ตั้ง (บัญชี / <i class="fa-solid fa-camera"></i> ภาพ)</th><th style="min-width:150px">ประเภท / การเบิก</th><th>ภาพ</th><th>สถานะ</th><th class="ctr">จัดการ</th></tr></thead><tbody>${repRows}</tbody></table></div>`}
+        <div id="flDt" class="sr-dt">${dtShell()}</div>`}
     </div>`;
 
     body.innerHTML = `<div class="sr-stepper">${stepper}</div>${s1}${s2}${s3}${s4}
       <div class="sr-muted" style="text-align:right;margin-top:4px"><a href="#" data-fl="legacy"><i class="fa-solid fa-route"></i> ดูรายการเส้นทางส่งหมายจากมือถือ (หน้าเดิม)</a></div>`;
     bindFlow(body, D);
+    dtRender(body);
   }
+
+  // ------------------------------------------------------------------
+  // v2.10: ตารางสร้างแบบรายงานหมาย แบบ DataTables (ค้นหาอัจฉริยะ / กรอง / เรียง / แบ่งหน้า — ไม่ต้องเลื่อนหา)
+  // เรียงตามลำดับในบัญชีจ่ายหมาย (Excel) เป็นค่าเริ่มต้น
+  // ------------------------------------------------------------------
+  const DT_FILTERS = [
+    ['all', 'ทั้งหมด'], ['todo', 'ยังไม่รายงาน'], ['done', 'รายงานแล้ว'], ['nophoto', 'ยังไม่มีภาพ'],
+    ['norcpt', 'หมายเงินยังไม่มีใบเสร็จ'], ['paid', 'หมายเงิน'], ['free', 'หมายฟรี'], ['new', 'นำเข้าใหม่'],
+  ];
+  /** ทำข้อความให้ค้นหาได้: เลขไทย→อารบิก, ตัดช่องว่าง/จุด/ขีด, ตัวพิมพ์เล็ก */
+  const dtNorm = (v) => L.toArabicDigits(String(v == null ? '' : v)).toLowerCase().replace(/[\s.\-_,()]+/g, '');
+  /** รูปแบบเลขคดีที่ใช้ค้นหาได้: "ผบE2749/2568" → ผบe2749/2568, ผบ2749/2568, 2749/2568, 2749/68, 2749 */
+  function caseVariants(v) {
+    const t = dtNorm(v); if (!t) return '';
+    const out = [t, t.replace(/e/g, '')];
+    const m = t.match(/^([^\d]*?)(\d{1,7})\/(\d{2,4})/);
+    if (m) { const px = m[1].replace(/e/g, ''); out.push(`${m[2]}/${m[3]}`, `${m[2]}/${m[3].slice(-2)}`, m[2], `${px}${m[2]}/${m[3].slice(-2)}`, `${m[1]}${m[2]}/${m[3].slice(-2)}`); }
+    return out.join(' ');
+  }
+  function dtHaystack(it, ph) {
+    const rp = it.report || {};
+    const st = it.report_status === 'printed' ? 'พิมพ์แล้ว รายงานแล้ว' : it.report_status === 'saved' ? 'บันทึกแล้ว รายงานแล้ว' : 'ยังไม่รายงาน';
+    const rc = rp.rcpt_book ? `${rp.rcpt_book}/${rp.rcpt_no} ${rp.rcpt_book} ${rp.rcpt_no}` : String(it.receipt_ref || '');
+    return [
+      '#' + (it.seq || ''), caseVariants(it.t_no), caseVariants(it.black_no), caseVariants(it.red_no),
+      dtNorm(it.summon_type), dtNorm(it.recipient), dtNorm(it.defendant), dtNorm(it.plaintiff), dtNorm(it.payer_court),
+      dtNorm(it.house_no), 'ม' + dtNorm(it.moo), 'หมู่' + dtNorm(it.moo), dtNorm(it.subdistrict), 'ต' + dtNorm(it.subdistrict), dtNorm(it.district), 'อ' + dtNorm(it.district),
+      dtNorm(issuedAddr(it)), st, it.money_type === 'paid' ? 'หมายเงิน หมายนำ' : 'หมายฟรี หมายศาล', it.kind === 'T' ? 'หมายต หมายต่างจังหวัด' : '',
+      dtNorm(rc), ph.length ? 'มีภาพ' : 'ไม่มีภาพ ยังไม่มีภาพ', FL.newIds.has(it.id) ? 'ใหม่' : '',
+    ].join(' ');
+  }
+  function dtFilterOk(it, f, ph) {
+    const rep = it.report_status && it.report_status !== 'none';
+    const rp = it.report || {};
+    switch (f) {
+      case 'todo': return !rep;
+      case 'done': return rep;
+      case 'nophoto': return !ph.length;
+      case 'norcpt': return it.money_type === 'paid' && !rp.rcpt_book && !L.parseReceiptRef(it.receipt_ref || '') && !(it.receipt_scan && it.receipt_scan.book);
+      case 'paid': return it.money_type === 'paid';
+      case 'free': return it.money_type !== 'paid';
+      case 'new': return FL.newIds.has(it.id);
+      default: return true;
+    }
+  }
+  const dtOrder = (a, b) => String(a.period_start || '').localeCompare(String(b.period_start || '')) || (Number(a.batch_id) || 0) - (Number(b.batch_id) || 0) || (Number(a.seq) || 0) - (Number(b.seq) || 0) || a.id - b.id;
+  function dtShell() {
+    const o = FL.dt;
+    return `<div class="sr-dt-bar">
+        <div class="sr-dt-search"><i class="fa-solid fa-magnifying-glass"></i><input id="flDtQ" type="search" autocomplete="off" placeholder="ค้นหา: เลขคดี (เช่น 2749 หรือ ผบ2749/68), เลข ต., ผู้รับหมาย, บ้านเลขที่ หมู่ ตำบล, สถานะ, ใบเสร็จ…" value="${esc(o.q)}"><button type="button" id="flDtClr" title="ล้างคำค้น" ${o.q ? '' : 'hidden'}><i class="fa-solid fa-xmark"></i></button></div>
+        <label class="sr-dt-size">แสดง <select id="flDtSize" class="sr-select">${[10, 25, 50, 100, 0].map((n) => `<option value="${n}" ${o.size === n ? 'selected' : ''}>${n || 'ทั้งหมด'}</option>`).join('')}</select> รายการ</label>
+      </div>
+      <div class="sr-dt-chips" id="flDtChips"></div>
+      <div class="sr-dt-wrap"><table class="sr-table sr-dt-table"><thead><tr>
+        <th data-dt-sort="seq">ที่</th><th data-dt-sort="case">เลขคดี</th><th>หมาย</th><th data-dt-sort="recipient">ผู้รับหมาย</th><th>ที่ตั้ง (บัญชี / <i class="fa-solid fa-camera"></i> ภาพ)</th><th style="min-width:150px">ประเภท / การเบิก</th><th>ภาพ</th><th data-dt-sort="status">สถานะ</th><th class="ctr">จัดการ</th>
+      </tr></thead><tbody id="flDtBody"></tbody></table></div>
+      <div class="sr-dt-foot"><span id="flDtInfo" class="sr-muted"></span><span class="grow"></span><div class="sr-dt-pager" id="flDtPager"></div></div>`;
+  }
+  function dtRender(body) {
+    const host = $('#flDt', body || document); const ctx = FL.dtCtx;
+    if (!host || !ctx) return;
+    const o = FL.dt; const D = ctx.D;
+    const all = D.issued.slice().sort(dtOrder);
+    const phOf = (it) => D.photoMap.get(it.id) || [];
+    // ค้นหา: ทุกคำต้องพบ (AND) — ไม่สนช่องว่าง จุด เลขไทย/อารบิก ตัว E ในเลขคดี
+    const toks = String(o.q || '').trim().split(/\s+/).map(dtNorm).filter(Boolean);
+    const hay = new Map();
+    const matchQ = (it) => { if (!toks.length) return true; let h = hay.get(it.id); if (!h) { h = dtHaystack(it, phOf(it)); hay.set(it.id, h); } return toks.every((t) => h.includes(t) || h.includes(t.replace(/e/g, ''))); };
+    const qList = all.filter(matchQ);
+    const counts = {}; DT_FILTERS.forEach(([k]) => { counts[k] = qList.filter((it) => dtFilterOk(it, k, phOf(it))).length; });
+    if (!counts[o.filter] && o.filter !== 'all') o.filter = 'all';
+    let list = qList.filter((it) => dtFilterOk(it, o.filter, phOf(it)));
+    const key = { seq: null, case: (it) => caseKeyLite(it.kind === 'T' ? it.t_no : it.black_no), recipient: (it) => String(it.recipient || ''), status: (it) => (it.report_status === 'printed' ? 2 : it.report_status === 'saved' ? 1 : 0) }[o.sort];
+    if (key) list = list.slice().sort((a, b) => { const x = key(a); const y = key(b); return (x < y ? -1 : x > y ? 1 : dtOrder(a, b)) * o.dir; });
+    else if (o.dir < 0) list = list.slice().reverse();
+    const size = o.size || list.length || 1;
+    const pages = Math.max(1, Math.ceil(list.length / size));
+    if (o.page >= pages) o.page = pages - 1; if (o.page < 0) o.page = 0;
+    const rows = list.slice(o.page * size, o.page * size + size);
+    const rx = toks.length ? new RegExp('(' + toks.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|') + ')', 'gi') : null;
+    const hl = (v) => { const t = esc(v == null ? '' : v); return rx ? t.replace(rx, '<mark>$1</mark>') : t; };
+    $('#flDtBody', host).innerHTML = rows.length ? rows.map((it) => ctx.repRow(it, hl)).join('')
+      : `<tr><td colspan="9"><div class="sr-empty"><i class="fa-solid fa-magnifying-glass"></i> ไม่พบรายการ${o.q ? ` ที่ตรงกับ "<b>${esc(o.q)}</b>"` : ''}</div></td></tr>`;
+    $('#flDtChips', host).innerHTML = DT_FILTERS.filter(([k]) => k === 'all' || counts[k] || o.filter === k)
+      .map(([k, t]) => `<button type="button" class="sr-dt-chip ${o.filter === k ? 'on' : ''}" data-dt-f="${k}">${t} <b>${counts[k] || 0}</b></button>`).join('');
+    $('#flDtInfo', host).textContent = list.length ? `แสดง ${o.page * size + 1}–${Math.min(list.length, o.page * size + size)} จาก ${list.length} รายการ${list.length !== all.length ? ` (กรองจากทั้งหมด ${all.length})` : ''}` : `0 จาก ${all.length} รายการ`;
+    const pg = []; const add = (p, t, dis, on) => pg.push(`<button type="button" data-dt-p="${p}" ${dis ? 'disabled' : ''} class="${on ? 'on' : ''}">${t}</button>`);
+    add(o.page - 1, '<i class="fa-solid fa-chevron-left"></i>', o.page === 0);
+    const win = new Set([0, pages - 1, o.page - 1, o.page, o.page + 1].filter((p) => p >= 0 && p < pages));
+    let last = -1; [...win].sort((a, b) => a - b).forEach((p) => { if (p - last > 1) pg.push('<span>…</span>'); add(p, p + 1, false, p === o.page); last = p; });
+    add(o.page + 1, '<i class="fa-solid fa-chevron-right"></i>', o.page >= pages - 1);
+    $('#flDtPager', host).innerHTML = pages > 1 ? pg.join('') : '';
+    $$('th[data-dt-sort]', host).forEach((th) => { th.classList.toggle('sorted', th.dataset.dtSort === o.sort); th.dataset.dir = o.dir > 0 ? 'asc' : 'desc'; });
+    const clr = $('#flDtClr', host); if (clr) clr.hidden = !o.q;
+    // การเลือกการเบิก (select) ในแถวที่วาดใหม่
+    $$('select[data-fl-claim]', host).forEach((sel) => {
+      sel.onchange = async () => {
+        const it = R.issued.find((x) => x.id === Number(sel.dataset.flClaim)); if (!it) return;
+        try { await setFreeClaim(it, sel.value); } catch (er) { fail(er); }
+        renderFlow($('#srBody'));
+      };
+    });
+    if (!host.__dtBound) {
+      host.__dtBound = true;
+      let tm = 0;
+      host.addEventListener('input', (e) => {
+        if (e.target.id !== 'flDtQ') return;
+        clearTimeout(tm); tm = setTimeout(() => { o.q = e.target.value; o.page = 0; dtRender(); }, 180);
+      });
+      host.addEventListener('keydown', (e) => { if (e.target.id === 'flDtQ' && e.key === 'Escape') { e.target.value = ''; o.q = ''; o.page = 0; dtRender(); } });
+      host.addEventListener('change', (e) => { if (e.target.id === 'flDtSize') { o.size = Number(e.target.value) || 0; o.page = 0; try { localStorage.setItem('slts_sr_dt_size', String(o.size)); } catch (_) {} dtRender(); } });
+      host.addEventListener('click', (e) => {
+        const f = e.target.closest('[data-dt-f]'); if (f) { o.filter = f.dataset.dtF; o.page = 0; dtRender(); return; }
+        const p = e.target.closest('[data-dt-p]'); if (p && !p.disabled) { o.page = Number(p.dataset.dtP); dtRender(); host.scrollIntoView({ block: 'start', behavior: 'smooth' }); return; }
+        const th = e.target.closest('th[data-dt-sort]'); if (th) { const k = th.dataset.dtSort; if (o.sort === k) o.dir = -o.dir; else { o.sort = k; o.dir = 1; } dtRender(); return; }
+        if (e.target.closest('#flDtClr')) { o.q = ''; o.page = 0; const i = $('#flDtQ', host); if (i) { i.value = ''; i.focus(); } dtRender(); }
+      });
+    }
+  }
+  /** คีย์เรียงเลขคดี: ปี → อักษร → เลข */
+  const caseKeyLite = (v) => { const t = L.toArabicDigits(String(v || '')); const m = t.match(/([^\d]*)(\d+)\/(\d+)/); return m ? `${m[3]}|${m[1].replace(/[\sE.]/gi, '')}|${m[2].padStart(7, '0')}` : t; };
+  try { const z = Number(localStorage.getItem('slts_sr_dt_size')); if (z || z === 0 && localStorage.getItem('slts_sr_dt_size') === '0') FL.dt.size = z; } catch (_) {}
 
   async function setZone(zoneKey, anchorIso, presetId) {
     const r = await api('sr_zone_set', { preset_id: presetId || (activePreset() && activePreset().id), zone_key: zoneKey, anchor: anchorIso });
@@ -1601,6 +1878,7 @@
     return {
       caseNumber: caseNoOf(it), courtType: u.assignedCourt || u['ศาลที่สังกัด'] || '', province: issuedProvince(it),
       district: it.district || '', subdistrict: it.subdistrict || '', locationType: 'หมายบ้าน', locationText: issuedLocText(it),
+      issuedId: it.id, // v2.10: ผูกรายการในตารางประวัติกับหมายนี้
     };
   }
   async function saveNoPhoto(it, reason, dateIso) {
@@ -1809,7 +2087,7 @@
         if (a.dataset.flAttach) { if (await attachPhoto(R.issued.find((x) => x.id === Number(a.dataset.flAttach)))) { await loadIssued().catch(() => {}); renderFlow(body); } return; }
         if (a.dataset.flSync) {
           const [pid, iid] = a.dataset.flSync.split('|');
-          const p = sheetRows().map(photoFromRow).find((x) => x && x.id === pid);
+          const p = allPhotos().find((x) => x && x.id === pid);
           if (await syncPhotoPlace(p, R.issued.find((x) => x.id === Number(iid)))) renderFlow(body);
           return;
         }
@@ -1839,6 +2117,7 @@
         if (act === 'zip') return zipPhotos(D.uploads, `ภาพส่งหมาย_${D.zone.label}_${D.win.startIso}`);
         if (act === 'import') { FL.periodKey = ''; FL.viewZone = ''; await importExcelFlow(); return; }
         if (act === 'wordall') return bulkWord(D.reported.map((it) => it.id));
+        if (act === 'receipts') return importReceiptsFlow(D.issued);
         if (act === 'memo') { R.sub = 'memos'; return renderSub(); }
         if (act === 'legacy') { openLegacyRouteBatch(); }
       } catch (er) { done(); fail(er); }
@@ -2757,7 +3036,7 @@
     const me = myUser(); const from = roundStart();
     const to = UP.range === 'custom' && UP.to ? new Date(UP.to + 'T23:59:59').getTime() : Infinity;
     const seen = new Set();
-    return sheetRows().map(photoFromRow).filter(Boolean)
+    return allPhotos()
       .filter((p) => (!me || p.uploader === me) && p.time >= from && p.time <= to)
       .filter((p) => (seen.has(p.id) ? false : seen.add(p.id)))
       .sort((a, b) => b.time - a.time);
@@ -2898,7 +3177,7 @@
             const photo = typeof window.getNewlyUploadedPhotoForStop === 'function' ? window.getNewlyUploadedPhotoForStop(stop) : null;
             let id = ''; const url = (photo && photo.url) || '';
             const m = url.match(/id=([a-zA-Z0-9_-]+)/) || url.match(/\/d\/([a-zA-Z0-9_-]+)/) || url.match(/[?&]f=(db-[^&]+)/); if (m) id = decodeURIComponent(m[1]);
-            const p = id ? (sheetRows().map(photoFromRow).find((x) => x && x.id === id) || { id, caseNo: stop.caseNumber, loc: stop.locationText || '' })
+            const p = id ? (allPhotos().find((x) => x && x.id === id) || { id, caseNo: stop.caseNumber, loc: stop.locationText || '' })
               : { id: '', caseNo: stop.caseNumber, loc: stop.locationText || '' };
             reportFromPhoto(p);
           };
@@ -2935,6 +3214,8 @@
   // ข้อมูลเปลี่ยนจริงจึงโหลดใหม่และวาดเฉพาะส่วนที่แสดงอยู่
   // ------------------------------------------------------------------
   const LIVE = { busy: false, pending: false, last: 0 };
+  // ตารางประวัติส่งหมาย (PC) — ภาพจากมือถือขึ้นในตารางเองเช่นกัน (loadGoogleSheetData วาดตารางใหม่ให้)
+  const tableVisible = () => { const p = document.getElementById('tabContentTable'); return Boolean(p && !p.classList.contains('hidden') && isPc()); };
   const reportVisible = () => { const p = document.getElementById('tabContentReport'); return Boolean(p && !p.classList.contains('hidden') && p.dataset.ready); };
   const photoIdSet = () => new Set(sheetRows().map((r) => String(r._id || '') + '|' + String(r['Drive File ID'] || '')));
   function userBusy() {
@@ -2954,7 +3235,7 @@
   }
   async function liveCheck(force) {
     if (LIVE.busy || !currentUser() || typeof window.loadGoogleSheetData !== 'function') return;
-    if (!force && (!reportVisible() || document.hidden || !navigator.onLine)) return;
+    if (!force && ((!reportVisible() && !tableVisible()) || document.hidden || !navigator.onLine)) return;
     LIVE.busy = true;
     try {
       const before = photoIdSet();
@@ -2969,12 +3250,17 @@
       if (R.sub === 'flow' || R.sub === 'issued') await loadIssued().catch(() => {});
       redrawReportView();
       refreshUploadsCard();
-      if (added && before.size && reportVisible()) toast('info', `มีภาพส่งหมายใหม่จากแอปมือถือ ${added} รายการ — อัปเดตรายการแล้ว`);
+      if (added && before.size && (reportVisible() || tableVisible())) toast('info', `มีภาพส่งหมายใหม่จากแอปมือถือ ${added} รายการ — อัปเดตรายการแล้ว`);
     } catch (_) { /* ตรวจรอบหน้า */ } finally { LIVE.busy = false; }
   }
   function startLiveSync() {
+    const sw = window.switchTab;
+    if (typeof sw === 'function' && !sw.__srLive) {
+      const w = function (t) { const r = sw.apply(this, arguments); if (t === 'table') setTimeout(() => liveCheck(false), 400); return r; };
+      w.__srLive = true; Object.keys(sw).forEach((k) => { w[k] = sw[k]; }); window.switchTab = w;
+    }
     setInterval(() => { if (LIVE.pending && !userBusy()) redrawReportView(); liveCheck(false); }, 15000);
-    const kick = () => { if (reportVisible() && Date.now() - LIVE.last > 3000) liveCheck(false); };
+    const kick = () => { if ((reportVisible() || tableVisible()) && Date.now() - LIVE.last > 3000) liveCheck(false); };
     document.addEventListener('visibilitychange', () => { if (!document.hidden) kick(); });
     window.addEventListener('focus', kick);
     window.addEventListener('online', kick);
@@ -2983,5 +3269,5 @@
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => { init(); startLiveSync(); }); else { init(); startLiveSync(); }
   // ให้ทดสอบ/เรียกจากที่อื่นได้
-  window.SltsReportUI = { open: () => window.switchTab('report'), openSub: (sub) => { R.sub = sub; window.switchTab('report'); }, openFlow: () => { R.sub = 'flow'; window.switchTab('report'); }, openData: () => { if (R.sub === 'flow') R.sub = 'issued'; window.switchTab('report'); }, FL, openReportForm, refreshUploadsCard, openPdf, htmlToPdfBlob, accRowsOf, R };
+  window.SltsReportUI = { open: () => window.switchTab('report'), openSub: (sub) => { R.sub = sub; window.switchTab('report'); }, openFlow: () => { R.sub = 'flow'; window.switchTab('report'); }, openData: () => { if (R.sub === 'flow') R.sub = 'issued'; window.switchTab('report'); }, FL, openReportForm, refreshUploadsCard, openPdf, htmlToPdfBlob, accRowsOf, R, photosForIssued };
 })();

@@ -343,3 +343,46 @@ html.pc-sidebar #srTabs { display: none; } /* เมนูย่อยอยู�
 .sr-prefix { display: inline-flex; align-items: center; justify-content: center; min-width: 26px; height: 34px; padding: 0 6px; border: 1px solid var(--c-line); border-right: 0; border-radius: 6px 0 0 6px; background: #f1f5f9; font-weight: 700; color: var(--c-primary); margin-right: -10px; }
 .sr-rcpt .sr-prefix + .sr-input { border-top-left-radius: 0; border-bottom-left-radius: 0; }
 .sr-field.sr-rcpt .sr-input { width: 130px; flex: 0 0 auto; }
+
+/* v2.10: ตารางสร้างแบบรายงานหมาย แบบ DataTables */
+.sr-dt { margin-top: 10px; }
+.sr-dt-bar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.sr-dt-search { flex: 1 1 420px; display: flex; align-items: center; gap: 8px; border: 1.5px solid #cbd5e1; border-radius: 12px; padding: 0 10px; background: #fff; transition: border-color .15s, box-shadow .15s; }
+.sr-dt-search:focus-within { border-color: var(--c-primary, #1e40af); box-shadow: 0 0 0 3px rgba(30, 64, 175, .12); }
+.sr-dt-search i { color: #64748b; }
+.sr-dt-search input { flex: 1; border: 0; outline: 0; padding: 10px 0; font-size: 14.5px; background: transparent; min-width: 0; }
+.sr-dt-search input::-webkit-search-cancel-button { display: none; }
+.sr-dt-search button { border: 0; background: #f1f5f9; color: #475569; width: 26px; height: 26px; border-radius: 50%; cursor: pointer; }
+.sr-dt-size { font-size: 13px; color: #475569; display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+.sr-dt-size select { width: auto; padding: 6px 8px; }
+.sr-dt-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 8px; }
+.sr-dt-chip { border: 1px solid #cbd5e1; background: #fff; color: #334155; border-radius: 999px; padding: 4px 11px; font-size: 12.5px; cursor: pointer; }
+.sr-dt-chip b { margin-left: 3px; color: #1e40af; }
+.sr-dt-chip.on { background: #1e40af; border-color: #1e40af; color: #fff; }
+.sr-dt-chip.on b { color: #fff; }
+.sr-dt-wrap { overflow-x: auto; border: 1px solid var(--c-line, #e2e8f0); border-radius: 10px; }
+.sr-dt-table th { position: static; }
+.sr-dt-table th[data-dt-sort] { cursor: pointer; user-select: none; }
+.sr-dt-table th[data-dt-sort]::after { content: '\21C5'; margin-left: 4px; color: #94a3b8; font-size: 11px; }
+.sr-dt-table th.sorted[data-dir="asc"]::after { content: '\25B2'; color: #1e40af; }
+.sr-dt-table th.sorted[data-dir="desc"]::after { content: '\25BC'; color: #1e40af; }
+.sr-dt-table mark { background: #fde68a; color: inherit; padding: 0 1px; border-radius: 3px; }
+.sr-dt-foot { display: flex; align-items: center; gap: 10px; margin-top: 8px; flex-wrap: wrap; }
+.sr-dt-foot .grow { flex: 1; }
+.sr-dt-pager { display: flex; gap: 4px; align-items: center; }
+.sr-dt-pager button { min-width: 34px; height: 32px; border: 1px solid #cbd5e1; background: #fff; border-radius: 8px; cursor: pointer; font-size: 13px; color: #334155; }
+.sr-dt-pager button.on { background: #1e40af; color: #fff; border-color: #1e40af; font-weight: 700; }
+.sr-dt-pager button:disabled { opacity: .4; cursor: default; }
+.sr-imp-list { max-height: 260px; overflow: auto; margin: 6px 0; border: 1px solid #e2e8f0; border-radius: 8px; }
+.sr-imp-list .sr-table { font-size: 12.5px; }
+/* v2.10: ตรวจข้อมูลใบเสร็จที่อ่านจากไฟล์ */
+.rc-table-wrap { max-height: 62vh; overflow: auto; border: 1px solid #e2e8f0; border-radius: 10px; text-align: left; }
+.rc-table td { vertical-align: top; }
+.rc-table tr.rc-warn td { background: #fffbeb; }
+.rc-thumb img { width: 300px; max-width: 30vw; border: 1px solid #e2e8f0; border-radius: 6px; cursor: zoom-in; display: block; }
+.rc-in { display: flex; gap: 6px; margin-top: 6px; }
+.rc-in label, .rc-date { display: flex; flex-direction: column; font-size: 12px; color: #475569; gap: 2px; }
+.rc-in input { width: 110px; }
+.rc-case { font-weight: 700; font-size: 14px; margin-bottom: 6px; }
+.rc-match { max-width: 330px; }
+.rc-st { margin-top: 6px; display: flex; flex-wrap: wrap; gap: 4px; }

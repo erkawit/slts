@@ -35,6 +35,7 @@ const STATIC_ASSETS = [
   'js/slts-lifecycle.js',
   'js/slts-ios.js',
   'js/report-logic.js',
+  'js/report-receipt.js',
   'js/report-docx.js',
   'js/report-xlsx.js',
   'js/report-exports.js',

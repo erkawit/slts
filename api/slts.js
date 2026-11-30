@@ -132,6 +132,7 @@ function summonsRowToSheet(r) {
     'ผู้บันทึก': str(r.uploader),
     'จังหวัด': str(r.province),
     'ไม่มีภาพ (เหตุผล)': str(r.no_photo_reason),
+    'รหัสหมาย (บัญชีจ่ายหมาย)': r.issued_id === null || r.issued_id === undefined ? '' : String(r.issued_id),
   };
 }
 
@@ -650,6 +651,25 @@ async function trashIfUnused(fileId, exceptId) {
   return drive.trashFile(f);
 }
 
+/** รหัสหมายในบัญชีจ่ายหมาย (sr_issued.id) จาก issuedId หรือ stopId "issued_<id>" — ค่าลบ = "ไม่ใช่ของหมายนั้น" */
+function issuedIdOf(data) {
+  const raw = data.issuedId !== undefined && data.issuedId !== null && data.issuedId !== '' ? String(data.issuedId)
+    : (String(data.stopId || '').match(/^issued_(\d+)$/) || [])[1] || '';
+  const n = parseInt(raw, 10);
+  return Number.isFinite(n) && n !== 0 ? n : null;
+}
+
+/** v2.10: ผูก/ยกเลิกการผูกภาพกับหมายในบัญชีจ่ายหมาย */
+actions.link_issued = async (data, ctx) => {
+  const me = requireUser(ctx);
+  const target = await findTargetRow({ recordId: data.recordId, fileId: data.fileId });
+  if (!target) return { status: 'error', message: 'ไม่พบรายการภาพนี้บนเซิร์ฟเวอร์' };
+  if (!canEdit(me, target)) return { status: 'error', message: `แก้ไขได้เฉพาะผู้บันทึก @${target.uploader} หรือผู้ดูแลระบบ` };
+  const id = issuedIdOf(data);
+  await db.query('UPDATE summons SET issued_id = $1, updated_at = NOW() WHERE id = $2', [id, target.id]);
+  return { status: 'success', recordId: String(target.id), issuedId: id };
+};
+
 function canEdit(user, row) {
   return user.role === 'admin' || !row.uploader || lower(row.uploader) === user.username;
 }
@@ -715,6 +735,7 @@ actions.upload_image = async (data, ctx) => {
     file_name: str(data.fileName),
     // ไม่มีภาพถ่าย (เช่น ผู้รับเซ็นรับหมายเอง) — ใช้ได้เฉพาะเมื่อไม่ได้แนบภาพ
     no_photo_reason: (!data.imageBase64 && data.noPhoto) ? (str(data.noPhotoReason).trim() || 'ผู้รับเซ็นรับหมายเอง (ไม่มีภาพถ่าย)').slice(0, 200) : '',
+    issued_id: issuedIdOf(data),
   };
 
   let row;
@@ -728,22 +749,23 @@ actions.upload_image = async (data, ctx) => {
         file_name = $11, drive_url = COALESCE(NULLIF($12,''), drive_url), drive_file_id = COALESCE(NULLIF($13,''), drive_file_id),
         province = COALESCE(NULLIF($14,''), province), uploader = COALESCE(uploader, $15),
         client_upload_id = COALESCE(client_upload_id, $16),
-        no_photo_reason = CASE WHEN $13 <> '' THEN '' WHEN $18 <> '' THEN $18 ELSE no_photo_reason END, updated_at = NOW()
+        no_photo_reason = CASE WHEN $13 <> '' THEN '' WHEN $18 <> '' THEN $18 ELSE no_photo_reason END,
+        issued_id = COALESCE($19, issued_id), updated_at = NOW()
       WHERE id = $17 RETURNING *`,
       [values.recorded_at_text, values.recorded_at, values.court_type, values.district, values.subdistrict, values.location_type,
         values.location_text, values.lat, values.lng, values.heading, values.file_name, fileUrl, fileId, values.province,
-        uploader, clientId, target.id, values.no_photo_reason]);
+        uploader, clientId, target.id, values.no_photo_reason, values.issued_id]);
     row = rows[0];
     if (fileId && oldFileId && oldFileId !== fileId && data.overwrite) await trashIfUnused(oldFileId, target.id);
   } else {
     try {
       const { rows } = await db.query(`INSERT INTO summons
         (client_upload_id, recorded_at_text, recorded_at, case_number, court_type, province, district, subdistrict, location_type,
-         location_text, lat, lng, heading, file_name, drive_url, drive_file_id, uploader, no_photo_reason)
-        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18) RETURNING *`,
+         location_text, lat, lng, heading, file_name, drive_url, drive_file_id, uploader, no_photo_reason, issued_id)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19) RETURNING *`,
         [clientId, values.recorded_at_text, values.recorded_at, values.case_number, values.court_type, values.province, values.district,
           values.subdistrict, values.location_type, values.location_text, values.lat, values.lng, values.heading, values.file_name,
-          fileUrl, fileId, uploader, values.no_photo_reason]);
+          fileUrl, fileId, uploader, values.no_photo_reason, values.issued_id]);
       row = rows[0];
     } catch (e) {
       if (e.code === '23505' && clientId) { // อีกคำขอที่ส่งพร้อมกันบันทึกไปก่อนแล้ว
@@ -790,11 +812,14 @@ actions.edit_record = async (data, ctx) => {
         drive_url = CASE WHEN $11 <> '' AND $12 <> '' THEN $11 ELSE drive_url END,
         drive_file_id = CASE WHEN $11 <> '' AND $12 <> '' THEN $12 ELSE drive_file_id END,
         no_photo_reason = CASE WHEN $11 <> '' AND $12 <> '' THEN '' ELSE no_photo_reason END,
+        issued_id = CASE WHEN $15::bigint IS NOT NULL THEN $15::bigint
+                         WHEN NULLIF($1,'') IS NOT NULL AND regexp_replace($1, '\\s+', '', 'g') <> regexp_replace(case_number, '\\s+', '', 'g') THEN NULL
+                         ELSE issued_id END,
         updated_at = NOW()
       WHERE id = $14 RETURNING *`,
       [str(data.caseNumber), str(data.courtType), str(data.district), str(data.subdistrict), str(data.locationType), str(data.locationText),
         num(data.lat), num(data.lng), data.heading === undefined ? null : str(data.heading), str(data.province),
-        fileUrl, fileId, str(data.fileName), target.id]);
+        fileUrl, fileId, str(data.fileName), target.id, issuedIdOf(data)]);
     await logActivity(me.username, me.role, 'RECORD_EDITED', `แก้ไขคดี ${rows[0].case_number} (#${target.id})`);
     return { status: 'success', message: `แก้ไขข้อมูลเลขคดี ${rows[0].case_number} เรียบร้อยแล้ว`, targetRowIndex: data.rowIndex || null,
       recordId: String(target.id), fileUrl: rows[0].drive_url, fileId: rows[0].drive_file_id };
