@@ -5,6 +5,66 @@
  */
 
 class WatermarkEngine {
+  /* v2.10.15: ตั้งค่าลายน้ำ (เมนู 3 ขีด → ตั้งค่าลายน้ำ) — เก็บในเครื่อง */
+  static get SETTINGS_KEY() { return 'slts_wm_settings'; }
+  static get DEFAULTS() { return { font: 'sarabun', text: 1.15, map: 1.25, compass: 1.3 }; }
+  static get FONTS() {
+    return {
+      sarabun: { label: 'Sarabun (ค่าเริ่มต้น)', css: "'Sarabun', 'Prompt', sans-serif" },
+      kanit: { label: 'Kanit (หนา อ่านง่าย)', css: "'Kanit', 'Sarabun', sans-serif", gf: 'Kanit:wght@400;600;700' },
+      prompt: { label: 'Prompt', css: "'Prompt', 'Sarabun', sans-serif", gf: 'Prompt:wght@400;600;700' },
+      noto: { label: 'Noto Serif Thai (มีหัว)', css: "'Noto Serif Thai', 'Sarabun', serif" },
+      system: { label: 'แบบอักษรของเครื่อง', css: "system-ui, -apple-system, 'Sarabun', sans-serif" },
+    };
+  }
+  static getSettings() {
+    let s = {};
+    try { s = JSON.parse(localStorage.getItem(this.SETTINGS_KEY) || '{}') || {}; } catch (_) { s = {}; }
+    const d = this.DEFAULTS;
+    const num = (v, def, lo, hi) => { const n = Number(v); return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : def; };
+    return {
+      font: this.FONTS[s.font] ? s.font : d.font,
+      text: num(s.text, d.text, 0.8, 1.8),
+      map: num(s.map, d.map, 0.8, 1.8),
+      compass: num(s.compass, d.compass, 0.8, 2),
+    };
+  }
+  static saveSettings(next) {
+    const s = Object.assign(this.getSettings(), next || {});
+    try { localStorage.setItem(this.SETTINGS_KEY, JSON.stringify(s)); } catch (_) {}
+    this.ensureFont(s.font);
+    if (typeof window.sltsApplyWatermarkSettings === 'function') window.sltsApplyWatermarkSettings(s);
+    return s;
+  }
+  static resetSettings() {
+    try { localStorage.removeItem(this.SETTINGS_KEY); } catch (_) {}
+    const s = this.getSettings();
+    if (typeof window.sltsApplyWatermarkSettings === 'function') window.sltsApplyWatermarkSettings(s);
+    return s;
+  }
+  static fontCss(key) { const f = this.FONTS[key || this.getSettings().font] || this.FONTS.sarabun; return f.css; }
+  /** โหลดฟอนต์ (Google Fonts) ที่เลือก — รอไม่เกิน 1.5 วินาที ออฟไลน์ใช้ฟอนต์สำรอง */
+  static async ensureFont(key) {
+    const f = this.FONTS[key] || this.FONTS.sarabun;
+    try {
+      if (f.gf && !document.querySelector(`link[data-wm-font="${key}"]`)) {
+        const l = document.createElement('link');
+        l.rel = 'stylesheet'; l.dataset.wmFont = key;
+        l.href = `https://fonts.googleapis.com/css2?family=${f.gf}&display=swap`;
+        document.head.appendChild(l);
+      }
+      if (document.fonts && document.fonts.load) {
+        const fam = f.css.split(',')[0].trim();
+        if (/^'/.test(fam)) {
+          await Promise.race([
+            Promise.all([document.fonts.load(`700 24px ${fam}`, 'กขค'), document.fonts.load(`600 24px ${fam}`, 'กขค')]),
+            new Promise((r) => setTimeout(r, 1500)),
+          ]);
+        }
+      }
+    } catch (_) {}
+  }
+
   /**
    * ตรวจสอบแนวการถ่ายภาพ (Portrait / Landscape)
    */
@@ -173,8 +233,11 @@ class WatermarkEngine {
     // 4. คำนวณ Scale Factor เพื่อให้ Element ขยายสมส่วน
     const scale = isPortrait ? (width / 1000) : (height / 1000);
 
+    const wm = this.getSettings();
+    await this.ensureFont(wm.font);
+
     // 5. [มุมซ้ายบน (Top-Left)]: เข็มทิศ (Compass Overlay) ตามตัวอย่างภาพที่ 1 และข้อ 4
-    const compassRadius = 55 * scale;
+    const compassRadius = 55 * scale * wm.compass;
     const compassX = (28 * scale) + compassRadius;
     const compassY = (28 * scale) + compassRadius;
     if (window.compassManager) {
@@ -182,16 +245,17 @@ class WatermarkEngine {
     }
 
     // 6. [มุมซ้ายล่าง (Bottom-Left)]: ภาพแผนที่พิกัดปัจจุบัน (Map View Card) ตามตัวอย่างภาพที่ 1 และข้อ 4
-    const mapWidth = 220 * scale;
-    const mapHeight = 160 * scale;
-    const mapX = 28 * scale;
-    const mapY = height - mapHeight - (28 * scale);
+    // v2.10.15: ชิดมุมซ้ายล่างของภาพ ไม่มีขอบมน/เส้นขอบขาว
+    const mapWidth = Math.round(220 * scale * wm.map);
+    const mapHeight = Math.round(160 * scale * wm.map);
+    const mapX = 0;
+    const mapY = height - mapHeight;
     if (window.mapSnapshotManager && data.lat && data.lng) {
-      await window.mapSnapshotManager.drawMapOverlay(ctx, mapX, mapY, mapWidth, mapHeight, data.lat, data.lng);
+      await window.mapSnapshotManager.drawMapOverlay(ctx, mapX, mapY, mapWidth, mapHeight, data.lat, data.lng, { flat: true });
     }
 
     // 7. [มุมขวาล่าง (Bottom-Right)]: กล่องข้อมูลสีดำสนิทพร้อมไอคอน ชิดขวาล่าง ตามตัวอย่างภาพที่ 1 และข้อ 4
-    await this.drawInfoBadge(ctx, width, height, scale, data);
+    await this.drawInfoBadge(ctx, width, height, scale, data, { mapWidth: (data.lat && data.lng) ? mapWidth : 0, wm });
 
     // แปลงผลลัพธ์เป็น Data URL และ Blob (คุณภาพ 0.88 คมชัดสูงและประมวลผลเร็ว)
     const dataUrl = canvas.toDataURL('image/jpeg', 0.88);
@@ -204,10 +268,13 @@ class WatermarkEngine {
   /**
    * วาดกล่องข้อความมุมขวาล่าง (สีดำสนิท + ขอบขาวมน + ไอคอนและข้อความชิดซ้ายในกล่อง พร้อมระบบตัดคำอัตโนมัติป้องกันทับแผนที่)
    */
-  static async drawInfoBadge(ctx, canvasWidth, canvasHeight, scale, data) {
+  static async drawInfoBadge(ctx, canvasWidth, canvasHeight, scale, data, layout) {
+    layout = layout || {};
+    const wm = layout.wm || this.getSettings();
+    const FF = this.fontCss(wm.font);
     const padding = 18 * scale;
-    let fontSize = Math.round(23 * scale);
-    let fontTitleSize = Math.round(25 * scale);
+    let fontSize = Math.round(23 * scale * wm.text);
+    let fontTitleSize = Math.round(25 * scale * wm.text);
     let lineHeight = fontSize * 1.5;
 
     ctx.save();
@@ -235,8 +302,10 @@ class WatermarkEngine {
 
     // คำนวณระยะขอบเพื่อป้องกันไม่ให้กล่องข้อมูลขวาล่างซ้อนทับแผนที่ซ้ายล่างเด็ดขาด
     // Map overlay อยู่ที่ mapX = 28 * scale กว้าง 220 * scale -> ขอบขวาแผนที่ = 248 * scale
-    const mapRightEdge = (28 * scale) + (220 * scale) + (24 * scale);
-    const maxAllowedBoxWidth = canvasWidth - mapRightEdge - (28 * scale);
+    // v2.10.15: แผนที่ชิดมุมซ้ายล่าง (x = 0) → กล่องข้อมูลชิดมุมขวาล่าง กว้างได้ถึงขอบแผนที่
+    const mapW = layout.mapWidth !== undefined ? layout.mapWidth : Math.round(220 * scale * wm.map);
+    const mapRightEdge = mapW + (16 * scale);
+    const maxAllowedBoxWidth = canvasWidth - mapRightEdge;
     const maxContentWidth = maxAllowedBoxWidth - (padding * 2.2);
 
     // ฟังก์ชันตัดแบ่งข้อความที่ตั้งยาวเป็น 2 บรรทัดอัตโนมัติ
@@ -295,7 +364,7 @@ class WatermarkEngine {
       return [ `🏠  ${p1.trim()}`, `     ${p2.trim()}` ];
     };
 
-    let locFont = `600 ${fontSize}px 'Sarabun', 'Prompt', sans-serif`;
+    let locFont = `600 ${fontSize}px ${FF}`;
     let locLines = formatLocationLines(locationStr, locFont, maxContentWidth);
 
     // ตรวจสอบว่าหลังจากแบ่งบรรทัดแล้ว ขนาดตัวอักษรยังกว้างเกินหรือไม่ หากเกินให้ลดขนาดลงเล็กน้อย
@@ -309,19 +378,19 @@ class WatermarkEngine {
       fontSize = Math.round(fontSize * 0.88);
       fontTitleSize = Math.round(fontTitleSize * 0.88);
       lineHeight = fontSize * 1.45;
-      locFont = `600 ${fontSize}px 'Sarabun', 'Prompt', sans-serif`;
+      locFont = `600 ${fontSize}px ${FF}`;
       locLines = formatLocationLines(locationStr, locFont, maxContentWidth);
     }
 
     const lines = [
-      { text: `📅  ${dateStr}`, font: `bold ${fontSize}px 'Sarabun', 'Prompt', sans-serif`, color: '#ffffff' },
-      { text: `📍  ${coordWithHeadingStr}`, font: `bold ${fontSize}px 'Sarabun', 'Prompt', sans-serif`, color: '#ffffff' },
+      { text: `📅  ${dateStr}`, font: `bold ${fontSize}px ${FF}`, color: '#ffffff' },
+      { text: `📍  ${coordWithHeadingStr}`, font: `bold ${fontSize}px ${FF}`, color: '#ffffff' },
       ...locLines.map(l => ({ text: l, font: locFont, color: '#ffffff' })),
-      { text: `⚖️  ${caseStr}`, font: `bold ${fontTitleSize}px 'Sarabun', 'Prompt', sans-serif`, color: '#ffffff' }
+      { text: `⚖️  ${caseStr}`, font: `bold ${fontTitleSize}px ${FF}`, color: '#ffffff' }
     ];
     // v2.10.5: ผู้รับหมาย (คดีเดียวมีหลายผู้รับ — ระบุว่าภาพนี้เป็นของผู้รับคนไหน)
     if (data.recipient) {
-      const rf = `600 ${fontSize}px 'Sarabun', 'Prompt', sans-serif`;
+      const rf = `600 ${fontSize}px ${FF}`;
       ctx.font = rf;
       let rt = String(data.recipient).replace(/\s+/g, ' ').trim();
       const fit = (t) => ctx.measureText(`👤  ${t}`).width <= maxContentWidth;
@@ -341,30 +410,12 @@ class WatermarkEngine {
     const boxWidth = Math.min(maxTextWidth + (padding * 2.2), maxAllowedBoxWidth);
     const boxHeight = (lines.length * lineHeight) + (padding * 1.4);
     // วางที่มุมขวาล่าง (Bottom-Right)
-    const boxX = Math.max(canvasWidth - boxWidth - (28 * scale), mapRightEdge);
-    const boxY = canvasHeight - boxHeight - (28 * scale);
+    const boxX = Math.max(canvasWidth - boxWidth, mapRightEdge);
+    const boxY = canvasHeight - boxHeight;
 
-    // วาดพื้นหลังกล่องดำสนิท (Solid Black) ขอบมนสวยงาม
-    const radius = 16 * scale;
-    ctx.beginPath();
-    ctx.moveTo(boxX + radius, boxY);
-    ctx.lineTo(boxX + boxWidth - radius, boxY);
-    ctx.quadraticCurveTo(boxX + boxWidth, boxY, boxX + boxWidth, boxY + radius);
-    ctx.lineTo(boxX + boxWidth, boxY + boxHeight - radius);
-    ctx.quadraticCurveTo(boxX + boxWidth, boxY + boxHeight, boxX + boxWidth - radius, boxY + boxHeight);
-    ctx.lineTo(boxX + radius, boxY + boxHeight);
-    ctx.quadraticCurveTo(boxX, boxY + boxHeight, boxX, boxY + boxHeight - radius);
-    ctx.lineTo(boxX, boxY + radius);
-    ctx.quadraticCurveTo(boxX, boxY, boxX + radius, boxY);
-    ctx.closePath();
-
+    // v2.10.15: พื้นหลังดำสนิท สี่เหลี่ยมชิดมุมขวาล่างของภาพ (ไม่มีขอบมน/เส้นขอบขาว)
     ctx.fillStyle = '#000000';
-    ctx.fill();
-
-    // กรอบขอบสีขาวคมชัด
-    ctx.lineWidth = 2 * scale;
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.75)';
-    ctx.stroke();
+    ctx.fillRect(boxX, boxY, canvasWidth - boxX, boxHeight);
 
     // วาดข้อความสีขาว จัดชิดซ้าย (Left-Aligned) ตามตัวอย่าง Image 2
     const textLeftX = boxX + padding;
@@ -379,6 +430,29 @@ class WatermarkEngine {
     });
 
     ctx.restore();
+  }
+
+  /** v2.10.15: ภาพตัวอย่างลายน้ำในหน้าตั้งค่า (แนวนอน 4:3) */
+  static async renderPreview(canvas, wm, data) {
+    wm = Object.assign(this.getSettings(), wm || {});
+    const width = 1440, height = 1080, scale = height / 1000;
+    canvas.width = width; canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    const g = ctx.createLinearGradient(0, 0, width, height);
+    g.addColorStop(0, '#7dd3fc'); g.addColorStop(0.55, '#a3b18a'); g.addColorStop(1, '#57534e');
+    ctx.fillStyle = g; ctx.fillRect(0, 0, width, height);
+    await this.ensureFont(wm.font);
+    const r = 55 * scale * wm.compass;
+    if (window.compassManager) window.compassManager.drawCompass(ctx, 28 * scale + r, 28 * scale + r, r);
+    const mw = Math.round(220 * scale * wm.map), mh = Math.round(160 * scale * wm.map);
+    const lat = (data && data.lat) || 17.4144, lng = (data && data.lng) || 102.7882;
+    if (window.mapSnapshotManager) {
+      try { await window.mapSnapshotManager.drawMapOverlay(ctx, 0, height - mh, mw, mh, lat, lng, { flat: true }); } catch (_) {}
+    }
+    await this.drawInfoBadge(ctx, width, height, scale, Object.assign({
+      lat, lng, heading: 30, locationText: 'บ้านเลขที่ 158 ม.5 ต.สามพร้าว อ.เมืองอุดรธานี จ.อุดรธานี',
+      caseNumber: 'พ2199/2569', recipient: 'จำเลยที่ 1 นายตัวอย่าง ทดสอบ',
+    }, data || {}), { mapWidth: mw, wm });
   }
 
   /**

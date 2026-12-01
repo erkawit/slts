@@ -242,6 +242,8 @@
     } catch (_) { /* ลองใหม่รอบหน้า */ } finally {
       syncing = false; if (btn) btn.classList.remove('slts-rs-spin');
       updateSyncLine();
+      // v2.10.15: ปุ่มแผนที่ (หน้ากล้อง) แสดงจำนวนหมายตามรายการล่าสุด
+      if (typeof window.updateMobileRouteMapButtonBadge === 'function') { try { window.updateMobileRouteMapButtonBadge(); } catch (_) {} }
     }
   }
   function updateSyncLine() {

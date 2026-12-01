@@ -151,28 +151,33 @@ class MapSnapshotManager {
   /**
    * วาด Map Overlay ลงบน Canvas ของภาพถ่าย
    */
-  async drawMapOverlay(ctx, x, y, width = 160, height = 120, lat, lng) {
+  async drawMapOverlay(ctx, x, y, width = 160, height = 120, lat, lng, opts) {
     if (!lat || !lng) return;
 
     ctx.save();
-    // กรอบขอบมน
-    const radius = 8;
-    ctx.beginPath();
-    ctx.moveTo(x + radius, y);
-    ctx.lineTo(x + width - radius, y);
-    ctx.quadraticCurveTo(x + width, y, x + width, y + radius);
-    ctx.lineTo(x + width, y + height - radius);
-    ctx.quadraticCurveTo(x + width, y + height, x + width - radius, y + height);
-    ctx.lineTo(x + radius, y + height);
-    ctx.quadraticCurveTo(x, y + height, x, y + height - radius);
-    ctx.lineTo(x, y + radius);
-    ctx.quadraticCurveTo(x, y, x + radius, y);
-    ctx.closePath();
+    if (opts && opts.flat) {
+      // v2.10.15: ชิดมุมภาพ ไม่มีขอบมน/เส้นขอบขาว
+      ctx.beginPath(); ctx.rect(x, y, width, height); ctx.clip();
+    } else {
+      // กรอบขอบมน
+      const radius = 8;
+      ctx.beginPath();
+      ctx.moveTo(x + radius, y);
+      ctx.lineTo(x + width - radius, y);
+      ctx.quadraticCurveTo(x + width, y, x + width, y + radius);
+      ctx.lineTo(x + width, y + height - radius);
+      ctx.quadraticCurveTo(x + width, y + height, x + width - radius, y + height);
+      ctx.lineTo(x + radius, y + height);
+      ctx.quadraticCurveTo(x, y + height, x, y + height - radius);
+      ctx.lineTo(x, y + radius);
+      ctx.quadraticCurveTo(x, y, x + radius, y);
+      ctx.closePath();
 
-    ctx.lineWidth = 3;
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.9)';
-    ctx.stroke();
-    ctx.clip();
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.9)';
+      ctx.stroke();
+      ctx.clip();
+    }
 
     const mapCanvas = await this.getMapImage(lat, lng, width, height);
     ctx.drawImage(mapCanvas, x, y, width, height);

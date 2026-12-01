@@ -860,6 +860,7 @@
       { id: 'simple', icon: 'fa-eye', color: '#0ea5e9', title: UI.isSimple() ? 'ปิดมุมมองแบบง่าย' : 'เปิดมุมมองแบบง่าย', sub: 'ปุ่มใหญ่ ตัวอักษรอ่านง่าย' },
       ...(mobileLogic() ? [{ id: 'nophoto', icon: 'fa-signature', color: '#7c3aed', title: 'บันทึกหมายที่ไม่มีภาพถ่าย', sub: 'ผู้รับเซ็นรับหมายเอง / มารับที่ศาล' }] : []),
       { id: 'google', icon: 'fa-user-shield', color: '#dc2626', title: 'บัญชี Google', sub: (me() && me().googleEmail) ? me().googleEmail : 'เชื่อมเพื่อเข้าสู่ระบบด้วย Google' },
+      { id: 'wm', icon: 'fa-stamp', color: '#111827', title: 'ตั้งค่าลายน้ำ', sub: 'ขนาดตัวอักษร • แบบอักษร • แผนที่ย่อ • เข็มทิศ' },
       { id: 'lite', icon: 'fa-gauge-simple', color: '#0d9488', title: UI.isLite() ? 'ปิดโหมดประหยัดทรัพยากร' : 'เปิดโหมดประหยัดทรัพยากร', sub: UI.isLite() ? 'กำลังใช้: ลดเอฟเฟกต์/ความละเอียดพรีวิวกล้อง' : 'สำหรับมือถือสเปกต่ำ (เปิดอัตโนมัติเมื่อเครื่องแรมน้อย)' },
       { id: 'about', icon: 'fa-circle-info', color: '#64748b', title: `เวอร์ชัน ${SLTS.version}`, sub: 'ประวัติการอัปเดตระบบ' },
     ];
@@ -884,10 +885,56 @@
       case 'nophoto': return typeof window.showMobileNoPhotoForm === 'function' ? window.showMobileNoPhotoForm() : null;
       case 'google': return UI.linkGoogleAccount();
       case 'lite': UI.setLite(!UI.isLite(), true); return UI.toast(UI.isLite() ? 'เปิดโหมดประหยัดทรัพยากรแล้ว' : 'ปิดโหมดประหยัดทรัพยากรแล้ว');
+      case 'wm': return UI.openWatermarkSettings();
       case 'about': return UI.openAbout();
       case 'admin': return UI.openAdminCenter();
       default:
     }
+  };
+
+  /** v2.10.15: ตั้งค่าลายน้ำ (ใช้กับภาพที่ถ่ายใหม่และลายน้ำบนกล้องสด) */
+  UI.openWatermarkSettings = async function () {
+    const W = window.WatermarkEngine;
+    if (!W) return;
+    const cur = W.getSettings();
+    const pct = (v) => `${Math.round(v * 100)}%`;
+    const slider = (k, label, lo, hi, hint) => `<label>${label} ${hint ? `<small>${hint}</small>` : ''}<span class="row">
+      <input type="range" id="wm_${k}" min="${lo}" max="${hi}" step="0.05" value="${cur[k]}"><output id="wm_${k}_o">${pct(cur[k])}</output></span></label>`;
+    const fonts = Object.entries(W.FONTS).map(([k, f]) => `<option value="${k}" ${cur.font === k ? 'selected' : ''}>${esc(f.label)}</option>`).join('');
+    const read = (pop) => ({
+      font: pop.querySelector('#wm_font').value,
+      text: Number(pop.querySelector('#wm_text').value),
+      map: Number(pop.querySelector('#wm_map').value),
+      compass: Number(pop.querySelector('#wm_compass').value),
+    });
+    let timer = null;
+    const r = await Swal.fire({
+      title: 'ตั้งค่าลายน้ำ',
+      html: `<div class="slts-wmset">
+        <canvas id="wm_prev" aria-label="ตัวอย่างลายน้ำ"></canvas>
+        <label>แบบอักษร<select id="wm_font">${fonts}</select></label>
+        ${slider('text', 'ขนาดตัวอักษร (พิกัด/ข้อมูลหมาย)', 0.8, 1.8)}
+        ${slider('map', 'ขนาดแผนที่ย่อ (มุมซ้ายล่าง)', 0.8, 1.8)}
+        ${slider('compass', 'ขนาดเข็มทิศ (มุมซ้ายบน)', 0.8, 2)}
+        <small>ใช้กับภาพที่ถ่ายใหม่และลายน้ำบนหน้ากล้อง · ภาพที่ถ่ายไปแล้วไม่เปลี่ยน · แบบอักษรนอกจาก Sarabun ต้องต่อเน็ตครั้งแรก</small>
+      </div>`,
+      showCancelButton: true, showDenyButton: true,
+      confirmButtonText: 'บันทึก', denyButtonText: 'ค่าเริ่มต้น', cancelButtonText: 'ยกเลิก',
+      confirmButtonColor: '#2563eb', denyButtonColor: '#64748b', customClass: { popup: 'slts-sheet' },
+      didOpen: (pop) => {
+        const prev = pop.querySelector('#wm_prev');
+        const draw = () => { clearTimeout(timer); timer = setTimeout(() => W.renderPreview(prev, read(pop), (typeof state !== 'undefined' && state.lat) ? { lat: state.lat, lng: state.lng } : null), 60); };
+        ['text', 'map', 'compass'].forEach((k) => {
+          const el = pop.querySelector('#wm_' + k);
+          el.oninput = () => { pop.querySelector('#wm_' + k + '_o').textContent = pct(Number(el.value)); draw(); };
+        });
+        pop.querySelector('#wm_font').onchange = draw;
+        draw();
+      },
+      preConfirm: () => read(Swal.getPopup()),
+    });
+    if (r.isConfirmed) { W.saveSettings(r.value); UI.toast('บันทึกการตั้งค่าลายน้ำแล้ว'); }
+    else if (r.isDenied) { W.resetSettings(); UI.toast('คืนค่าเริ่มต้นลายน้ำแล้ว'); }
   };
 
   async function fetchVersionInfo() {

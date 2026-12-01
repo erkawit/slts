@@ -5117,8 +5117,9 @@ function repositionLandscapeHUD() {
 
   if (isHardwareLandscape) {
     // 1. โหมดหน้าจอหมุนแนวนอนระดับฮาร์ดแวร์ (Auto-Rotate ON):
-    const dBottom = Math.max(16, Math.min(30, Math.round(H_dom * 0.065)));
-    const dSide = Math.max(18, Math.min(32, Math.round(W_dom * 0.04)));
+    // v2.10.15: แผนที่ย่อ/ลายน้ำชิดขอบกรอบภาพ (ไม่เว้นระยะ)
+    const dBottom = 0;
+    const dSide = 0;
 
     mapWrapper.style.setProperty('bottom', `${dBottom}px`, 'important');
     mapWrapper.style.setProperty('left', `${dSide}px`, 'important');
@@ -5133,7 +5134,7 @@ function repositionLandscapeHUD() {
     badgeWrapper.style.setProperty('left', 'auto', 'important');
     badgeWrapper.style.setProperty('transform', 'none', 'important');
     badgeWrapper.style.setProperty('transform-origin', 'center center', 'important');
-    badgeWrapper.style.setProperty('max-width', `calc(100% - ${mapWrapper.offsetWidth + dSide * 2 + 16}px)`, 'important');
+    badgeWrapper.style.setProperty('max-width', `calc(100% - ${mapWrapper.offsetWidth + 8}px)`, 'important');
 
   } else if (gyro === 90 || document.body.classList.contains('gyro-landscape-90')) {
     // 2. แนวนอนซ้าย (Virtual Landscape 90: หัวเครื่องไปทางซ้าย มือขวาจับปุ่มชัตเตอร์)
@@ -5143,8 +5144,9 @@ function repositionLandscapeHUD() {
     const visualWidth = H_dom;
 
     // คำนวณระยะห่างระนาบล่าง (dBottom) และระยะห่างด้านข้าง (dSide) ให้เท่ากันและสมส่วนตามขนาดหน้าจอ
-    const dBottom = Math.max(18, Math.min(32, Math.round(visualHeight * 0.065)));
-    const dSide = Math.max(20, Math.min(36, Math.round(visualWidth * 0.04)));
+    // v2.10.15: แผนที่ย่อ/ลายน้ำชิดขอบกรอบภาพ (ไม่เว้นระยะ)
+    const dBottom = 0;
+    const dSide = 0;
 
     const mapW = mapWrapper.offsetWidth || 100;
     const mapH = mapWrapper.offsetHeight || 75;
@@ -5174,15 +5176,16 @@ function repositionLandscapeHUD() {
     badgeWrapper.style.setProperty('right', 'auto', 'important');
     badgeWrapper.style.setProperty('transform', 'rotate(-90deg)', 'important');
     badgeWrapper.style.setProperty('transform-origin', '0 0', 'important');
-    badgeWrapper.style.setProperty('max-width', `${visualWidth - dSide * 2 - mapW - 20}px`, 'important');
+    badgeWrapper.style.setProperty('max-width', `${visualWidth - mapW - 8}px`, 'important');
 
   } else if (gyro === 270 || gyro === -90 || document.body.classList.contains('gyro-landscape-270')) {
     // 3. แนวนอนขวา (Virtual Landscape 270 / -90: หัวเครื่องไปทางขวา มือซ้ายจับชัตเตอร์)
     const visualHeight = W_dom;
     const visualWidth = H_dom;
 
-    const dBottom = Math.max(18, Math.min(32, Math.round(visualHeight * 0.065)));
-    const dSide = Math.max(20, Math.min(36, Math.round(visualWidth * 0.04)));
+    // v2.10.15: แผนที่ย่อ/ลายน้ำชิดขอบกรอบภาพ (ไม่เว้นระยะ)
+    const dBottom = 0;
+    const dSide = 0;
 
     const mapW = mapWrapper.offsetWidth || 100;
     const mapH = mapWrapper.offsetHeight || 75;
@@ -5208,7 +5211,7 @@ function repositionLandscapeHUD() {
     badgeWrapper.style.setProperty('right', 'auto', 'important');
     badgeWrapper.style.setProperty('transform', 'rotate(90deg)', 'important');
     badgeWrapper.style.setProperty('transform-origin', '0 0', 'important');
-    badgeWrapper.style.setProperty('max-width', `${visualWidth - dSide * 2 - mapW - 20}px`, 'important');
+    badgeWrapper.style.setProperty('max-width', `${visualWidth - mapW - 8}px`, 'important');
 
   } else {
     // 4. แนวตั้งปกติ (Portrait): คืนค่าให้ CSS ปกติทำงาน
@@ -15559,11 +15562,14 @@ function startLiveCameraHUD() {
     const curHeading = window.compassManager ? window.compassManager.getHeading() : 0;
 
     // วาดเข็มทิศเฉพาะเมื่อองศาทิศเปลี่ยนจริง (>= 1 องศา) เพื่อลดภาระ GPU Canvas Clear/Stroke ซ้ำซ้อน
+    if (window.__sltsCompassDirty) { window.__sltsCompassDirty = false; lastDrawnHeading = -999; }
     if (elements.liveCompassCanvas && window.compassManager && Math.abs(curHeading - lastDrawnHeading) >= 1) {
       lastDrawnHeading = curHeading;
-      const ctx = elements.liveCompassCanvas.getContext('2d');
-      ctx.clearRect(0, 0, 84, 84);
-      window.compassManager.drawCompass(ctx, 42, 42, 34);
+      const cv = elements.liveCompassCanvas;
+      const S = cv.width || 84;
+      const ctx = cv.getContext('2d');
+      ctx.clearRect(0, 0, S, S);
+      window.compassManager.drawCompass(ctx, S / 2, S / 2, S * 34 / 84);
     }
 
     // อัปเดตข้อมูลข้อความ วัน-เวลา และพิกัด
@@ -15630,10 +15636,12 @@ async function updateLiveMapHUD() {
   lastMapSnapshotLng = state.lng;
 
   try {
-    const ctx = elements.liveMapCanvas.getContext('2d');
-    const mapImg = await window.mapSnapshotManager.getMapImage(state.lat, state.lng, 100, 75);
+    const cv = elements.liveMapCanvas;
+    const MW = cv.width || 100, MH = cv.height || 75;
+    const ctx = cv.getContext('2d');
+    const mapImg = await window.mapSnapshotManager.getMapImage(state.lat, state.lng, MW, MH);
     if (mapImg) {
-      ctx.drawImage(mapImg, 0, 0, 100, 75);
+      ctx.drawImage(mapImg, 0, 0, MW, MH);
       if (typeof repositionLandscapeHUD === 'function') {
         repositionLandscapeHUD();
       }
@@ -15642,6 +15650,40 @@ async function updateLiveMapHUD() {
     console.warn('Map HUD render error:', e);
   }
 }
+
+/**
+ * v2.10.15: ใช้ค่าตั้งค่าลายน้ำกับ HUD กล้องสด (ขนาดตัวอักษร/แบบอักษร/แผนที่ย่อ/เข็มทิศ)
+ */
+function sltsApplyWatermarkSettings(s) {
+  try {
+    s = s || (window.WatermarkEngine ? WatermarkEngine.getSettings() : { font: 'sarabun', text: 1.15, map: 1.25, compass: 1.3 });
+    const root = document.documentElement;
+    const fs = 10 * s.text;
+    root.style.setProperty('--wm-fs', `${fs.toFixed(1)}px`);
+    root.style.setProperty('--wm-fs-case', `${(fs * 1.1).toFixed(1)}px`);
+    root.style.setProperty('--wm-font', window.WatermarkEngine ? WatermarkEngine.fontCss(s.font) : "'Sarabun', sans-serif");
+    const dpr = Math.min(3, window.devicePixelRatio || 1);
+    const mw = Math.round(100 * s.map), mh = Math.round(75 * s.map);
+    root.style.setProperty('--wm-map-w', `${mw}px`);
+    root.style.setProperty('--wm-map-h', `${mh}px`);
+    const mc = document.getElementById('liveMapCanvas');
+    if (mc && (mc.width !== Math.round(mw * dpr) || mc.height !== Math.round(mh * dpr))) {
+      mc.width = Math.round(mw * dpr); mc.height = Math.round(mh * dpr);
+      lastMapSnapshotLat = null; lastMapSnapshotLng = null;
+      if (typeof updateLiveMapHUD === 'function') updateLiveMapHUD();
+    }
+    const cs = Math.round(84 * s.compass);
+    root.style.setProperty('--wm-compass', `${cs}px`);
+    const cc = document.getElementById('liveCompassCanvas');
+    if (cc && cc.width !== Math.round(cs * dpr)) { cc.width = Math.round(cs * dpr); cc.height = Math.round(cs * dpr); }
+    window.__sltsCompassDirty = true;
+    if (window.WatermarkEngine) WatermarkEngine.ensureFont(s.font);
+    if (typeof repositionLandscapeHUD === 'function') setTimeout(repositionLandscapeHUD, 30);
+  } catch (e) { console.warn('wm settings', e); }
+}
+window.sltsApplyWatermarkSettings = sltsApplyWatermarkSettings;
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => sltsApplyWatermarkSettings());
+else setTimeout(() => sltsApplyWatermarkSettings(), 0);
 
 function stopLiveCameraHUD() {
   if (state.hudIntervalId) {
@@ -20135,6 +20177,8 @@ window.sltsEnsureMobileIssuedRoute = async function(opt = {}) {
   try { localStorage.setItem('slts_user_route_' + uid, JSON.stringify(payload)); } catch (_) {}
   // v2.8.2: เส้นทางบนมือถือ = ชุดนี้ทันที และส่งชุดที่ถูกต้องขึ้นเซิร์ฟเวอร์ (แทนชุดเก่าที่ข้อมูลเพี้ยน)
   if (sltsMobileLogic()) state.currentRouteStops = r.stops;
+  // v2.10.15: จำนวนหมายบนปุ่มแผนที่ต้องตามการซิงค์
+  if (typeof window.updateMobileRouteMapButtonBadge === 'function') { try { window.updateMobileRouteMapButtonBadge(r.stops.length); } catch (_) {} }
   if (typeof window.saveRouteToServer === 'function') window.saveRouteToServer(payload);
   if (opt.manual) Swal.fire({ toast: true, position: 'top', timer: 4000, showConfirmButton: false, icon: IR.summary(r.stops).none ? 'warning' : 'success', title: r.added ? `เพิ่มรายการจ่ายหมาย ${r.added} รายการ` : 'อัปเดตรายการจ่ายหมายแล้ว', text: IR.summaryText(r.stops) });
   return true;
@@ -20163,6 +20207,7 @@ window.sltsImportIssuedExcel = async function() {
 };
 window.sltsRefreshMobileRouteView = function() {
   if (typeof renderMobileRouteList === 'function') renderMobileRouteList();
+  if (typeof window.updateMobileRouteMapButtonBadge === 'function') { try { window.updateMobileRouteMapButtonBadge((state.currentRouteStops || []).length); } catch (_) {} }
   const sub = document.getElementById('mobileRouteStopCountText');
   if (sub) sub.textContent = `📍 จ.${state.selectedProvince || 'อุดรธานี'} (${(state.currentRouteStops || []).length} จุดหมาย)`;
   setTimeout(() => { if (typeof initMobileModalMapInstance === 'function') initMobileModalMapInstance(); }, 60);

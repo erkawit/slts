@@ -2,6 +2,13 @@
 
 สร้างอัตโนมัติจาก `version.json` ด้วย `npm run version:bump`
 
+## [2.10.15] - 2026-12-01
+### เพิ่ม
+- `WatermarkEngine.getSettings/saveSettings/resetSettings/ensureFont/renderPreview`, `SLTSUI.openWatermarkSettings`, `window.sltsApplyWatermarkSettings`
+### แก้ไข
+- ลายน้ำชิดมุม ไม่มีขอบมน/เส้นขอบ (`drawMapOverlay` opts.flat), HUD กล้องสดชิดขอบกรอบ
+- `updateMobileRouteMapButtonBadge` หลังซิงค์รายการจ่ายหมาย
+
 ## [2.10.14] - 2026-12-01
 ### แก้ไข
 - ส่งไม่ได้/อื่นๆ → ประเภทการส่งหมาย "เห็นควรเสนอศาลเพื่อมีคำสั่ง" อัตโนมัติ (หมายศาล/หมายประกาศ) — `needsCourtOrder`, `effectiveFileType`, `file_type_manual`
