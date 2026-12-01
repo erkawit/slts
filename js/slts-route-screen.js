@@ -35,7 +35,7 @@
       <header class="slts-rs-head">
         <button type="button" class="slts-rs-ic" data-rs="back" aria-label="ย้อนกลับ"><i class="fa-solid fa-arrow-left"></i></button>
         <div class="slts-rs-title"><b>แผนที่เส้นทางส่งหมาย</b><span id="mobileRouteStopCountText">-</span></div>
-        <button type="button" class="slts-rs-ic" id="btnMobileIssuedRoute" data-rs="issued" aria-label="ดึงรายการจ่ายหมาย" title="ดึงรายการจ่ายหมายที่ยังไม่ส่ง"><i class="fa-solid fa-file-import"></i></button>
+        <button type="button" class="slts-rs-ic" id="btnMobileIssuedRoute" data-rs="issued" aria-label="ซิงค์รายการจ่ายหมาย" title="ซิงค์รายการจ่ายหมาย (ตรวจการนำเข้า/อัปเดตล่าสุด)"><i class="fa-solid fa-arrows-rotate"></i><span class="slts-rs-dot" data-rs="issuedot" hidden></span></button>
         <button type="button" class="slts-rs-ic" data-rs="retry" aria-label="ตรวจสอบเพื่ออัปโหลดใหม่" title="ตรวจสอบเพื่ออัปโหลดใหม่"><i class="fa-solid fa-cloud-arrow-up"></i><span class="slts-rs-dot" data-rs="queue" hidden></span></button>
         <button type="button" class="slts-rs-ic" data-rs="audit" aria-label="ตรวจภาพส่งหมาย" title="รีเฟรชและตรวจภาพส่งหมาย"><i class="fa-solid fa-images"></i><span class="slts-rs-dot slts-rs-dot-n" data-rs="auditdot" hidden></span></button>
         <button type="button" class="slts-rs-ic" data-rs="nav" aria-label="นำทางทั้งหมด" title="นำทางทั้งหมดใน Google Maps"><i class="fa-solid fa-diamond-turn-right"></i></button>
@@ -58,7 +58,7 @@
       const b = e.target.closest('[data-rs]'); if (!b) return;
       const a = b.dataset.rs;
       if (a === 'back') hide();
-      else if (a === 'issued') window.sltsEnsureMobileIssuedRoute({ manual: true, fresh: true }).then((c) => { if (c) refresh(true); });
+      else if (a === 'issued') syncIssued(true);
       else if (a === 'retry' && typeof window.triggerCheckAndRetryUploads === 'function') window.triggerCheckAndRetryUploads();
       else if (a === 'audit' && typeof window.sltsOpenPhotoAudit === 'function') window.sltsOpenPhotoAudit();
       else if (a === 'nav' && typeof window.openFullRouteInGoogleMaps === 'function') window.openFullRouteInGoogleMaps();
@@ -211,14 +211,59 @@
       if (typeof window.sltsApplyRouteSearch === 'function') window.sltsApplyRouteSearch();
     }, 0));
     if (first && fresh && typeof window.sltsEnsureMobileIssuedRoute === 'function') {
-      window.sltsEnsureMobileIssuedRoute({}).then((changed) => { if (changed && visible) refresh(true); }).catch(() => {});
-    }
+      window.sltsEnsureMobileIssuedRoute({ fresh: true }).then((changed) => { if (changed && visible) refresh(true); updateSyncLine(); }).catch(() => {});
+    } else setTimeout(() => syncIssued(false), 400); // เปิดหน้านี้ทุกครั้ง: ตรวจว่ามีการนำเข้า/อัปเดตใหม่หรือไม่
+    startSyncLoop();
+    setTimeout(updateSyncLine, 300);
     if (first && window.SLTS && SLTS.geo && SLTS.geo.warmOcr) setTimeout(() => SLTS.geo.warmOcr(), 1500); // เตรียมตัวอ่านลายน้ำ
   }
+
+  // ------------------------------------------------------------------
+  // v2.10.13: ซิงค์รายการจ่ายหมายกับเซิร์ฟเวอร์ — กดปุ่มซิงค์ / อัตโนมัติทุก 45 วิ ขณะเปิดหน้านี้ / เมื่อกลับเข้าแอป
+  // ตรวจรุ่นข้อมูลแบบเบาก่อน ดึงรายการใหม่เฉพาะเมื่อมีการนำเข้า/แก้ไข/เลื่อนโซนจริง
+  // ------------------------------------------------------------------
+  let syncing = false; let syncTimer = 0;
+  async function syncIssued(manual) {
+    if (syncing || typeof window.sltsEnsureMobileIssuedRoute !== 'function') return;
+    const IR = window.SLTS && SLTS.issuedRoute; if (!IR) return;
+    const btn = screen && screen.querySelector('[data-rs="issued"]');
+    syncing = true; if (btn && manual) btn.classList.add('slts-rs-spin');
+    try {
+      const changedOnServer = manual ? true : await IR.checkVersion();
+      if (changedOnServer === false && !manual) return;
+      if (changedOnServer === null && !manual) return;
+      const changed = await window.sltsEnsureMobileIssuedRoute({ manual, fresh: true });
+      if (changed) { listDirty = true; mapDirty = true; if (visible) refresh(true); else scheduleIdleRender(); }
+      const ls = window.sltsLastIssuedSync || {};
+      if (!manual && changed && (ls.added || ls.removed)) {
+        Swal.fire({ toast: true, position: 'top', timer: 4500, showConfirmButton: false, icon: 'info',
+          title: 'รายการจ่ายหมายอัปเดตแล้ว', text: [ls.added ? `เพิ่ม ${ls.added} รายการ` : '', ls.removed ? `ตัดรายการที่ส่ง/ย้ายรอบแล้ว ${ls.removed}` : ''].filter(Boolean).join(' · ') });
+      }
+    } catch (_) { /* ลองใหม่รอบหน้า */ } finally {
+      syncing = false; if (btn) btn.classList.remove('slts-rs-spin');
+      updateSyncLine();
+    }
+  }
+  function updateSyncLine() {
+    const IR = window.SLTS && SLTS.issuedRoute; const box = document.getElementById('mobileMapRouteStopsList');
+    if (!IR || !box) return;
+    let el = document.getElementById('sltsIssuedSyncLine');
+    if (!el) { el = document.createElement('div'); el.id = 'sltsIssuedSyncLine'; el.className = 'slts-sync-line'; box.parentNode.insertBefore(el, box); }
+    const si = IR.syncInfo(); const t = si.at ? new Date(si.at).toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' }) : '-';
+    el.innerHTML = `<i class="fa-solid fa-arrows-rotate"></i> ซิงค์รายการจ่ายหมายล่าสุด ${t} น. · ในบัญชี ${si.count} · ยังไม่ส่ง ${si.pending}<button type="button" onclick="window.sltsSyncIssuedNow()">ซิงค์ตอนนี้</button>`;
+  }
+  window.sltsSyncIssuedNow = () => syncIssued(true);
+  function startSyncLoop() {
+    clearInterval(syncTimer);
+    syncTimer = setInterval(() => { if (visible && !document.hidden) syncIssued(false); }, 45000);
+  }
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && screen) setTimeout(() => syncIssued(false), 800); });
+  window.addEventListener('online', () => { if (screen) syncIssued(false); });
 
   function hide(fromPop) {
     if (!visible) return;
     visible = false;
+    clearInterval(syncTimer);
     const qu = document.getElementById('sltsQuickUpload'); if (qu) qu.remove();
     screen.classList.add('slts-rs-off');
     screen.inert = true;

@@ -20121,6 +20121,7 @@ window.sltsEnsureMobileIssuedRoute = async function(opt = {}) {
     return false;
   }
   const r = IR.mergeInto(existing, pending);
+  window.sltsLastIssuedSync = { at: Date.now(), added: r.added || 0, removed: r.removed || 0, pending: pending.length };
   if (!r.added && !r.removed && !r.changed) {
     if (opt.manual) Swal.fire({ toast: true, position: 'top', timer: 3500, showConfirmButton: false, icon: 'success', title: 'รายการจ่ายหมายเป็นปัจจุบันแล้ว', text: IR.summaryText(existing) });
     return false;

@@ -128,9 +128,11 @@
     const fresh = opt && opt.fresh;
     if (!fresh && cache.items && Date.now() - cache.at < 60000) return computePending();
     try {
-      const [r, zc] = await Promise.all([reportApi('sr_issued_list', {}), reportApi('sr_zone_current', {}).catch(() => null)]);
+      const [r, zc, vr] = await Promise.all([reportApi('sr_issued_list', {}), reportApi('sr_zone_current', {}).catch(() => null), reportApi('sr_issued_version', {}).catch(() => null)]);
       cache.items = Array.isArray(r.items) ? r.items : []; cache.at = Date.now();
       if (zc && zc.status === 'success') cache.round = zc.current || null;
+      if (vr && vr.version) cache.ver = vr.version;
+      cache.syncedAt = Date.now();
       try { localStorage.setItem('slts_issued_cache', JSON.stringify({ at: cache.at, items: cache.items, round: cache.round })); } catch (_) {}
     } catch (e) {
       // ออฟไลน์ → ใช้รายการที่เก็บไว้ในเครื่อง
@@ -339,6 +341,18 @@
 
   /** ล้างแคช (เช่น หลังเลื่อนโซน) — ครั้งถัดไปดึงจากเซิร์ฟเวอร์ใหม่ */
   function invalidate() { cache.at = 0; cache.pending = null; pendingSig = ''; }
+  /**
+   * v2.10.13: มีการเปลี่ยนแปลงบัญชีจ่ายหมาย (นำเข้า/แก้ไข/รายงาน) หรือเลื่อนโซน ตั้งแต่ซิงค์ครั้งล่าสุดหรือไม่ (ถามเซิร์ฟเวอร์แบบเบา)
+   * @returns {Promise<boolean|null>} null = ตรวจไม่ได้ (ออฟไลน์)
+   */
+  async function checkVersion() {
+    if (!(SLTS.auth && SLTS.auth.getToken && SLTS.auth.getToken()) || !navigator.onLine) return null;
+    try {
+      const vr = await reportApi('sr_issued_version', {});
+      if (!vr || !vr.version) return null;
+      return !cache.ver || vr.version !== cache.ver;
+    } catch (_) { return null; }
+  }
   /** สถานะรอบปัจจุบัน: { round, inRound: จำนวนหมายในบัญชีของรอบนี้ (ทุกสถานะ), needImport } */
   function roundStatus() {
     const r = cache.round;
@@ -354,7 +368,7 @@
     return `<div class="slts-import-banner"><div><b><i class="fa-solid fa-arrows-rotate"></i> รอบใหม่${st.round.zone_name ? ' · ' + st.round.zone_name : ''}</b><span>${th(st.round.period_start)} – ${th(st.round.period_end)} · ยังไม่มีบัญชีจ่ายหมายของรอบนี้</span></div>
       <button type="button" onclick="window.sltsImportIssuedExcel()"><i class="fa-solid fa-file-excel"></i> นำเข้าบัญชีจ่ายหมาย</button></div>`;
   }
-  SLTS.issuedRoute = { invalidate, roundOf: () => cache.round, roundStatus, importBannerHtml, fetchPending, computePending, buildStops, stopFromIssued, mergeInto, reconcile, addrText, placeOf, summary, summaryText, unpinnedBannerHtml, caseKey, issuedLocText, cache };
+  SLTS.issuedRoute = { invalidate, checkVersion, syncInfo: () => ({ at: cache.syncedAt || cache.at || 0, count: (cache.items || []).length, pending: (cache.pending || []).length }), roundOf: () => cache.round, roundStatus, importBannerHtml, fetchPending, computePending, buildStops, stopFromIssued, mergeInto, reconcile, addrText, placeOf, summary, summaryText, unpinnedBannerHtml, caseKey, issuedLocText, cache };
 })();
 
 /**

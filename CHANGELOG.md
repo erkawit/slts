@@ -2,6 +2,10 @@
 
 สร้างอัตโนมัติจาก `version.json` ด้วย `npm run version:bump`
 
+## [2.10.13] - 2026-12-01
+### เพิ่ม
+- `actions.sr_issued_version`; `SLTS.issuedRoute.checkVersion` / `syncInfo`; route screen `syncIssued` (ปุ่ม, ทุก 45 วิ, เปิดหน้า, visibilitychange/online), แถบสถานะซิงค์
+
 ## [2.10.12] - 2026-12-01
 ### เพิ่ม
 - `window.sltsImportIssuedExcel()` (ใช้ได้ทั้ง PC/มือถือ) + `SltsReportUI.importExcel` คืนผล; `SLTS.issuedRoute.roundStatus` / `importBannerHtml`

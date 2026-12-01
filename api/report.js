@@ -320,6 +320,18 @@ actions.sr_zone_current = async (d, u) => {
   return { status: 'success', current: { preset_id: pr.id, period_start: r.period_start, period_end: r.period_end, zone_id: zone || '', zone_name: z ? z.name : '', role, in_roster: Boolean(zone), stamp: `${pr.id}|${r.period_start}|${r.period_end}|${zone || ''}|${new Date(p.updated_at).getTime()}` } };
 };
 
+/**
+ * v2.10.13: รุ่นข้อมูลบัญชีจ่ายหมายของผู้ใช้ (เบามาก) — มือถือใช้ตรวจว่ามีการนำเข้า/แก้ไข/รายงาน หรือเลื่อนโซนหรือไม่
+ */
+actions.sr_issued_version = async (d, u) => {
+  const owner = ownerFor(u, d.owner);
+  const { rows: [r] } = await db.query(
+    "SELECT COUNT(*)::int AS n, COALESCE(MAX(id), 0)::bigint AS max_id, COALESCE(EXTRACT(EPOCH FROM MAX(updated_at))::bigint, 0) AS max_upd FROM sr_issued WHERE owner = $1", [owner]);
+  const zc = await actions.sr_zone_current(d, u).catch(() => ({ current: null }));
+  const stamp = (zc && zc.current && zc.current.stamp) || '';
+  return { status: 'success', version: `${r.n}|${r.max_id}|${r.max_upd}|${stamp}`, count: r.n };
+};
+
 /** ย้อนการเปลี่ยนผู้ส่งครั้งล่าสุด */
 actions.sr_zone_roster_undo = async (d, u) => {
   const { rows: [p] } = await db.query('SELECT * FROM sr_zone_presets WHERE id = $1', [Number(d.preset_id)]);
