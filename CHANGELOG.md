@@ -2,6 +2,10 @@
 
 สร้างอัตโนมัติจาก `version.json` ด้วย `npm run version:bump`
 
+## [2.10.16] - 2026-12-01
+### แก้ไข
+- `formatLocationText`: แทนชื่อจังหวัดด้วย "..." เสมอ (ลายน้ำ); .txt เก็บที่อยู่เต็ม
+
 ## [2.10.15] - 2026-12-01
 ### เพิ่ม
 - `WatermarkEngine.getSettings/saveSettings/resetSettings/ensureFont/renderPreview`, `SLTSUI.openWatermarkSettings`, `window.sltsApplyWatermarkSettings`

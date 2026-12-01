@@ -114,20 +114,11 @@ class WatermarkEngine {
   static formatLocationText(locText, isLandscape = false) {
     if (!locText) return '';
     locText = String(locText).trim();
-
-    // เกณฑ์ความยาวที่ถือว่ายาวเกินไป (ความยาวมาตรฐานปกติอยู่ที่ประมาณ 55-58 ตัวอักษร)
-    const threshold = 58;
-
-    if (locText.length > threshold) {
-      // ตัดชื่อจังหวัดออกไป เช่น " จ.อุดรธานี" หรือ " จังหวัดอุดรธานี"
-      let withoutProvince = locText.replace(/\s*(?:จ\.|จังหวัด)\s*[\u0E00-\u0E7Fa-zA-Z0-9_.-]+/g, '').trim();
-      if (!withoutProvince.endsWith('...')) {
-        withoutProvince = withoutProvince.replace(/\.+$/, '') + '...';
-      }
-      return withoutProvince;
-    }
-
-    return locText;
+    // v2.10.16: ลายน้ำมุมขวาล่างแสดง "..." แทนชื่อจังหวัดเสมอ เพื่อลดพื้นที่ (ไฟล์ .txt ยังเก็บชื่อจังหวัดเต็ม)
+    const re = /\s*(?:จ\.|จังหวัด)\s*[\u0E00-\u0E7Fa-zA-Z0-9_.-]+/g;
+    if (!re.test(locText)) return locText;
+    let out = locText.replace(re, '').trim().replace(/[\s,]+$/, '').replace(/\.+$/, '');
+    return out ? `${out} ...` : locText;
   }
 
   /**
@@ -142,7 +133,7 @@ class WatermarkEngine {
     const dirText = window.compassManager ? window.compassManager.getDirectionText(headingDeg) : 'N';
     const coordStr = `${latFormatted} ${lngFormatted} ${headingDeg}° ${dirText}`;
 
-    const locationStr = this.formatLocationText(data.locationText || 'อำเภอเมืองอุดรธานี');
+    const locationStr = String(data.locationText || 'อำเภอเมืองอุดรธานี').trim();
     const caseStr = `เลขคดี: ${data.caseNumber || '-'}`;
 
     return `${dateStr}\r\n${coordStr}\r\n${locationStr}\r\n${caseStr}`;
