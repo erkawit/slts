@@ -907,8 +907,8 @@
   }
 
   async function importExcelFlow() {
-    const files = await pickFiles('.xls,.xlsx', true);
-    if (!files.length) return;
+    const files = await pickFiles('.xls,.xlsx,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', true);
+    if (!files.length) return null;
     busy('กำลังอ่านไฟล์ Excel...');
     try {
       const parsed = [];
@@ -957,8 +957,10 @@
       if (lastPeriod) { FL.periodKey = lastPeriod; FL.viewZone = ''; FL.dt = Object.assign(FL.dt || {}, { page: 0, q: '' }); }
       done();
       renderSub(); refreshStats();
-      Swal.fire({ icon: 'success', title: 'นำเข้าเรียบร้อย', width: 760, html: msgs.join('<hr style="margin:10px 0">') });
-    } catch (e) { done(); fail(e); }
+      const IR = window.SLTS && SLTS.issuedRoute; if (IR && IR.invalidate) IR.invalidate();
+      await Swal.fire({ icon: 'success', title: 'นำเข้าเรียบร้อย', width: 760, html: msgs.join('<hr style="margin:10px 0">') });
+      return { inserted: results.reduce((n, r) => n + (r.inserted || 0), 0), results };
+    } catch (e) { done(); fail(e); return null; }
   }
 
   async function deleteSelected() {
@@ -1877,6 +1879,7 @@
             ${win.fromExcel ? '<div class="sr-muted">ภาพส่งหมาย: ตั้งแต่วันแรกที่จ่ายหมาย ถึง 14 วันหลังวันสุดท้าย</div>' : '<div class="sr-muted">จันทร์สัปดาห์ก่อน – ศุกร์สัปดาห์นี้ · เมื่อนำเข้าบัญชีจ่ายหมายแล้วจะใช้ช่วงวันที่ใน Excel แทน</div>'}
             <div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap;align-items:center">
               ${D.periods.length ? `<select class="sr-select" id="flPeriod" style="max-width:300px">${D.periods.map((p) => `<option value="${esc(p.key)}" ${D.per && D.per.key === p.key ? 'selected' : ''}>รอบจ่ายหมาย ${thDay(L.parseIso(p.start))} – ${thDay(L.parseIso(p.end))} (${p.items.length})</option>`).join('')}${D.win.fromRoster ? `<option value="" selected>รอบปัจจุบันตามตารางผู้ส่ง ${thDay(D.win.start)} – ${thDay(D.win.end)} (ยังไม่นำเข้าบัญชีจ่ายหมาย)</option>` : ''}<option value="cal" ${!D.per && !D.win.fromRoster ? 'selected' : ''}>ช่วงปฏิทิน (จันทร์สัปดาห์ก่อน – ศุกร์)</option></select>` : ''}
+              ${D.win.fromRoster ? `<div class="sr-import-cta"><div><b><i class="fa-solid fa-arrows-rotate"></i> เลื่อนโซนแล้ว — นำเข้าบัญชีจ่ายหมายของรอบใหม่เพื่อทำงานต่อ</b><span>นำเข้าแล้ว รายการจะขึ้นในหน้ารายงานหมาย แผนที่และหมุด และแอปบนมือถือทันที</span></div><button class="sr-btn primary lg" data-fl="import"><i class="fa-solid fa-file-excel"></i> นำเข้าบัญชีจ่ายหมาย (Excel)</button></div>` : ''}
               ${D.win.fromRoster ? `<div class="sr-note warn" style="margin-top:6px">เลื่อนโซนแล้ว — รอบปัจจุบัน ${thDay(D.win.start)} – ${thDay(D.win.end)}${D.cur && D.cur.zone ? ` · โซน <b>${esc(D.cur.zone.label)}</b>` : ''} ยังไม่ได้นำเข้าบัญชีจ่ายหมาย (Excel) ของรอบนี้ · รายงานหมายของรอบเดิมเลือกได้จากรายการรอบด้านบน</div>` : ''}
               ${!D.per ? `<button class="sr-btn sm" data-fl="wkprev"><i class="fa-solid fa-chevron-left"></i> สัปดาห์ก่อน</button>${FL.weekOffset ? '<button class="sr-btn sm" data-fl="wknow">สัปดาห์นี้</button>' : ''}<button class="sr-btn sm" data-fl="wknext" ${FL.weekOffset >= 0 ? 'disabled' : ''}>สัปดาห์ถัดไป <i class="fa-solid fa-chevron-right"></i></button>` : ''}</div></div>
         </div>
@@ -1921,7 +1924,7 @@
         <td class="ctr" style="white-space:nowrap"><button class="sr-btn sm sr-ico" data-fl-attach="${x.id}" title="แนบภาพส่งหมาย (บันทึกเข้าตารางประวัติ)" aria-label="แนบภาพส่งหมาย"><i class="fa-solid fa-camera"></i></button> <button class="sr-btn sm sr-ico" data-fl-nophoto="${x.id}" title="บันทึกโดยไม่มีภาพ (ผู้รับเซ็นรับหมายเอง)" aria-label="บันทึกโดยไม่มีภาพ"><i class="fa-solid fa-signature"></i></button></td></tr>`
       : `<tr><td><b>${esc(x.caseNo || '-')}</b></td><td colspan="2">${esc(x.loc)}</td><td>${esc(x.at)}</td></tr>`).join('');
     const s3 = `<div class="sr-card sr-step ${s3state === 'lock' ? 'locked' : ''}">${stepHead(3, 'นำเข้าบัญชีจ่ายหมาย (Excel) เพื่อตรวจความถูกต้องครบถ้วน', s3state, 'ไฟล์ "บัญชีจ่ายหมาย พนักงานศาลนี้ส่ง" จากระบบงานศาล (เลือกบัญชีใบเสร็จมาพร้อมกันได้) — นำเข้าทุกครั้งก่อนรายงาน')}
-      ${s3state === 'lock' ? '<div class="sr-muted">ต้องมีภาพส่งหมายในโซนนี้ก่อน</div>' : `<div class="sr-toolbar">
+      ${`${s3state === 'lock' ? '<div class="sr-muted" style="margin-bottom:6px">นำเข้าบัญชีจ่ายหมายได้ทันที — การตรวจความครบถ้วนจะแสดงเมื่อมีภาพส่งหมายในโซนนี้</div>' : ''}<div class="sr-toolbar">
           <button class="sr-btn primary" data-fl="import"><i class="fa-solid fa-file-excel"></i> ${D.recentBatch ? 'นำเข้าบัญชีจ่ายหมายอีกครั้ง' : 'นำเข้าบัญชีจ่ายหมาย (Excel)'}</button>
           <span class="sr-muted">${D.recentBatch ? `นำเข้าล่าสุด: ${esc(D.recentBatch.source_file || '-')} (${esc(new Date(D.recentBatch.created_at).toLocaleString('th-TH'))})` : 'ยังไม่ได้นำเข้าบัญชีจ่ายหมายในช่วงนี้'}</span></div>
         ${D.issued.length ? `<div class="sr-flow-stats">${chk('หมายในบัญชี (โซนนี้)', D.issued.length, '')}${chk('มีภาพส่งหมายแล้ว', D.withPhoto.length, 'ok')}${D.noPhotoOk.length ? chk('ไม่ต้องมีภาพ (รายงานแล้ว)', D.noPhotoOk.length, 'ok') : ''}${chk('ยังไม่มีภาพ', D.noPhoto.length, D.noPhoto.length ? 'warn' : 'ok', 'nophoto')}${chk('ภาพที่ไม่พบในบัญชี', D.orphan.length, D.orphan.length ? 'bad' : 'ok', 'orphan')}</div>
@@ -2471,7 +2474,10 @@
     busy('กำลังเลื่อนผู้ส่ง...');
     try {
       await api('sr_zone_roster_save', { preset_id: preset.id, mode: 'shift', roster: next, expect_period_start: r.period_start });
-      await ensureBoot(true); afterZoneChange(); done(); toast('success', 'เลื่อนผู้ส่งลง 1 โซนแล้ว — หน้ารายงานหมายและแผนที่แสดงโซน/รอบใหม่แล้ว'); return true;
+      await ensureBoot(true); afterZoneChange(); done();
+      const go = await Swal.fire({ icon: 'success', title: 'เลื่อนผู้ส่งลง 1 โซนแล้ว', html: 'หน้ารายงานหมายและแผนที่เปลี่ยนเป็นรอบ/โซนใหม่แล้ว<br><b>นำเข้าบัญชีจ่ายหมาย (Excel) ของรอบใหม่เลยไหม?</b><div class="sr-muted" style="margin-top:6px">นำเข้าแล้ว รายการจ่ายหมายจะขึ้นในแผนที่และแอปบนมือถือทันที</div>', showCancelButton: true, confirmButtonText: '<i class="fa-solid fa-file-excel"></i> นำเข้าบัญชีจ่ายหมาย', cancelButtonText: 'ภายหลัง' });
+      if (go.isConfirmed) await window.sltsImportIssuedExcel();
+      return true;
     } catch (er) { done(); await ensureBoot(true).catch(() => {}); fail(er); return true; }
   }
   /**
@@ -3624,5 +3630,5 @@
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => { init(); startLiveSync(); }); else { init(); startLiveSync(); }
   // ให้ทดสอบ/เรียกจากที่อื่นได้
-  window.SltsReportUI = { open: () => window.switchTab('report'), openSub: (sub) => { R.sub = sub; window.switchTab('report'); }, openFlow: () => { R.sub = 'flow'; window.switchTab('report'); }, openData: () => { if (R.sub === 'flow') R.sub = 'issued'; window.switchTab('report'); }, FL, openReportForm, refreshUploadsCard, openPdf, htmlToPdfBlob, accRowsOf, R, photosForIssued, paidItemsFor };
+  window.SltsReportUI = { open: () => window.switchTab('report'), openSub: (sub) => { R.sub = sub; window.switchTab('report'); }, openFlow: () => { R.sub = 'flow'; window.switchTab('report'); }, openData: () => { if (R.sub === 'flow') R.sub = 'issued'; window.switchTab('report'); }, FL, openReportForm, refreshUploadsCard, openPdf, htmlToPdfBlob, accRowsOf, R, photosForIssued, paidItemsFor, importExcel: importExcelFlow };
 })();

@@ -20080,7 +20080,7 @@ window.sltsSyncIssuedIntoMap = async function(opt = {}) {
   try { pending = await IR.fetchPending({ fresh: Boolean(opt.fresh) }); } catch (_) { pending = []; }
   const before = state.currentRouteStops || [];
   if (!pending.length && !before.some((s) => s && s.source === 'issued')) {
-    if (opt.manual) Swal.fire({ icon: 'info', title: 'ไม่พบรายการจ่ายหมายที่ยังไม่ส่ง', text: 'นำเข้าบัญชีจ่ายหมาย (Excel) ที่หน้า "รายงานหมาย" ก่อน หรือเลือกพื้นที่เพื่อดึงหมุดจากประวัติ', confirmButtonText: 'เลือกพื้นที่', showCancelButton: true, cancelButtonText: 'ปิด' }).then((r) => { if (r.isConfirmed) openMapAreaSelectorModal(); });
+    if (opt.manual) Swal.fire({ icon: 'info', title: 'ไม่พบรายการจ่ายหมายที่ยังไม่ส่ง', text: 'นำเข้าบัญชีจ่ายหมาย (Excel) ของรอบนี้ หรือเลือกพื้นที่เพื่อดึงหมุดจากประวัติ', confirmButtonText: 'นำเข้าบัญชีจ่ายหมาย', showDenyButton: true, denyButtonText: 'เลือกพื้นที่', showCancelButton: true, cancelButtonText: 'ปิด' }).then((r) => { if (r.isConfirmed) window.sltsImportIssuedExcel(); else if (r.isDenied) openMapAreaSelectorModal(); });
     else if (!before.length && opt.openSelectorIfEmpty) openMapAreaSelectorModal();
     return { added: 0 };
   }
@@ -20113,7 +20113,11 @@ window.sltsEnsureMobileIssuedRoute = async function(opt = {}) {
   const active = getUserActiveRoute();
   const existing = (active && Array.isArray(active.stops)) ? active.stops : [];
   if (!pending.length && !existing.some((s) => s && s.source === 'issued')) {
-    if (opt.manual) Swal.fire({ toast: true, position: 'top', timer: 3500, showConfirmButton: false, icon: 'info', title: 'ไม่พบรายการจ่ายหมายที่ยังไม่ส่ง' });
+    if (opt.manual) {
+      const st = IR.roundStatus ? IR.roundStatus() : {};
+      Swal.fire({ icon: 'info', title: st.needImport ? 'รอบใหม่ยังไม่มีบัญชีจ่ายหมาย' : 'ไม่พบรายการจ่ายหมายที่ยังไม่ส่ง', text: 'นำเข้าไฟล์ "บัญชีจ่ายหมาย พนักงานศาลนี้ส่ง" (Excel) เพื่อดึงรายการเข้าแผนที่', showCancelButton: true, confirmButtonText: 'นำเข้าบัญชีจ่ายหมาย', cancelButtonText: 'ปิด' })
+        .then((r) => { if (r.isConfirmed) window.sltsImportIssuedExcel(); });
+    }
     return false;
   }
   const r = IR.mergeInto(existing, pending);
@@ -20133,6 +20137,28 @@ window.sltsEnsureMobileIssuedRoute = async function(opt = {}) {
   if (typeof window.saveRouteToServer === 'function') window.saveRouteToServer(payload);
   if (opt.manual) Swal.fire({ toast: true, position: 'top', timer: 4000, showConfirmButton: false, icon: IR.summary(r.stops).none ? 'warning' : 'success', title: r.added ? `เพิ่มรายการจ่ายหมาย ${r.added} รายการ` : 'อัปเดตรายการจ่ายหมายแล้ว', text: IR.summaryText(r.stops) });
   return true;
+};
+/**
+ * v2.10.12: นำเข้าบัญชีจ่ายหมาย (Excel) จากที่ใดก็ได้ (หน้ารายงานหมาย / แผนที่ / มือถือ)
+ * นำเข้าแล้ว: ล้างแคชรายการจ่ายหมาย และดึงเข้าเส้นทาง/แผนที่ทันที
+ */
+window.sltsImportIssuedExcel = async function() {
+  const UI = window.SltsReportUI;
+  if (!UI || typeof UI.importExcel !== 'function') return Swal.fire({ icon: 'error', title: 'ยังโหลดระบบรายงานหมายไม่เสร็จ', text: 'ลองใหม่อีกครั้ง' });
+  if (!navigator.onLine) return Swal.fire({ icon: 'warning', title: 'ต้องเชื่อมต่ออินเทอร์เน็ต', text: 'การนำเข้าบัญชีจ่ายหมายต้องออนไลน์' });
+  const res = await UI.importExcel();
+  if (!res) return null;
+  const IR = window.SLTS && SLTS.issuedRoute; if (IR && IR.invalidate) IR.invalidate();
+  try {
+    if (sltsMobileLogic()) {
+      const changed = await window.sltsEnsureMobileIssuedRoute({ manual: true, fresh: true });
+      if (changed || document.getElementById('mobileMapRouteStopsList')) window.sltsRefreshMobileRouteView();
+    } else {
+      const mapTab = document.getElementById('tabContentMap');
+      if (mapTab && !mapTab.classList.contains('hidden')) await window.sltsSyncIssuedIntoMap({ fresh: true, manual: true });
+    }
+  } catch (_) {}
+  return res;
 };
 window.sltsRefreshMobileRouteView = function() {
   if (typeof renderMobileRouteList === 'function') renderMobileRouteList();
@@ -27696,8 +27722,10 @@ window.renderMobileRouteList = function() {
   const end = state.routeEndLocation;
   
   if (stops.length === 0) {
-    container.innerHTML = `
+    const banner = (window.SLTS && SLTS.issuedRoute && SLTS.issuedRoute.importBannerHtml) ? SLTS.issuedRoute.importBannerHtml() : '';
+    container.innerHTML = banner + `
       <div class="p-8 text-center text-gray-400 flex flex-col items-center justify-center">
+        ${banner ? '' : `<button type="button" onclick="window.sltsImportIssuedExcel()" class="mb-3 px-4 py-2.5 rounded-xl bg-blue-700 text-white text-xs font-bold"><i class="fa-solid fa-file-excel"></i> นำเข้าบัญชีจ่ายหมาย (Excel)</button>`}
         <i class="fa-solid fa-map-location-dot text-3xl mb-2 text-gray-300"></i>
         <p class="text-xs font-bold text-gray-600">ยังไม่มีรายการส่งหมายในแผนที่</p>
         <p class="text-[10px] text-gray-400 mt-0.5">กดปุ่ม <i class="fa-solid fa-file-import"></i> ด้านบนเพื่อดึงรายการจ่ายหมาย หรือจัดรายการบนคอมพิวเตอร์แล้วส่งมายังมือถือ</p>
@@ -27738,6 +27766,8 @@ window.renderMobileRouteList = function() {
     </div>
   `;
 
+  // v2.10.12: เลื่อนโซนแล้วยังไม่มีบัญชีจ่ายหมายของรอบใหม่ → ปุ่มนำเข้า
+  if (window.SLTS && SLTS.issuedRoute && SLTS.issuedRoute.importBannerHtml) html += SLTS.issuedRoute.importBannerHtml();
   // v2.7.6: แจ้งรายการที่ยังปักหมุดไม่ได้
   if (window.SLTS && SLTS.issuedRoute) html += SLTS.issuedRoute.unpinnedBannerHtml(stops);
 

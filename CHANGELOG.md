@@ -2,6 +2,11 @@
 
 สร้างอัตโนมัติจาก `version.json` ด้วย `npm run version:bump`
 
+## [2.10.12] - 2026-12-01
+### เพิ่ม
+- `window.sltsImportIssuedExcel()` (ใช้ได้ทั้ง PC/มือถือ) + `SltsReportUI.importExcel` คืนผล; `SLTS.issuedRoute.roundStatus` / `importBannerHtml`
+- ถามนำเข้าหลังเลื่อนโซน, กล่อง `.sr-import-cta`, ขั้นที่ ③ ปุ่มนำเข้าไม่ถูกล็อก, แถบนำเข้าบนมือถือ (รวมสถานะรายการว่าง)
+
 ## [2.10.11] - 2026-11-30
 ### เพิ่ม
 - `actions.sr_zone_current` (รอบ/โซนปัจจุบันของผู้ใช้ + stamp); `SLTS.issuedRoute` กรองรอบ (`roundOk`), `invalidate`, `roundOf`

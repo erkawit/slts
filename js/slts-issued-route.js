@@ -339,7 +339,22 @@
 
   /** ล้างแคช (เช่น หลังเลื่อนโซน) — ครั้งถัดไปดึงจากเซิร์ฟเวอร์ใหม่ */
   function invalidate() { cache.at = 0; cache.pending = null; pendingSig = ''; }
-  SLTS.issuedRoute = { invalidate, roundOf: () => cache.round, fetchPending, computePending, buildStops, stopFromIssued, mergeInto, reconcile, addrText, placeOf, summary, summaryText, unpinnedBannerHtml, caseKey, issuedLocText, cache };
+  /** สถานะรอบปัจจุบัน: { round, inRound: จำนวนหมายในบัญชีของรอบนี้ (ทุกสถานะ), needImport } */
+  function roundStatus() {
+    const r = cache.round;
+    if (!r || !r.in_roster || !r.period_start || !cache.items) return { round: r || null, inRound: -1, needImport: false };
+    const n = cache.items.filter((it) => (it.period_start || it.period_end) && roundOk(it)).length;
+    return { round: r, inRound: n, needImport: n === 0 };
+  }
+  /** แบนเนอร์บนรายการมือถือ: เลื่อนโซนแล้วแต่ยังไม่มีบัญชีจ่ายหมายของรอบใหม่ */
+  function importBannerHtml() {
+    const st = roundStatus();
+    if (!st.needImport) return '';
+    const th = (iso) => { try { return new Date(iso + 'T00:00:00').toLocaleDateString('th-TH', { day: 'numeric', month: 'short', year: '2-digit' }); } catch (_) { return iso; } };
+    return `<div class="slts-import-banner"><div><b><i class="fa-solid fa-arrows-rotate"></i> รอบใหม่${st.round.zone_name ? ' · ' + st.round.zone_name : ''}</b><span>${th(st.round.period_start)} – ${th(st.round.period_end)} · ยังไม่มีบัญชีจ่ายหมายของรอบนี้</span></div>
+      <button type="button" onclick="window.sltsImportIssuedExcel()"><i class="fa-solid fa-file-excel"></i> นำเข้าบัญชีจ่ายหมาย</button></div>`;
+  }
+  SLTS.issuedRoute = { invalidate, roundOf: () => cache.round, roundStatus, importBannerHtml, fetchPending, computePending, buildStops, stopFromIssued, mergeInto, reconcile, addrText, placeOf, summary, summaryText, unpinnedBannerHtml, caseKey, issuedLocText, cache };
 })();
 
 /**
