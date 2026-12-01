@@ -48,8 +48,25 @@
   window.sltsImgUrl = function (fileId, size) {
     const id = String(fileId || '').trim();
     if (!id) return '';
-    if (isNeonPhoto(id)) return SLTS.apiBase() + '/api/photo?f=' + encodeURIComponent(id);
+    // ลิงก์รูปแบบเดิม (sig 16 ตัว) เคยแคชถาวรในเบราว์เซอร์ และเลขซ้ำกันได้เมื่อสลับฐานข้อมูล → เติม v=2 เพื่อไม่ใช้แคชเก่า
+    // ต้องเป็นลิงก์เต็ม (https://…) เสมอ — หลายจุดในแอปตรวจว่าลิงก์ขึ้นต้นด้วย http ก่อนแสดงปุ่มดูภาพ
+    if (isNeonPhoto(id)) return (SLTS.apiBase() || location.origin) + '/api/photo?f=' + encodeURIComponent(id) + (/^db-\d+-[A-Za-z0-9]{16}$/.test(id) ? '&v=2' : '');
     return `https://lh3.googleusercontent.com/d/${id}=w${size || 1600}`;
+  };
+  /**
+   * ลิงก์ภาพที่บันทึกไว้ในแถวข้อมูล อาจชี้ไปที่โดเมนของ deployment อื่น (ซึ่งต่อฐานข้อมูลคนละชุด → ภาพคนละคดี)
+   * ภาพ Neon จึงสร้างลิงก์ใหม่จาก fileId กับเซิร์ฟเวอร์ที่ใช้งานอยู่เสมอ
+   */
+  window.sltsFixPhotoUrl = function (url, fileId, size) {
+    const fid = String(fileId || '').trim();
+    if (isNeonPhoto(fid)) return window.sltsImgUrl(fid, size);
+    const m = String(url || '').match(/\/api\/photo\?(?:[^#]*&)?f=([^&#]+)/);
+    if (m) {
+      let id = m[1];
+      try { id = decodeURIComponent(id); } catch (_) {}
+      if (isNeonPhoto(id)) return window.sltsImgUrl(id, size);
+    }
+    return url || '';
   };
   window.sltsThumbUrl = function (fileId, size) {
     const id = String(fileId || '').trim();
@@ -388,7 +405,13 @@
       const devName = String(rec.fileName || 'photo.jpg').replace(/\.jpg$/i, '') +
         `_${stamp.getFullYear()}${p(stamp.getMonth() + 1)}${p(stamp.getDate())}-${p(stamp.getHours())}${p(stamp.getMinutes())}${p(stamp.getSeconds())}.jpg`;
       const plugins = (window.Capacitor && window.Capacitor.Plugins) || {};
-      if (SLTS.isNative && plugins.Filesystem) {
+      let savedUri = '';
+      if (SLTS.isNative && plugins.SltsNative) {
+        // แอป Android: บันทึกลงคลังภาพของโทรศัพท์ (Pictures/SLTS) — เปิดดูได้จากแอปแกลเลอรี
+        const b64 = (await blobToDataUrl(rec.blob)).split(',')[1];
+        const r = await plugins.SltsNative.saveImage({ base64: b64, fileName: devName });
+        savedUri = (r && r.uri) || 'saved';
+      } else if (SLTS.isNative && plugins.Filesystem) {
         const b64 = (await blobToDataUrl(rec.blob)).split(',')[1];
         await plugins.Filesystem.writeFile({ path: 'SLTS/' + devName, data: b64, directory: 'DOCUMENTS', recursive: true });
       } else if (force && navigator.canShare && SLTS.platform === 'ios-web') {
@@ -401,8 +424,8 @@
         document.body.appendChild(a); a.click(); a.remove();
         setTimeout(() => URL.revokeObjectURL(url), 10000);
       }
-      await SLTS.vault.setStatus(id, rec.status, { savedToDevice: true });
-      return true;
+      await SLTS.vault.setStatus(id, rec.status, { savedToDevice: true, galleryUri: savedUri || undefined });
+      return savedUri || true;
     },
     /**
      * กู้คืนงานที่ภาพยังอยู่ในคลังแต่หายจากคิว (เช่น ปิดแอปตอนกำลังบันทึกคิว)

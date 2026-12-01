@@ -108,6 +108,59 @@ window.formatFullCoordinateString = formatFullCoordinateString;
 
 // Cache Constants
 const CACHE_KEY_SHEET_DATA = 'slts_sheet_data_cache';
+window.__sltsTabId = window.__sltsTabId || ('t' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8));
+/**
+ * v2.7.6: ตรวจว่าเป็นข้อมูลหมายจริง (มีคอลัมน์เลขคดี/_id) — กันกรณีแอป APK ได้หน้า index.html มาแทนข้อมูล
+ * (การอัปเดตเบื้องหลังเดิมโหลด CSV จาก URL ว่าง → Capacitor ตอบ index.html → Papa แปลงเป็นแถวขยะทับข้อมูลทั้งหมด)
+ */
+function sltsIsValidSheetRows(rows) {
+  if (!Array.isArray(rows)) return false;
+  if (rows.length === 0) return true;
+  return rows.slice(0, 8).some((r) => r && typeof r === 'object' && ('เลขคดี' in r || '_id' in r));
+}
+function sltsReadCachedRows() {
+  for (const k of [CACHE_KEY_SHEET_DATA, 'slts_cached_sheet_data']) {
+    try {
+      const raw = localStorage.getItem(k); if (!raw) continue;
+      const rows = JSON.parse(raw);
+      if (sltsIsValidSheetRows(rows) && rows.length) return rows;
+      if (!sltsIsValidSheetRows(rows)) localStorage.removeItem(k);
+    } catch (_) { try { localStorage.removeItem(k); } catch (__) {} }
+  }
+  return [];
+}
+/**
+ * v2.7.7: ดึงข้อมูลหมายล่าสุดแบบเบา (ไม่วาดตารางประวัติใหม่) — ใช้ในหน้าค้นหาบนมือถือ
+ * ตรวจเวอร์ชันก่อน ไม่เปลี่ยน → ไม่โหลด; เปลี่ยน → อัปเดต state + แคช (บันทึกแคชหลังเฟรมถัดไป)
+ */
+async function sltsQuietRefreshRows() {
+  const base = state.appsScriptUrl;
+  const cachedVersion = localStorage.getItem('slts_sheet_data_version_v23') || '';
+  const haveRows = Array.isArray(state.allSheetRows) && state.allSheetRows.length > 0;
+  try {
+    const v = await (await fetch(`${base}?action=data_version&_t=${Date.now()}`, { cache: 'no-store' })).json();
+    if (v && v.status === 'success' && v.version && v.version === cachedVersion && haveRows) return false;
+  } catch (_) {}
+  let j = null;
+  try { j = await (await fetch(`${base}?action=get_data&_t=${Date.now()}`, { cache: 'no-store' })).json(); } catch (_) { return false; }
+  if (!j || j.status !== 'success' || !Array.isArray(j.data) || !sltsIsValidSheetRows(j.data)) return false;
+  sltsNormalizeRowPhotoLinks(j.data);
+  state.allSheetRows = j.data;
+  window.__sltsTableDirty = true;
+  setTimeout(() => {
+    try {
+      localStorage.setItem(CACHE_KEY_SHEET_DATA, JSON.stringify(j.data));
+      localStorage.setItem(CACHE_KEY_SHEET_TIME, String(Date.now()));
+      if (j.version) localStorage.setItem('slts_sheet_data_version_v23', j.version);
+      localStorage.removeItem('slts_cached_sheet_data');
+    } catch (_) {}
+  }, 300);
+  return true;
+}
+window.sltsQuietRefreshRows = sltsQuietRefreshRows;
+
+// ล้างแคชขยะที่ค้างจากเวอร์ชันก่อน (เปิดแอปครั้งแรกหลังอัปเดต)
+try { const _c = JSON.parse(localStorage.getItem('slts_cached_sheet_data') || '[]'); if (!sltsIsValidSheetRows(_c)) localStorage.removeItem('slts_cached_sheet_data'); } catch (_) { try { localStorage.removeItem('slts_cached_sheet_data'); } catch (__) {} }
 const CACHE_KEY_SHEET_TIME = 'slts_sheet_data_last_fetch';
 const CACHE_TTL_MS = 60 * 1000; // 1 นาที (60,000 มิลลิวินาที)
 
@@ -508,8 +561,18 @@ async function syncOfflineQueue(isManual = false) {
   processBackgroundQueue();
 }
 
+// v2.7.7: จำผลการแปลงข้อความ (ฟังก์ชันบริสุทธิ์) — การจับคู่จุดส่งหมายกับประวัติเรียกซ้ำนับหมื่นครั้งจนมือถือค้าง
+const __sltsNormCache = { c: new Map(), l: new Map() };
+function sltsMemo(map, key, fn) {
+  let v = map.get(key);
+  if (v === undefined) { if (map.size > 40000) map.clear(); v = fn(key); map.set(key, v); }
+  return v;
+}
 function normalizeCaseForMatching(c) {
   if (!c) return '';
+  return sltsMemo(__sltsNormCache.c, String(c), normalizeCaseForMatchingRaw);
+}
+function normalizeCaseForMatchingRaw(c) {
   let s = String(c).trim();
   // ตัดคำนำหน้า เช่น "หมาย", "คดีหมายเลขดำที่", "คดีดำที่", "คดีหมายเลขแดงที่"
   s = s.replace(/^หมาย\s*/i, '').replace(/^คดี(หมายเลข)?(ดำ|แดง)?(ที่)?\s*/i, '');
@@ -531,20 +594,27 @@ function matchCaseNumbers(caseA, caseB) {
   if (!normA || !normB) return false;
   if (normA === normB) return true;
 
-  // ตรวจสอบกรณีเลขคดีและปีตรงกัน เช่น "123/2569" กับ "ผบ123/2569"
-  const mA = normA.match(/(\d+)\/(\d{4})/);
-  const mB = normB.match(/(\d+)\/(\d{4})/);
-  if (mA && mB && mA[1] === mB[1] && mA[2] === mB[2]) {
-    const prefA = normA.replace(/\d+\/\d{4}/, '');
-    const prefB = normB.replace(/\d+\/\d{4}/, '');
-    if (!prefA || !prefB || prefA === prefB) return true;
+  // ตรวจสอบกรณีเลขคดีและปีตรงกัน เช่น "123/2569" กับ "ผบ123/2569" (v2.7.8: แยกส่วนเลขคดีครั้งเดียวต่อข้อความ)
+  const A = sltsCaseParts(normA); const B = sltsCaseParts(normB);
+  if (A && B && A.n === B.n && A.y === B.y) {
+    if (!A.p || !B.p || A.p === B.p) return true;
   }
   return false;
+}
+const __sltsCasePartsCache = new Map();
+function sltsCaseParts(norm) {
+  return sltsMemo(__sltsCasePartsCache, norm, (k) => {
+    const m = k.match(/(\d+)\/(\d{4})/);
+    return m ? { n: m[1], y: m[2], p: k.replace(/\d+\/\d{4}/, '') } : null;
+  });
 }
 window.matchCaseNumbers = matchCaseNumbers;
 
 function normalizeLocationString(str) {
   if (!str) return '';
+  return sltsMemo(__sltsNormCache.l, String(str), normalizeLocationStringRaw);
+}
+function normalizeLocationStringRaw(str) {
   return String(str)
     .trim()
     .toLowerCase()
@@ -581,26 +651,251 @@ function matchLocations(loc1, loc2) {
 }
 window.matchLocations = matchLocations;
 
+// =========================================================================
+// v2.9.1: ตัวตนของจุดส่งหมาย (ใช้ร่วมกันทุกที่: สถานะ / ภาพ / คิว / ประวัติ)
+//  - มีรหัสจุดทั้งคู่ → ต้องรหัสเดียวกันเท่านั้น
+//  - เลขคดีต่างกัน → ไม่ใช่หมายเดียวกันเด็ดขาด (แม้ที่อยู่ตรงกัน)
+//  - เลขคดีเดียวกัน และคดีนี้มีหลายที่อยู่ในเส้นทาง → ที่อยู่ต้องตรงกันด้วย
+// =========================================================================
+function sltsNormCase(c) {
+  const t = String(c || '').trim();
+  if (!t || t === 'หมายส่ง' || t === '-' || t === 'undefined') return '';
+  return (typeof normalizeCaseForMatching === 'function') ? normalizeCaseForMatching(t) : t.replace(/\s+/g, '').toLowerCase();
+}
+function sltsCaseSame(a, b) {
+  const na = sltsNormCase(a), nb = sltsNormCase(b);
+  if (!na || !nb) return false;
+  return na === nb || (typeof matchCaseNumbers === 'function' && matchCaseNumbers(a, b));
+}
+/** เลขคดีนี้มีมากกว่า 1 จุดในเส้นทางปัจจุบันหรือไม่ */
+function sltsCaseShared(caseNumber, stops) {
+  const list = Array.isArray(stops) ? stops : (Array.isArray(state.currentRouteStops) ? state.currentRouteStops : []);
+  let n = 0;
+  for (const x of list) { if (x && sltsCaseSame(x.caseNumber, caseNumber) && ++n > 1) return true; }
+  return false;
+}
+/** ที่อยู่เดียวกันระดับบ้าน (บ้านเลขที่ + หมู่ ต้องตรงกัน — หมู่บ้านเดียวกันยังไม่พอ) */
+function sltsAddrKey(t) {
+  const x = String(t || '').replace(/[๐-๙]/g, (d) => String('๐๑๒๓๔๕๖๗๘๙'.indexOf(d)))
+    .replace(/^\s*(บ้านเลขที่|เลขที่)\s*/, '').replace(/\s*(จ\.|จังหวัด)\s*\S+\s*$/, '').trim();
+  const house = (x.match(/^([0-9]+(?:\/[0-9]+)?)/) || [])[1] || '';
+  const moo = (x.match(/(?:ม\.|หมู่(?:ที่)?)\s*([0-9]+)/) || [])[1] || '';
+  return { flat: x.replace(/\s+/g, ''), house, moo };
+}
+function sltsLocSame(a, b) {
+  const x = String(a || '').trim(), y = String(b || '').trim();
+  if (!x || !y) return false;
+  const A = sltsAddrKey(x), B = sltsAddrKey(y);
+  if (A.flat && A.flat === B.flat) return true;
+  if (A.house || B.house) return A.house === B.house && (!A.moo || !B.moo || A.moo === B.moo);
+  return typeof matchLocations === 'function' && matchLocations(x, y);   // ไม่มีบ้านเลขที่ (เช่น ที่ทำการ อบต.)
+}
+/** จุด stop กับข้อมูลอ้างอิง ref ({id, stopId, caseNumber, originalCaseNumber, locationText}) เป็นหมายเดียวกันหรือไม่ */
+function sltsStopIs(stop, ref, stops) {
+  if (!stop || !ref) return false;
+  const rid = ref.id || ref.stopId;
+  if (rid && stop.id) return rid === stop.id;
+  if (!sltsRecipSame(stop.recipient, ref.recipient)) return false;
+  const rc = ref.originalCaseNumber || ref.caseNumber;
+  const sc = stop.caseNumber;
+  if (sltsNormCase(sc) && (sltsNormCase(ref.caseNumber) || sltsNormCase(ref.originalCaseNumber))) {
+    if (!(sltsCaseSame(sc, ref.caseNumber) || sltsCaseSame(sc, ref.originalCaseNumber))) return false;
+    return sltsCaseShared(sc, stops) ? sltsLocSame(stop.locationText, ref.locationText) : true;
+  }
+  return sltsLocSame(stop.locationText, ref.locationText);
+}
+window.sltsStopIs = sltsStopIs;
+window.sltsCaseShared = sltsCaseShared;
+
+/** v2.10.5: ผู้รับหมาย — คดีเดียวกันแต่ผู้รับต่างกัน = คนละหมาย */
+function sltsRecipKey(v) {
+  return String(v || '').replace(/[๐-๙]/g, (d) => String('๐๑๒๓๔๕๖๗๘๙'.indexOf(d))).replace(/\(.*?\)/g, '').replace(/[\s.]+/g, '');
+}
+function sltsRecipSame(a, b) {
+  const x = sltsRecipKey(a), y = sltsRecipKey(b);
+  return !x || !y || x === y;
+}
+/** จุดส่งหมายที่กำลังถ่าย (เลือกจากรายการ) — ใช้แนบชื่อผู้รับ/รหัสหมายกับภาพ */
+function sltsActiveStop(caseNumber) {
+  const t = state.activeRouteStopTarget;
+  if (!t) return null;
+  const st = (state.currentRouteStops || []).find((x) => x && t.id && x.id === t.id) || null;
+  if (!st) return null;
+  if (caseNumber && st.caseNumber && !sltsCaseSame(st.caseNumber, caseNumber)) return null; // ผู้ใช้เปลี่ยนเลขคดีในฟอร์มเอง
+  return st;
+}
+window.sltsRecipSame = sltsRecipSame;
+/** ฐานะผู้รับ เช่น "จำเลยที่ 2", "โจทก์" และชื่อ (ตัดฐานะออก) */
+function sltsRoleOf(v) {
+  const m = String(v || '').match(/(จำเลยร่วม|จำเลย|โจทก์ร่วม|โจทก์|ผู้ร้องสอด|ผู้ร้องขัดทรัพย์|ผู้ร้อง|ผู้คัดค้าน|ผู้เสียหาย|ผู้ค้ำประกัน|ลูกหนี้|เจ้าหนี้|ผู้จัดการมรดก|ทนาย\S*)\s*(ที่\s*[0-9๐-๙]+)?/);
+  return m ? (m[1] + (m[2] ? m[2].replace(/\s+/g, ' ').replace(/^ที่\s*/, 'ที่ ') : '')).trim() : '';
+}
+function sltsNameOf(v) {
+  const r = sltsRoleOf(v); let t = String(v || '');
+  if (r) { const i = t.search(/(จำเลยร่วม|จำเลย|โจทก์ร่วม|โจทก์|ผู้ร้องสอด|ผู้ร้องขัดทรัพย์|ผู้ร้อง|ผู้คัดค้าน|ผู้เสียหาย|ผู้ค้ำประกัน|ลูกหนี้|เจ้าหนี้|ผู้จัดการมรดก|ทนาย)/); if (i > 0) t = t.slice(0, i); }
+  return t.trim() || String(v || '');
+}
+window.sltsRoleOf = sltsRoleOf; window.sltsNameOf = sltsNameOf;
+window.sltsActiveStop = sltsActiveStop;
+
+// v2.9.5: ภาพที่ผู้ใช้ "เอาออกจากหมายนี้" แล้ว — ไม่ให้ระบบจับคู่ภาพนั้นกลับมาใส่หมายนี้อีก
+const SLTS_DETACH_KEY = 'slts_photo_detached_v1';
+function sltsDetachedMap() { try { return JSON.parse(localStorage.getItem(SLTS_DETACH_KEY) || '{}'); } catch (_) { return {}; } }
+function sltsRowFileId(row) {
+  const f = String((row && row['Drive File ID']) || '').trim();
+  if (f) return f;
+  const link = String((row && (row['ลิงก์รูปภาพใน Google Drive'] || row['ลิงก์รูปภาพ'])) || '');
+  const m = link.match(/[?&]f=([^&]+)/) || link.match(/id=([a-zA-Z0-9_-]{10,})/) || link.match(/\/d\/([a-zA-Z0-9_-]{10,})/);
+  return m ? decodeURIComponent(m[1]) : '';
+}
+function sltsRowDetachedFor(stop, row) {
+  if (!stop || !stop.id) return false;
+  // v2.10: ภาพที่ผูกกับหมายอื่นในบัญชีจ่ายหมาย / ระบุว่าไม่ใช่ของหมายนี้ → ไม่ใช้กับจุดนี้
+  const link = Number((row && row['รหัสหมาย (บัญชีจ่ายหมาย)']) || 0);
+  if (link) {
+    const m = String(stop.id).match(/^issued_(\d+)$/);
+    if (m && (link === -Number(m[1]) || (link > 0 && link !== Number(m[1])))) return true;
+    if (!m && link > 0 && stop.source === 'issued') return true;
+  }
+  const list = sltsDetachedMap()[stop.id];
+  if (!list || !list.length) return false;
+  const f = sltsRowFileId(row);
+  return Boolean(f && list.includes(f));
+}
+window.sltsRowFileId = sltsRowFileId;
+
+/** บันทึกเส้นทางปัจจุบัน (เครื่อง + เซิร์ฟเวอร์) */
+window.sltsPersistRoute = function() {
+  try {
+    const uId = getRouteDeliveryUserKey();
+    localStorage.setItem('slts_shared_route_stops', JSON.stringify(state.currentRouteStops));
+    // เก็บข้อมูลเดิมของเส้นทาง (ผู้รับ/ประเภท) ไว้ — ถ้าหาย ระบบจะไม่ยอมรับเส้นทางนี้แล้วไปหยิบสำเนาเก่ามาแทน
+    let prev = {}; try { prev = JSON.parse(localStorage.getItem('slts_user_route_' + uId) || '{}') || {}; } catch (_) {}
+    const me = String((state.currentUser && state.currentUser.username) || uId || '').toLowerCase();
+    localStorage.setItem('slts_user_route_' + uId, JSON.stringify(Object.assign({ user_id: me, target_user_id: me }, prev, {
+      stops: cleanStopsForStorage(state.currentRouteStops), startLocation: state.routeStartLocation, endLocation: state.routeEndLocation,
+      isRoundTrip: state.isRoundTrip, timestamp: new Date().toISOString()
+    })));
+    if (typeof saveCurrentRouteStopsHistory === 'function') saveCurrentRouteStopsHistory(state.currentRouteStops);
+    if (window.SLTS && SLTS.route && SLTS.route.persist) SLTS.route.persist('mobile');
+  } catch (e) {}
+  if (typeof saveRouteToServer === 'function' && navigator.onLine) saveRouteToServer();
+};
+
+/** เอาภาพออกจากหมาย (ในเครื่อง) — หมายกลับเป็น "ยังไม่ส่ง" และจำไว้ไม่จับคู่ภาพนี้กลับมาอีก */
+window.sltsDetachStopPhoto = function(stop, opts = {}) {
+  if (!stop) return;
+  // รายการอาจถูกสร้างใหม่ระหว่างรอผู้ใช้ยืนยัน → ใช้ object ปัจจุบันตาม id
+  if (stop.id) { const cur = (state.currentRouteStops || []).find((x) => x && x.id === stop.id); if (cur && cur !== stop) { ['driveFileId', 'capturedPhotoUrl'].forEach((k) => { if (!cur[k] && stop[k]) cur[k] = stop[k]; }); stop = cur; } }
+  const fid = String(stop.driveFileId || '').trim() || (window.sltsRowFileId ? sltsRowFileId({ 'ลิงก์รูปภาพใน Google Drive': stop.capturedPhotoUrl || '' }) : '');
+  if (stop.id && fid) {
+    const m = sltsDetachedMap(); m[stop.id] = Array.from(new Set([...(m[stop.id] || []), fid])).slice(-20);
+    try { localStorage.setItem(SLTS_DETACH_KEY, JSON.stringify(m)); } catch (_) {}
+  }
+  // v2.10: หมายจากบัญชีจ่ายหมาย → แจ้งเซิร์ฟเวอร์ว่าภาพนี้ "ไม่ใช่ของหมายนี้" (หน้ารายงานหมายจะไม่นับภาพนี้ให้หมายนี้)
+  const im = String(stop.id || '').match(/^issued_(\d+)$/);
+  if (im && fid && window.SLTS && SLTS.api) {
+    const row = (state.allSheetRows || []).find((r) => sltsRowFileId(r) === fid);
+    if (row && row._id) {
+      row['รหัสหมาย (บัญชีจ่ายหมาย)'] = String(-Number(im[1]));
+      SLTS.api('link_issued', { recordId: row._id, issuedId: -Number(im[1]) }).catch(() => {});
+    }
+  }
+  // งานในคิวของหมายนี้ (ยังไม่ส่ง) → ยกเลิก
+  try {
+    const q = getBackgroundQueue();
+    q.filter((it) => it.stopId && stop.id && it.stopId === stop.id).forEach((it) => {
+      removeBackgroundQueueItem(it.id);
+      if (window.SLTS && SLTS.vault) SLTS.vault.setStatus(it.id, 'cancelled').catch(() => {});
+    });
+    updateBackgroundQueueUI();
+  } catch (_) {}
+  // สถานะที่จำไว้ของหมายนี้
+  try {
+    const uId = getRouteDeliveryUserKey();
+    const map = getRouteStopStatusMap(uId);
+    Object.keys(map).forEach((k) => { const e = map[k]; if (e && (k === 'id_' + stop.id || (e.id && e.id === stop.id) || (!e.id && sltsStopIs(stop, e)))) delete map[k]; });
+    saveRouteStopStatusMap(map, uId);
+  } catch (_) {}
+  stop.deliveryStatus = 'pending'; stop.capturedPhotoUrl = null; stop.uploadedPhotoUrl = null; stop.driveFileId = null;
+  stop.capturedAt = null; stop.uploadedAt = null; delete stop.matchedRow;
+  if (!opts.noPersist) {
+    window.sltsPersistRoute();
+    if (typeof renderMobileRouteList === 'function') renderMobileRouteList();
+  }
+};
+
+/** ปุ่ม "ลบภาพ" ในรายการส่งหมาย */
+window.sltsRemoveStopPhoto = async function(index) {
+  const stop = (state.currentRouteStops || [])[index];
+  if (!stop) return;
+  const fid = String(stop.driveFileId || '').trim() || sltsRowFileId({ 'ลิงก์รูปภาพใน Google Drive': stop.capturedPhotoUrl || '' });
+  const queued = getBackgroundQueue().some((q) => q.stopId && q.stopId === stop.id);
+  const rec = fid ? (state.allSheetRows || []).find((r) => sltsRowFileId(r) === fid) : null;
+  const esc = (v) => String(v == null ? '' : v).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const thumb = stop.capturedPhotoUrl && !/^data:/.test(stop.capturedPhotoUrl) ? stop.capturedPhotoUrl : (stop.capturedPhotoUrl || '');
+  const html = `<div style="text-align:left;font-size:13.5px;line-height:1.5">
+      ${thumb ? `<img src="${esc(thumb)}" style="width:100%;max-height:180px;object-fit:cover;border-radius:12px;margin-bottom:8px">` : ''}
+      <b>${esc(stop.caseNumber)}</b><br><span style="color:#475569">${esc(stop.locationText || '')}</span>
+      ${rec ? `<div style="margin-top:6px;color:#64748b;font-size:12px">บันทึกบนเซิร์ฟเวอร์: ${esc(rec['เลขคดี'])} · ${esc(rec['วัน-เวลาบันทึก'] || '')}</div>` : ''}
+    </div>`;
+  if (queued || stop.deliveryStatus === 'captured_offline') {
+    const r = await Swal.fire({ icon: 'warning', title: 'ลบภาพของหมายนี้?', html: html + '<p style="margin-top:8px;font-size:12.5px;color:#b45309">ภาพยังไม่ได้ส่งขึ้นระบบ — จะยกเลิกการส่งและลบภาพนี้</p>', showCancelButton: true, confirmButtonText: 'ลบภาพ', cancelButtonText: 'ยกเลิก', confirmButtonColor: '#dc2626' });
+    if (r.isConfirmed) window.sltsDetachStopPhoto(stop);
+    return;
+  }
+  const r = await Swal.fire({
+    icon: 'warning', title: 'ลบภาพของหมายนี้?', html,
+    showCancelButton: true, showDenyButton: Boolean(rec),
+    confirmButtonText: rec ? 'ลบภาพบนเซิร์ฟเวอร์ด้วย' : 'เอาภาพออกจากหมายนี้',
+    denyButtonText: 'เอาออกจากหมายนี้เท่านั้น', cancelButtonText: 'ยกเลิก',
+    confirmButtonColor: '#dc2626', denyButtonColor: '#475569'
+  });
+  if (r.isDenied || (r.isConfirmed && !rec)) { window.sltsDetachStopPhoto(stop); return; }
+  if (!r.isConfirmed) return;
+  try {
+    Swal.fire({ title: 'กำลังลบภาพ…', allowOutsideClick: false, showConfirmButton: false, didOpen: () => Swal.showLoading() });
+    const res = await SLTS.api('delete_photo', { recordId: rec._id, fileId: fid });
+    if (!res || res.status !== 'success') throw new Error((res && res.message) || 'ลบไม่สำเร็จ');
+    state.allSheetRows = (state.allSheetRows || []).filter((x) => x !== rec);
+    window.sltsDetachStopPhoto(stop);
+    Swal.fire({ toast: true, position: 'top', icon: 'success', title: 'ลบภาพแล้ว', timer: 1800, showConfirmButton: false });
+  } catch (e) {
+    const again = await Swal.fire({ icon: 'error', title: 'ลบบนเซิร์ฟเวอร์ไม่สำเร็จ', text: (e && e.message) || String(e), showCancelButton: true, confirmButtonText: 'เอาออกจากหมายนี้เท่านั้น', cancelButtonText: 'ปิด' });
+    if (again.isConfirmed) window.sltsDetachStopPhoto(stop);
+  }
+};
+
 function matchStopWithSheetRow(stop, row) {
   if (!stop || !row) return false;
+  // v2.10.5: คดีเดียวกันแต่ผู้รับต่างกัน = คนละหมาย (ภาพระบุผู้รับไว้แล้ว)
+  if (!sltsRecipSame(stop.recipient, row['ผู้รับหมาย'])) return false;
+  // ภาพเก่าที่ไม่ระบุผู้รับ/ไม่ผูกหมาย แต่บ้านนี้มีผู้รับหลายคนในคดีเดียวกัน → ระบุไม่ได้ว่าเป็นของใคร ไม่จับคู่อัตโนมัติ
+  if (stop.recipient && !row['ผู้รับหมาย'] && !Number(row['รหัสหมาย (บัญชีจ่ายหมาย)'] || 0)) {
+    const sk = sltsRecipKey(stop.recipient);
+    const rLoc0 = String(row['ที่ตั้งส่งหมาย (เต็ม)'] || row['ที่ตั้งส่งหมาย'] || '').trim();
+    const twin = (state.currentRouteStops || []).some((x) => x && x !== stop && x.recipient && sltsRecipKey(x.recipient) !== sk
+      && sltsCaseSame(x.caseNumber, stop.caseNumber) && sltsLocSame(x.locationText, stop.locationText) && (!rLoc0 || sltsLocSame(rLoc0, x.locationText)));
+    if (twin) return false;
+  }
 
   const rCase = String(row['เลขคดี'] || row['หมายเลขคดี'] || row['หมายเลขคดีดำ'] || row['เลขคดีดำ'] || row['caseNumber'] || '').trim();
   const sCase = String(stop.caseNumber || '').trim();
   const isGenericCase = !sCase || sCase === 'หมายส่ง' || sCase === '-' || sCase === 'undefined';
   const isGenericRowCase = !rCase || rCase === 'หมายส่ง' || rCase === '-' || rCase === 'undefined';
 
-  // 1. ตรวจสอบ Case Number ก่อนหากไม่ใช่ค่าว่างหรือค่า generic
+  // 1. v2.9.1: มีเลขคดีทั้งคู่ → เลขคดีต้องตรงกัน (ต่างคดี = ไม่ใช่หมายเดียวกัน แม้ที่อยู่ตรงกัน)
+  //    คดีนี้มีหลายที่อยู่ในเส้นทาง → ต้องตรวจที่อยู่ต่อด้านล่างด้วย
   if (!isGenericCase && !isGenericRowCase) {
-    if (typeof matchCaseNumbers === 'function') {
-      if (matchCaseNumbers(rCase, sCase)) return true;
-    } else if (rCase.replace(/\s+/g, '') === sCase.replace(/\s+/g, '')) {
-      return true;
-    }
+    if (!sltsCaseSame(rCase, sCase)) return false;
+    if (!sltsCaseShared(sCase)) return true;
   }
 
   // 2. ตรวจสอบข้อความที่ตั้งส่งหมาย (Full location text)
   const rLoc = String(row['ที่ตั้งส่งหมาย (เต็ม)'] || row['ที่ตั้งส่งหมาย'] || row['ที่อยู่'] || row['ที่ตั้ง'] || row['locationText'] || row['สถานที่'] || '').trim();
   const sLoc = String(stop.locationText || '').trim();
+  // v2.9.1: คดีเดียวกันหลายที่อยู่ → ต้องตรงระดับบ้าน (บ้านเลขที่ + หมู่), ไม่มีเลขคดี → เทียบแบบเดิม
+  if (!isGenericCase && !isGenericRowCase) return Boolean(rLoc && sLoc && sltsLocSame(rLoc, sLoc));
   if (rLoc && sLoc && matchLocations(rLoc, sLoc)) {
     return true;
   }
@@ -636,9 +931,11 @@ function matchStopWithSheetRow(stop, row) {
       const dLng = Math.abs(Number(stop.lng) - rLng);
       // delta < 0.00045 ประมาณ ~50 เมตร
       if (dLat < 0.00045 && dLng < 0.00045) {
-        if (sSub && (rSub === sSub || rLoc.includes(sSub))) return true;
+        // ถึงตรงนี้ได้ = ไม่มีเลขคดี หรือคดีเดียวกันหลายที่อยู่ → ต้องบ้านเลขที่ตรงกัน (ตำบลเดียวกันไม่พอ)
+        const caseKnown = !isGenericCase && !isGenericRowCase;
+        if (!caseKnown && sSub && (rSub === sSub || rLoc.includes(sSub))) return true;
         if (sHouse && (rHouse === sHouse || rLoc.includes(sHouse))) return true;
-        if (!sSub && !sHouse) return true;
+        if (!caseKnown && !sSub && !sHouse) return true;
       }
     }
   }
@@ -1392,6 +1689,11 @@ async function processBackgroundQueue() {
   if (Date.now() < bgQueuePausedUntil) {
     return;
   }
+  // v2.9.0: กำลังถ่ายภาพ → รอให้ถ่ายเสร็จก่อน (ให้กล้องได้เครื่องเต็มที่)
+  if (typeof isCaptureInProgress !== 'undefined' && isCaptureInProgress) {
+    setTimeout(() => processBackgroundQueue(), 1500);
+    return;
+  }
 
   // v2.0: ยังไม่ล็อกอิน (ไม่มี token) → พักคิวไว้ก่อน ภาพยังอยู่ในเครื่องครบ
   if (window.SLTS && SLTS.auth && !SLTS.auth.getToken()) {
@@ -1442,6 +1744,12 @@ async function processBackgroundQueue() {
     currentItem.payload.action = 'upload_image';
     // v2.0: รหัสอ้างอิงงานถ่ายภาพ → เซิร์ฟเวอร์ใช้กันบันทึกซ้ำ เมื่อเน็ตหลุดตอนรอคำตอบแล้วส่งใหม่
     if (!currentItem.payload.clientUploadId) currentItem.payload.clientUploadId = currentItem.id;
+    // v2.10: ผูกภาพกับหมายในบัญชีจ่ายหมาย (จุดจากบัญชีจ่ายหมาย = "issued_<id>") → หน้ารายงานหมายจับคู่ได้ตรงรายการ
+    if (!currentItem.payload.stopId && currentItem.stopId) currentItem.payload.stopId = currentItem.stopId;
+    if (!currentItem.payload.recipient && currentItem.payload.stopId) {
+      const st = (state.currentRouteStops || []).find((x) => x && x.id === currentItem.payload.stopId);
+      if (st && st.recipient) currentItem.payload.recipient = st.recipient;
+    }
     if (!currentItem.payload.uploader) {
       currentItem.payload.uploader = state.currentUser?.username || '';
       currentItem.payload.uploadedBy = state.currentUser?.username || '';
@@ -1657,7 +1965,7 @@ function showCustomLoading(title = 'กำลังโหลดข้อมู�
     html: `
       <div class="logo-loading-box">
         <div class="logo-loading-wrapper">
-          <img src="img/logo.png" alt="ตราศาลจังหวัดอุดรธานี" class="logo-loading-img">
+          <img src="img/logo.png" alt="SLTS" class="logo-loading-img">
           <div class="logo-spinner-ring"></div>
         </div>
         <div class="logo-loading-text">
@@ -1700,7 +2008,8 @@ document.addEventListener('DOMContentLoaded', () => {
   initMobileHandoffReceiver();
   renderDesktopFormHistoryCard();
   updateBackgroundQueueUI();
-  processBackgroundQueue();
+  // v2.9.4: ส่งคิวที่ค้างเฉพาะเมื่อเข้าสู่ระบบแล้ว (ยังไม่ล็อกอิน = ส่งไม่ได้อยู่แล้ว ไม่ต้องเปลืองเครื่อง)
+  if (state.currentUser && state.currentUser.role && state.currentUser.role !== 'guest') processBackgroundQueue();
 
   // กู้คืนเป้าหมายการส่งหมายที่เลือกไว้ (ถ่ายภาพหมายนี้) ข้ามการรีเฟรชหรือสลับเคลียร์แอพ
   try {
@@ -1757,26 +2066,20 @@ document.addEventListener('DOMContentLoaded', () => {
   const isLoggedIn = !!state.currentUser && state.currentUser.role && state.currentUser.role !== 'guest' && !!state.currentUser.username;
 
   if (isMobileView()) {
-    // จอมือถือ หรือ Tablet โหมดมือถือ: เมื่อเปิดเข้าใช้งานให้เข้าสู่โหมดกล้องทันทีเสมอ
-    openCameraModal().catch(e => console.warn('Camera open error:', e));
-
-    // หากไม่ได้อยู่ในสถานะล็อกอินอยู่ ให้มี Pop Up บังคับให้ล็อกอินไว้ด้านบนเสมอ
+    // v2.9.4: ต้องเข้าสู่ระบบก่อนเสมอ — ยังไม่ล็อกอิน: หน้าล็อกอินเท่านั้น (ไม่เปิดกล้อง/GPS) ล็อกอินแล้วจึงเปิดกล้อง (closeLoginModal)
     if (!isLoggedIn) {
-      setTimeout(() => {
-        openLoginModal(true);
-      }, 350);
+      openLoginModal(true);
     } else {
+      openCameraModal().catch(e => console.warn('Camera open error:', e));
       enforceProvinceBoundaryOnStartup();
     }
   } else {
     // จอคอมพิวเตอร์ หรือ Tablet โหมด PC: แสดงหน้าแบบฟอร์ม 2 คอลัมน์ตามเดิม
     switchTab('form');
 
-    // ตรวจสอบการเข้าสู่ระบบ: หากยังไม่ได้ล็อกอิน ให้แสดง Pop Up ล็อกอินขึ้นมาบังทันที เพื่อป้องกันบุคคลภายนอกเข้าใช้งานระบบ
+    // ตรวจสอบการเข้าสู่ระบบ: หากยังไม่ได้ล็อกอิน ให้แสดงหน้าล็อกอินทันที เพื่อป้องกันบุคคลภายนอกเข้าใช้งานระบบ
     if (!isLoggedIn) {
-      setTimeout(() => {
-        openLoginModal(true);
-      }, 250);
+      openLoginModal(true);
     }
 
     // ตรวจสอบและขออนุญาตเข้าถึงกล้องในระบบสำหรับหน้าจอคอมพิวเตอร์ / โหมด PC
@@ -2449,6 +2752,7 @@ window.performDirectLogout = function(sourceMode = (sltsMobileLogic() ? 'mobile'
 
   if (elements.userDropdownMenu) elements.userDropdownMenu.classList.add('hidden');
   updateAuthUI();
+  try { const pw = document.getElementById('loginPassword'); if (pw) pw.value = ''; } catch (_) {} // v2.9.4: ไม่ค้างรหัสผ่านไว้ในช่อง
 
   // ปิด SweetAlert ทันที
   Swal.close();
@@ -2488,6 +2792,12 @@ window.handleGlobalClick = function(e) {
 
 window.openLoginModal = function(isForced = false) {
   if (!elements.loginModal) return;
+  // v2.9.4: บังคับล็อกอิน = หน้าล็อกอินเต็มจอ ส่วนอื่นซ่อนและหยุดทำงาน (กล้อง/หน้าแผนที่)
+  if (isForced) {
+    document.documentElement.classList.add('slts-need-login');
+    try { if (typeof window.pauseCameraStream === 'function') window.pauseCameraStream(); } catch (_) {}
+    try { if (typeof window.sltsCloseRouteScreen === 'function') window.sltsCloseRouteScreen(); } catch (_) {}
+  }
   elements.loginModal.classList.remove('hidden');
   elements.loginModal.classList.add('flex');
   const closeBtn = elements.loginModal.querySelector('button[onclick="closeLoginModal()"]');
@@ -2504,6 +2814,8 @@ window.openLoginModal = function(isForced = false) {
 
 window.closeLoginModal = function() {
   if (!elements.loginModal) return;
+  if (state.currentUser && state.currentUser.role && state.currentUser.role !== 'guest') document.documentElement.classList.remove('slts-need-login');
+  else if (document.documentElement.classList.contains('slts-need-login')) return; // ยังไม่ล็อกอิน ปิดหน้าล็อกอินไม่ได้
   elements.loginModal.classList.add('hidden');
   elements.loginModal.classList.remove('flex');
 
@@ -2899,6 +3211,46 @@ window.closeAddUserModal = function() {
  * 3. บันทึกและอัปเดตตาราง "รายชื่อผู้ใช้งานทั้งหมด" ทันทีโดยไม่ต้องรีเฟรชหน้าเว็บ
  * 4. รองรับการรับค่า initialData เพื่อคงข้อมูลเดิมเมื่อกลับมาจากการเลือกจังหวัด
  */
+
+/** ช่องคำนำหน้า / ชื่อ / นามสกุล / ตำแหน่ง (ใช้ในรายงานผลหมายและจับคู่ผู้ส่งในตารางโซน) */
+function userNameFieldsHtml(prefix, v) {
+  v = v || {};
+  const e = (x) => escapeHtmlAttr(String(x || ''));
+  const cls = 'w-full px-3 py-2 bg-gray-50 border border-gray-300 rounded-xl text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 focus:bg-white transition';
+  return `
+    <div class="grid grid-cols-1 sm:grid-cols-12 gap-3 text-left">
+      <div class="sm:col-span-3">
+        <label class="block text-xs font-semibold text-gray-700 mb-1">คำนำหน้า</label>
+        <input type="text" id="${prefix}Title" list="${prefix}TitleList" value="${e(v.title)}" class="${cls}" placeholder="นาย / นาง / นางสาว">
+        <datalist id="${prefix}TitleList"><option value="นาย"><option value="นาง"><option value="นางสาว"><option value="ว่าที่ร้อยตรี"><option value="ว่าที่ร้อยตรีหญิง"></datalist>
+      </div>
+      <div class="sm:col-span-4">
+        <label class="block text-xs font-semibold text-gray-700 mb-1">ชื่อ <span class="text-rose-500">*</span></label>
+        <input type="text" id="${prefix}FirstName" value="${e(v.firstName)}" class="${cls}" placeholder="เช่น เอกวิทย์">
+      </div>
+      <div class="sm:col-span-5">
+        <label class="block text-xs font-semibold text-gray-700 mb-1">นามสกุล <span class="text-rose-500">*</span></label>
+        <input type="text" id="${prefix}LastName" value="${e(v.lastName)}" class="${cls}" placeholder="เช่น ลาดล้าย">
+      </div>
+      <div class="sm:col-span-12">
+        <label class="block text-xs font-semibold text-gray-700 mb-1">ตำแหน่ง</label>
+        <input type="text" id="${prefix}Position" list="${prefix}PositionList" value="${e(v.position)}" class="${cls}" placeholder="เช่น เจ้าพนักงานศาลยุติธรรมปฏิบัติงาน">
+        <datalist id="${prefix}PositionList"><option value="เจ้าพนักงานศาลยุติธรรมปฏิบัติงาน"><option value="เจ้าพนักงานศาลยุติธรรมชำนาญงาน"><option value="เจ้าพนักงานศาลยุติธรรมอาวุโส"><option value="เจ้าหน้าที่ศาลยุติธรรมปฏิบัติงาน"><option value="เจ้าหน้าที่ศาลยุติธรรมชำนาญงาน"><option value="นิติกร"></datalist>
+        <p class="text-[10px] text-gray-400 mt-1">ชื่อ-นามสกุลและตำแหน่งใช้เป็นผู้ส่งหมาย/ผู้รายงานในแบบรายงานผลหมาย และใช้จับคู่ชื่อผู้ส่งในตารางโซนจ่ายหมาย</p>
+      </div>
+      <div class="sm:col-span-12">
+        <label class="block text-xs font-semibold text-gray-700 mb-1"><i class="fa-brands fa-google text-rose-500 mr-1"></i>อีเมล Google (เข้าสู่ระบบด้วย Google)</label>
+        <input type="email" id="${prefix}GoogleEmail" value="${e(v.googleEmail)}" class="${cls}" placeholder="เช่น somchai@gmail.com (เว้นว่างได้)" autocomplete="off">
+      </div>
+    </div>`;
+}
+function readUserNameFields(prefix) {
+  const g = (k) => (document.getElementById(prefix + k)?.value || '').trim().replace(/\s+/g, ' ');
+  const title = g('Title'); const firstName = g('FirstName'); const lastName = g('LastName'); const position = g('Position');
+  const googleEmail = g('GoogleEmail').toLowerCase();
+  return { title, firstName, lastName, position, googleEmail, fullName: firstName ? `${title}${firstName} ${lastName}`.trim() : '' };
+}
+
 window.openAddUserModal = function(initialData = {}) {
   const isAdmin = state.currentUser && state.currentUser.role === 'admin';
   const isLocalAdvisor = state.currentUser && state.currentUser.role === 'local_advisor';
@@ -3045,16 +3397,8 @@ window.openAddUserModal = function(initialData = {}) {
               <input type="text" id="modalNewUsername" value="${escapeHtmlAttr(currentUsername)}" class="w-full pl-8 pr-3 py-2 bg-gray-50 border border-gray-300 rounded-xl text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 focus:bg-white transition" placeholder="เช่น officer01" required autocomplete="off" />
             </div>
           </div>
-          <div>
-            <label class="block text-xs font-semibold text-gray-700 mb-1">ชื่อ-สกุล / ชื่อแสดง</label>
-            <div class="relative">
-              <div class="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-gray-400">
-                <i class="fa-solid fa-id-card text-xs"></i>
-              </div>
-              <input type="text" id="modalNewFullName" value="${escapeHtmlAttr(currentFullName)}" class="w-full pl-8 pr-3 py-2 bg-gray-50 border border-gray-300 rounded-xl text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 focus:bg-white transition" placeholder="เช่น นายสมชาย ส่งหมาย" />
-            </div>
-          </div>
         </div>
+        ${userNameFieldsHtml('modalNew', initialData)}
 
         <div>
           <label class="block text-xs font-semibold text-gray-700 mb-1">รหัสผ่าน (Password) <span class="text-rose-500">*</span></label>
@@ -3128,7 +3472,7 @@ window.openProvincePickerForAddUser = function() {
   // บันทึกข้อมูลที่ผู้ใช้กรอกค้างไว้ในฟอร์มเพื่อไม่ให้สูญหาย
   window._addUserFormDataBuffer = {
     username: (document.getElementById('modalNewUsername')?.value || '').trim(),
-    fullName: (document.getElementById('modalNewFullName')?.value || '').trim(),
+    ...readUserNameFields('modalNew'),
     password: (document.getElementById('modalNewPassword')?.value || '').trim(),
     role: document.getElementById('modalNewRole')?.value || 'user',
     courtCategory: document.getElementById('modalNewCourtCategory')?.value || 'ศาลจังหวัด',
@@ -3284,11 +3628,16 @@ window.handleModalCreateUser = function(e) {
   }
 
   const username = (document.getElementById('modalNewUsername')?.value || '').trim();
-  const fullName = (document.getElementById('modalNewFullName')?.value || '').trim();
+  const nf = readUserNameFields('modalNew');
+  const fullName = nf.fullName;
   const password = (document.getElementById('modalNewPassword')?.value || '').trim();
 
   if (!username || !password) {
     Swal.fire('ข้อมูลไม่ครบถ้วน', 'กรุณากรอกชื่อผู้ใช้และรหัสผ่าน', 'warning');
+    return;
+  }
+  if (!nf.firstName || !nf.lastName) {
+    Swal.fire('ข้อมูลไม่ครบถ้วน', 'กรุณากรอกชื่อและนามสกุล (ใช้ในการรายงานผลหมาย)', 'warning');
     return;
   }
 
@@ -3350,6 +3699,7 @@ window.handleModalCreateUser = function(e) {
     'ประเภทศาล': courtCategory,
     'ศาลที่สังกัด': assignedCourt,
     'จังหวัดที่ส่งหมาย': assignedProvince,
+    title: nf.title, firstName: nf.firstName, lastName: nf.lastName, position: nf.position, googleEmail: nf.googleEmail,
     name: fullName || (role === 'admin' ? `Admin (${username})` : (role === 'local_advisor' ? `Local Advisor (${username})` : `เจ้าหน้าที่ (${username})`)),
     createdAt: dateNow
   };
@@ -3481,6 +3831,7 @@ function renderUserList() {
           </div>
           <div>
             <p class="font-bold text-gray-900 leading-tight">${u.name || u.username}</p>
+            ${u.firstName ? (u.position ? `<p class="text-[11px] text-gray-500 leading-tight">${escapeHtmlAttr(u.position)}</p>` : '') : '<p class="text-[11px] text-amber-600 leading-tight"><i class="fa-solid fa-triangle-exclamation"></i> ยังไม่ได้กรอกชื่อ-นามสกุล (ใช้ในรายงานหมาย)</p>'}
             <p class="text-xs text-gray-500 font-mono">@${u.username}</p>
           </div>
         </div>
@@ -3634,9 +3985,10 @@ window.editUserModal = function(username) {
     title: `แก้ไขข้อมูลผู้ใช้ (@${username})`,
     html: `
       <div class="text-left space-y-3 pt-2">
+        ${userNameFieldsHtml('swalEdit', user)}
         <div>
-          <label class="block text-xs font-bold text-gray-700 mb-1">ชื่อ-นามสกุล / ชื่อแสดง *</label>
-          <input type="text" id="swalEditName" value="${user.name || user.username}" class="w-full bg-white border border-gray-300 rounded-xl px-3.5 py-2 text-sm focus:border-blue-500">
+          <label class="block text-xs font-bold text-gray-700 mb-1">ชื่อแสดง (ว่างไว้ = ใช้ชื่อ-นามสกุล)</label>
+          <input type="text" id="swalEditName" value="${escapeHtmlAttr(user.firstName && user.name !== ((user.title || '') + user.firstName + ' ' + (user.lastName || '')).trim() ? (user.name || '') : '')}" placeholder="${escapeHtmlAttr(user.username)}" class="w-full bg-white border border-gray-300 rounded-xl px-3.5 py-2 text-sm focus:border-blue-500">
         </div>
         ${roleSectionHtml}
         ${courtSectionHtml}
@@ -3699,15 +4051,17 @@ window.editUserModal = function(username) {
     cancelButtonText: 'ยกเลิก',
     confirmButtonColor: '#2563eb',
     preConfirm: () => {
-      const name = document.getElementById('swalEditName').value.trim();
-      if (!name) {
-        Swal.showValidationMessage('กรุณาระบุชื่อ-นามสกุล');
+      const nf = readUserNameFields('swalEdit');
+      if (!nf.firstName || !nf.lastName) {
+        Swal.showValidationMessage('กรุณากรอกชื่อและนามสกุล (ใช้ในการรายงานผลหมาย)');
         return false;
       }
+      const name = document.getElementById('swalEditName').value.trim() || nf.fullName;
+      const nameFields = { title: nf.title, firstName: nf.firstName, lastName: nf.lastName, position: nf.position, googleEmail: nf.googleEmail };
 
       if (isLocalAdvisor) {
         return {
-          name: name,
+          name: name, ...nameFields,
           role: 'user',
           courtCategory: user.courtCategory || 'ศาลจังหวัด',
           assignedCourt: currentAssignedCourt,
@@ -3729,11 +4083,14 @@ window.editUserModal = function(username) {
         assignedCourt = buildCourtNameFromCategoryAndProvince(courtCategory, assignedProvince);
       }
 
-      return { name, role, courtCategory, assignedCourt, assignedProvince };
+      return { name, ...nameFields, role, courtCategory, assignedCourt, assignedProvince };
     }
   }).then((res) => {
     if (res.isConfirmed && res.value) {
       user.name = res.value.name;
+      user.title = res.value.title; user.firstName = res.value.firstName; user.lastName = res.value.lastName; user.position = res.value.position;
+      user.googleEmail = res.value.googleEmail || '';
+      user.fullName = res.value.firstName ? `${res.value.title}${res.value.firstName} ${res.value.lastName}`.trim() : user.name;
       if (!isPrimary && !isLocalAdvisor) user.role = res.value.role;
       if (!isLocalAdvisor) {
         user.courtCategory = res.value.courtCategory;
@@ -3745,6 +4102,7 @@ window.editUserModal = function(username) {
       // ถ้าแก้ไขบัญชีที่ล็อกอินอยู่ ให้ sync session ด้วย
       if (state.currentUser && state.currentUser.username === username) {
         state.currentUser.name = user.name;
+        Object.assign(state.currentUser, { title: user.title, firstName: user.firstName, lastName: user.lastName, position: user.position, fullName: user.fullName });
         state.currentUser.role = user.role;
         state.currentUser.courtCategory = user.courtCategory;
         state.currentUser.assignedCourt = user.assignedCourt;
@@ -4409,8 +4767,10 @@ window.switchTab = function(tabName) {
     // โหลดข้อมูลแบบ Smart Cache 1 นาที (ดึงข้อมูลรอในเบื้องหลังทันที)
     loadGoogleSheetData(false);
 
-    // บนหน้าจอ Desktop หรือโหมด PC: แสดง Pop Up ค้นหาข้อมูลเจาะจงทันทีเมื่อเข้าหน้าตารางทุกครั้ง
-    if (!isMobileView()) {
+    // บนหน้าจอ Desktop หรือโหมด PC: แสดง Pop Up ค้นหาข้อมูลเจาะจงเฉพาะครั้งแรกหลังเข้าสู่ระบบ
+    // ครั้งต่อไปผู้ใช้เปลี่ยนเงื่อนไขเองด้วยปุ่ม "ค้นหาแบบเจาะจง"
+    if (!isMobileView() && !targetSearchPromptedThisLogin()) {
+      markTargetSearchPrompted();
       setTimeout(() => {
         openTargetSearchModal();
       }, 250);
@@ -4471,11 +4831,12 @@ window.switchTab = function(tabName) {
         if (state.interactiveLeafletMap) {
           state.interactiveLeafletMap.invalidateSize();
         }
+        // v2.7.6: เพิ่มรายการจ่ายหมายใหม่ที่ยังไม่อยู่ในตาราง / ตัดรายการที่ส่งแล้ว
+        window.sltsSyncIssuedIntoMap({});
       }, 150);
     } else if (!state.currentMapFilter) {
-      setTimeout(() => {
-        openMapAreaSelectorModal();
-      }, 200);
+      // v2.7.6: มีรายการจ่ายหมายที่ยังไม่ส่ง → ข้ามการเลือกพื้นที่ ดึงรายการมาเลย (ไม่มี → เลือกพื้นที่ตามเดิม)
+      setTimeout(() => { window.sltsSyncIssuedIntoMap({ openSelectorIfEmpty: true }); }, 200);
     } else {
       setTimeout(() => {
         if (state.interactiveLeafletMap) {
@@ -4756,8 +5117,9 @@ function repositionLandscapeHUD() {
 
   if (isHardwareLandscape) {
     // 1. โหมดหน้าจอหมุนแนวนอนระดับฮาร์ดแวร์ (Auto-Rotate ON):
-    const dBottom = Math.max(16, Math.min(30, Math.round(H_dom * 0.065)));
-    const dSide = Math.max(18, Math.min(32, Math.round(W_dom * 0.04)));
+    // v2.10.15: แผนที่ย่อ/ลายน้ำชิดขอบกรอบภาพ (ไม่เว้นระยะ)
+    const dBottom = 0;
+    const dSide = 0;
 
     mapWrapper.style.setProperty('bottom', `${dBottom}px`, 'important');
     mapWrapper.style.setProperty('left', `${dSide}px`, 'important');
@@ -4772,7 +5134,7 @@ function repositionLandscapeHUD() {
     badgeWrapper.style.setProperty('left', 'auto', 'important');
     badgeWrapper.style.setProperty('transform', 'none', 'important');
     badgeWrapper.style.setProperty('transform-origin', 'center center', 'important');
-    badgeWrapper.style.setProperty('max-width', `calc(100% - ${mapWrapper.offsetWidth + dSide * 2 + 16}px)`, 'important');
+    badgeWrapper.style.setProperty('max-width', `calc(100% - ${mapWrapper.offsetWidth + 8}px)`, 'important');
 
   } else if (gyro === 90 || document.body.classList.contains('gyro-landscape-90')) {
     // 2. แนวนอนซ้าย (Virtual Landscape 90: หัวเครื่องไปทางซ้าย มือขวาจับปุ่มชัตเตอร์)
@@ -4782,8 +5144,9 @@ function repositionLandscapeHUD() {
     const visualWidth = H_dom;
 
     // คำนวณระยะห่างระนาบล่าง (dBottom) และระยะห่างด้านข้าง (dSide) ให้เท่ากันและสมส่วนตามขนาดหน้าจอ
-    const dBottom = Math.max(18, Math.min(32, Math.round(visualHeight * 0.065)));
-    const dSide = Math.max(20, Math.min(36, Math.round(visualWidth * 0.04)));
+    // v2.10.15: แผนที่ย่อ/ลายน้ำชิดขอบกรอบภาพ (ไม่เว้นระยะ)
+    const dBottom = 0;
+    const dSide = 0;
 
     const mapW = mapWrapper.offsetWidth || 100;
     const mapH = mapWrapper.offsetHeight || 75;
@@ -4813,15 +5176,16 @@ function repositionLandscapeHUD() {
     badgeWrapper.style.setProperty('right', 'auto', 'important');
     badgeWrapper.style.setProperty('transform', 'rotate(-90deg)', 'important');
     badgeWrapper.style.setProperty('transform-origin', '0 0', 'important');
-    badgeWrapper.style.setProperty('max-width', `${visualWidth - dSide * 2 - mapW - 20}px`, 'important');
+    badgeWrapper.style.setProperty('max-width', `${visualWidth - mapW - 8}px`, 'important');
 
   } else if (gyro === 270 || gyro === -90 || document.body.classList.contains('gyro-landscape-270')) {
     // 3. แนวนอนขวา (Virtual Landscape 270 / -90: หัวเครื่องไปทางขวา มือซ้ายจับชัตเตอร์)
     const visualHeight = W_dom;
     const visualWidth = H_dom;
 
-    const dBottom = Math.max(18, Math.min(32, Math.round(visualHeight * 0.065)));
-    const dSide = Math.max(20, Math.min(36, Math.round(visualWidth * 0.04)));
+    // v2.10.15: แผนที่ย่อ/ลายน้ำชิดขอบกรอบภาพ (ไม่เว้นระยะ)
+    const dBottom = 0;
+    const dSide = 0;
 
     const mapW = mapWrapper.offsetWidth || 100;
     const mapH = mapWrapper.offsetHeight || 75;
@@ -4847,7 +5211,7 @@ function repositionLandscapeHUD() {
     badgeWrapper.style.setProperty('right', 'auto', 'important');
     badgeWrapper.style.setProperty('transform', 'rotate(90deg)', 'important');
     badgeWrapper.style.setProperty('transform-origin', '0 0', 'important');
-    badgeWrapper.style.setProperty('max-width', `${visualWidth - dSide * 2 - mapW - 20}px`, 'important');
+    badgeWrapper.style.setProperty('max-width', `${visualWidth - mapW - 8}px`, 'important');
 
   } else {
     // 4. แนวตั้งปกติ (Portrait): คืนค่าให้ CSS ปกติทำงาน
@@ -5559,17 +5923,26 @@ function formatThaiDateDisplay(dateInput) {
 // -------------------------------------------------------------------------
 // Helper ตรวจสอบและค้นหาจังหวัดของข้อมูลรายการ
 // -------------------------------------------------------------------------
+// v2.9.3: ตารางอำเภอ → จังหวัด สร้างครั้งเดียว (เดิมไล่ทุกอำเภอทั้งประเทศใหม่ทุกแถว → ค้นหาครั้งแรกค้าง ~1 วินาที)
+let _sltsDistProvMap = null;
+const _sltsDistProvMemo = new Map();
 function findProvinceByDistrict(districtName) {
   if (!districtName || typeof THAILAND_ADDRESS_DATA === 'undefined') return '';
-  const dClean = districtName.trim().replace(/^อ\./, '').replace(/^อำเภอ/, '').replace(/^เขต/, '');
-  for (const [prov, distObj] of Object.entries(THAILAND_ADDRESS_DATA)) {
-    for (const d of Object.keys(distObj)) {
-      if (d === districtName || d.replace(/^เขต/, '') === dClean || d.replace(/^อำเภอ/, '') === dClean) {
-        return prov;
+  const hit = _sltsDistProvMemo.get(districtName);
+  if (hit !== undefined) return hit;
+  if (!_sltsDistProvMap) {
+    _sltsDistProvMap = new Map();
+    for (const [prov, distObj] of Object.entries(THAILAND_ADDRESS_DATA)) {
+      for (const d of Object.keys(distObj)) {
+        for (const k of [d, d.replace(/^เขต/, ''), d.replace(/^อำเภอ/, '')]) if (k && !_sltsDistProvMap.has(k)) _sltsDistProvMap.set(k, prov);
       }
     }
   }
-  return '';
+  const dClean = districtName.trim().replace(/^อ\./, '').replace(/^อำเภอ/, '').replace(/^เขต/, '');
+  const prov = _sltsDistProvMap.get(districtName) || _sltsDistProvMap.get(dClean) || '';
+  if (_sltsDistProvMemo.size > 5000) _sltsDistProvMemo.clear();
+  _sltsDistProvMemo.set(districtName, prov);
+  return prov;
 }
 
 function getRowProvince(row) {
@@ -5638,6 +6011,28 @@ window.clearTargetedFilter = function() {
     loadGoogleSheetData(true, true);
   }
 };
+
+/** ตัวระบุการเข้าสู่ระบบครั้งนี้ (เปลี่ยนเมื่อเข้าสู่ระบบใหม่) — ไม่ได้เข้าสู่ระบบ = ต่อแท็บเบราว์เซอร์ */
+function targetSearchLoginKey() {
+  let tok = '';
+  try { tok = localStorage.getItem('slts_auth_token') || ''; } catch (_) {}
+  const u = state.currentUser && state.currentUser.username;
+  return u ? `${u}:${tok.slice(-24)}` : 'guest';
+}
+function targetSearchPromptedThisLogin() {
+  try {
+    const k = targetSearchLoginKey();
+    if (k === 'guest') return sessionStorage.getItem('slts_target_prompted') === 'guest';
+    return localStorage.getItem('slts_target_prompted') === k;
+  } catch (_) { return false; }
+}
+function markTargetSearchPrompted() {
+  try {
+    const k = targetSearchLoginKey();
+    if (k === 'guest') sessionStorage.setItem('slts_target_prompted', 'guest');
+    else localStorage.setItem('slts_target_prompted', k);
+  } catch (_) {}
+}
 
 /**
  * เปิด Pop Up ค้นหาข้อมูลเจาะจงในหน้าตารางประวัติส่งหมาย (เฉพาะ Desktop > 768px)
@@ -6202,7 +6597,98 @@ window.openTargetSearchModal = function() {
   });
 };
 
+/** ตัดช่องว่าง จุด ขีด เพื่อค้นหาเลขคดี/ที่อยู่โดยไม่สนรูปแบบการพิมพ์ เช่น "ล.1" = "ล1" */
+function dtSearchNorm(v) {
+  return String(v || '').toLowerCase().replace(/[\s\.\-\_\(\)]/g, '');
+}
+function dtRowSearchText(row) {
+  return dtSearchNorm([
+    row['เลขคดี'], row['ที่ตั้งส่งหมาย (เต็ม)'] || row['ที่ตั้งส่งหมาย'], row['อำเภอ'], row['ตำบล'], row['จังหวัด'], row['ประเภทศาล'],
+  ].filter(Boolean).join(' '));
+}
+function dtTermMatcher(term) {
+  const words = String(term || '').trim().split(/\s+/).map(dtSearchNorm).filter(Boolean);
+  const whole = dtSearchNorm(term);
+  if (!words.length) return null;
+  return (text) => text.includes(whole) || words.every(w => text.includes(w));
+}
+
+/**
+ * เมื่อค้นหาในตารางแล้วไม่พบ: บอกว่าข้อมูลอยู่ที่ไหน
+ * - อยู่ในฐานข้อมูลแต่ถูกกรองออก (จังหวัดอื่น / เงื่อนไขค้นหาเจาะจง) → ปุ่มค้นหาทุกจังหวัด
+ * - มีเฉพาะใน "ประวัติการกรอกข้อมูล" บนเครื่องนี้ → ยังไม่อยู่ในฐานข้อมูลที่ระบบเชื่อมต่ออยู่
+ */
+function bindDtSearchHint(dt, allRows, viewRows, criteria) {
+  if (!dt) return;
+  const wrap = document.getElementById('summonsDataTable_wrapper');
+  if (!wrap) return;
+  let hint = document.getElementById('dtSearchHint');
+  if (!hint) {
+    hint = document.createElement('div');
+    hint.id = 'dtSearchHint';
+    hint.className = 'hidden my-2 p-3 rounded-xl border text-xs leading-relaxed';
+  }
+  wrap.parentNode.insertBefore(hint, wrap);
+  const hide = () => { hint.classList.add('hidden'); hint.innerHTML = ''; };
+  const update = () => {
+    const term = String(dt.search() || '').trim();
+    if (!term) return hide();
+    const match = dtTermMatcher(term);
+    if (!match) return hide();
+    const viewHits = viewRows.filter(r => match(dtRowSearchText(r)));
+    const tableHits = dt.page.info().recordsDisplay;
+    if (tableHits > 0) return hide();
+    const esc = (t) => String(t).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    const jsArg = JSON.stringify(term).replace(/"/g, '&quot;');
+    if (viewHits.length) {
+      // ตรงเมื่อไม่สนช่องว่าง/จุด แต่ตัวค้นหาของตารางไม่เจอ → กรองตารางด้วยเลขคดีแบบยืดหยุ่น
+      hint.className = 'my-2 p-3 rounded-xl border text-xs leading-relaxed bg-blue-50 border-blue-200 text-blue-900';
+      hint.innerHTML = `พบ <b>${viewHits.length}</b> รายการเมื่อไม่นับช่องว่าง/จุด (เช่น ${esc(viewHits[0]['เลขคดี'] || '')}) <button type="button" class="ml-2 px-2 py-0.5 rounded-md bg-blue-600 text-white font-bold" onclick="dtSearchAllProvinces(${jsArg})">แสดงรายการ</button>`;
+      return;
+    }
+    const allHits = (allRows || []).filter(r => match(dtRowSearchText(r)));
+    if (allHits.length) {
+      const provs = {};
+      allHits.forEach(r => { const p = r._resolvedProvince || getRowProvince(r); provs[p] = (provs[p] || 0) + 1; });
+      const provTxt = Object.entries(provs).map(([p, n]) => `จ.${esc(p)} ${n} รายการ`).join(', ');
+      const why = (criteria && criteria.type && criteria.type !== 'all') ? 'เงื่อนไขค้นหาแบบเจาะจงที่ใช้อยู่' : `ตารางแสดงเฉพาะ จ.${esc((criteria && criteria.province) || state.selectedProvince || 'อุดรธานี')}`;
+      hint.className = 'my-2 p-3 rounded-xl border text-xs leading-relaxed bg-amber-50 border-amber-200 text-amber-900';
+      hint.innerHTML = `ไม่พบในตารางนี้เพราะ${why} แต่มีในฐานข้อมูล: <b>${provTxt}</b> <button type="button" class="ml-2 px-2 py-0.5 rounded-md bg-amber-600 text-white font-bold" onclick="dtSearchAllProvinces(${jsArg})">ค้นหาทุกจังหวัด</button>`;
+      return;
+    }
+    let local = [];
+    try { local = (typeof getDesktopFormHistory === 'function' ? getDesktopFormHistory() : []).filter(h => match(dtSearchNorm([h.caseNumber, h.locationText, h.district, h.subdistrict, h.province].filter(Boolean).join(' ')))); } catch (_) {}
+    hint.className = 'my-2 p-3 rounded-xl border text-xs leading-relaxed bg-red-50 border-red-200 text-red-900';
+    hint.innerHTML = local.length
+      ? `ไม่พบ "${esc(term)}" ในฐานข้อมูลที่ระบบเชื่อมต่ออยู่ (มีข้อมูลทั้งหมด ${(allRows || []).length} รายการ) แต่พบ <b>${local.length}</b> รายการใน <b>ประวัติการกรอกข้อมูลบนเครื่องนี้</b> — แปลว่ารายการนี้เคยกรอกจากเครื่องนี้ แต่ไม่อยู่ในฐานข้อมูลปัจจุบัน`
+      : `ไม่พบ "${esc(term)}" ในฐานข้อมูลที่ระบบเชื่อมต่ออยู่ (มีข้อมูลทั้งหมด ${(allRows || []).length} รายการ)`;
+  };
+  dt.off('draw.slhint').on('draw.slhint', update);
+  update();
+}
+window.dtSearchAllProvinces = function(term) {
+  if (typeof applyTargetedFilter === 'function') applyTargetedFilter({ type: 'case', caseNo: term });
+  try { if ($.fn.DataTable.isDataTable('#summonsDataTable')) $('#summonsDataTable').DataTable().search('').draw(); } catch (_) {}
+};
+
+/** ลิงก์ภาพในแถวข้อมูล → สร้างจาก Drive File ID กับเซิร์ฟเวอร์ปัจจุบัน (ลิงก์ที่บันทึกไว้อาจชี้โดเมนอื่น) */
+function sltsNormalizeRowPhotoLinks(rows) {
+  if (!Array.isArray(rows) || typeof window.sltsFixPhotoUrl !== 'function') return;
+  rows.forEach(r => {
+    if (!r) return;
+    const cur = r['ลิงก์รูปภาพใน Google Drive'] || r['ลิงก์รูปภาพ'] || '';
+    const fixed = window.sltsFixPhotoUrl(cur, r['Drive File ID']);
+    if (fixed && fixed !== cur) {
+      r['ลิงก์รูปภาพใน Google Drive'] = fixed;
+      if (r['ลิงก์รูปภาพ'] !== undefined) r['ลิงก์รูปภาพ'] = fixed;
+    }
+  });
+}
+window.sltsNormalizeRowPhotoLinks = sltsNormalizeRowPhotoLinks;
+
 function renderDataTable(rows, filterCriteria = null) {
+  if (!sltsIsValidSheetRows(rows)) rows = [];
+  sltsNormalizeRowPhotoLinks(rows);
   state.allSheetRows = rows;
   const isAdmin = state.currentUser && state.currentUser.role === 'admin';
   const isDesktop = !sltsMobileLogic();
@@ -6227,9 +6713,17 @@ function renderDataTable(rows, filterCriteria = null) {
   }
 
   // 1. ทำลายและล้าง DataTable เดิมอย่างหมดจดเพื่อป้องกันรายการซ้ำ
+  //    (จำคำค้น/หน้า/การเรียง/ตำแหน่งเลื่อน ไว้แสดงต่อหลังแก้ไขหรือซิงค์ข้อมูล ถ้าเงื่อนไขค้นหาเจาะจงเดิม)
+  const dtViewKey = JSON.stringify(filterCriteria || state.currentFilterCriteria || null) + '|' + (state.selectedProvince || '');
+  let dtPrev = null;
   if ($.fn.DataTable.isDataTable('#summonsDataTable')) {
+    try {
+      const dtOld = $('#summonsDataTable').DataTable();
+      dtPrev = { key: state.dtViewKey, search: dtOld.search(), order: dtOld.order(), page: dtOld.page(), len: dtOld.page.len(), scrollY: window.scrollY };
+    } catch (_) { dtPrev = null; }
     $('#summonsDataTable').DataTable().clear().destroy();
   }
+  state.dtViewKey = dtViewKey;
 
   const tableBody = document.getElementById('dataTableBody');
   tableBody.innerHTML = '';
@@ -6250,10 +6744,11 @@ function renderDataTable(rows, filterCriteria = null) {
     filterBadgeHtml = `📍 แสดง: จ.${currentProv} (${filteredRows.length} รายการ)`;
   } else if (activeCriteria.type === 'case') {
     const searchCase = (activeCriteria.caseNo || '').trim().toLowerCase();
+    const termMatch = dtTermMatcher(searchCase);
     filteredRows = rows.filter(row => {
       const caseNo = (row['เลขคดี'] || '').trim().toLowerCase();
       row._resolvedProvince = getRowProvince(row);
-      return caseNo.includes(searchCase);
+      return caseNo.includes(searchCase) || (termMatch && termMatch(dtRowSearchText(row)));
     });
     filterBadgeHtml = `⚖️ กรองเลขคดี: <b class="text-blue-800 font-bold">"${activeCriteria.caseNo}"</b> (${filteredRows.length} รายการ)`;
   } else if (activeCriteria.type === 'province') {
@@ -6387,7 +6882,7 @@ function renderDataTable(rows, filterCriteria = null) {
     let editBtn = '';
     if (canEdit) {
       editBtn = `
-        <button type="button" onclick="openEditSummonsModal('${caseNumber.replace(/'/g, "\\'")}')" class="px-2.5 py-1 bg-amber-500 hover:bg-amber-600 active:scale-95 text-white rounded-lg text-xs font-bold shadow-sm transition flex items-center gap-1 cursor-pointer" title="แก้ไขข้อมูลส่งหมาย">
+        <button type="button" onclick="openEditSummonsModal('${caseNumber.replace(/'/g, "\\'")}', sltsSheetRowById('${String(latest._id || '').replace(/[^0-9A-Za-z_-]/g, '')}', '${String(rawTimestamp).replace(/'/g, "\\'")}', '${caseNumber.replace(/'/g, "\\'")}'))" class="px-2.5 py-1 bg-amber-500 hover:bg-amber-600 active:scale-95 text-white rounded-lg text-xs font-bold shadow-sm transition flex items-center gap-1 cursor-pointer" title="แก้ไขข้อมูลส่งหมาย">
           <i class="fa-solid fa-pen-to-square"></i>
           <span>แก้ไข</span>
         </button>
@@ -6420,7 +6915,7 @@ function renderDataTable(rows, filterCriteria = null) {
       <td class="text-xs text-blue-700 font-semibold whitespace-nowrap">จ.${rowProvince}</td>
       <td class="text-xs text-gray-700">${district}</td>
       <td class="text-xs text-gray-700">${subdistrict}</td>
-      <td class="text-xs text-gray-700 max-w-[200px] truncate" title="${locationFull}">${locationFull}</td>
+      <td class="text-xs text-gray-700 max-w-[220px]" title="${locationFull}"><div class="truncate">${locationFull}</div>${latest['ผู้รับหมาย'] ? `<div class="truncate text-[11px] text-blue-800 font-semibold" title="ผู้รับหมาย"><i class="fa-solid fa-user text-[9px]"></i> ${escapeHtml(latest['ผู้รับหมาย'])}</div>` : ''}</td>
       <td>${coordDisplay}</td>
       <td class="whitespace-nowrap">${historyBtn}</td>
       <td class="whitespace-nowrap">${actionBtn}</td>
@@ -6448,12 +6943,32 @@ function renderDataTable(rows, filterCriteria = null) {
       zeroRecords: `ไม่พบข้อมูลที่ตรงกับเงื่อนไขการค้นหา`
     }
   });
+  bindDtSearchHint(state.dataTableInstance, rows, filteredRows, activeCriteria);
+  if (dtPrev && dtPrev.key === dtViewKey) {
+    try {
+      const dt = state.dataTableInstance;
+      if (dtPrev.len) dt.page.len(dtPrev.len);
+      if (dtPrev.order && dtPrev.order.length) dt.order(dtPrev.order);
+      dt.search(dtPrev.search || '').draw();
+      const pages = dt.page.info().pages;
+      if (dtPrev.page > 0 && pages > 0) dt.page(Math.min(dtPrev.page, pages - 1)).draw('page');
+      const tbl = document.getElementById('tabContentTable');
+      if (tbl && !tbl.classList.contains('hidden')) requestAnimationFrame(() => window.scrollTo(0, dtPrev.scrollY || 0));
+    } catch (e) { console.warn('[DataTable] restore view failed', e); }
+  }
 }
 
 /**
  * แสดง SweetAlert แบบฟอร์ม "บันทึกการส่งหมาย" สำหรับแก้ไขข้อมูล
  * พร้อมดึงข้อมูลเดิมขึ้นมาให้แก้ไข และแสดงผลรูปส่งหมาย พร้อมตัวเลือกอัปโหลดรูปภาพใหม่ทับไฟล์เดิม
  */
+/** หาแถวในตารางจาก id ฐานข้อมูล (สำรอง: เลขคดี + เวลาบันทึก) */
+window.sltsSheetRowById = function(id, ts, caseNo) {
+  const rows = state.allSheetRows || [];
+  if (id) { const r = rows.find(x => String(x._id || '') === String(id)); if (r) return r; }
+  return rows.find(x => (x['เลขคดี'] || '').trim() === String(caseNo || '').trim() && (x['วัน-เวลาบันทึก'] || x['Timestamp'] || '') === ts) || null;
+};
+
 window.openEditSummonsModal = async function(caseNumber, specificRecord = null) {
   const records = (state.allSheetRows || []).filter(r => (r['เลขคดี'] || '').trim() === caseNumber.trim());
   const rec = specificRecord || records[0] || {};
@@ -6655,8 +7170,17 @@ window.openEditSummonsModal = async function(caseNumber, specificRecord = null) 
               <span class="absolute top-1 right-1 bg-emerald-600 text-white text-[9px] font-bold px-1.5 py-0.5 rounded-full shadow">รูปใหม่</span>
             </div>
 
-            <p class="text-[10px] text-gray-400 leading-tight">
-              💡 หากเลือกรูปใหม่ ระบบจะทำการประทับลายน้ำและอัปโหลดทับไฟล์เดิมใน Google Drive ให้โดยอัตโนมัติ
+            <!-- ตัวเลือก: ภาพถ่ายมีพิกัดบนภาพแล้ว (เหมือนหน้าบันทึกส่งหมาย) -->
+            <div class="bg-amber-50/70 border border-amber-200/90 rounded-xl p-2.5 flex items-start gap-2 text-left">
+              <input type="checkbox" id="swalEditHasWatermark" class="mt-0.5 w-4 h-4 text-blue-600 border-gray-300 rounded focus:ring-blue-500 cursor-pointer" ${localStorage.getItem('slts_desktop_has_watermark') === 'true' ? 'checked' : ''}>
+              <label for="swalEditHasWatermark" class="text-[11px] text-gray-700 font-semibold cursor-pointer select-none leading-relaxed">
+                <span class="text-amber-900 font-bold flex items-center gap-1.5"><i class="fa-solid fa-location-crosshairs text-amber-600"></i><span>ภาพถ่ายมีพิกัดบนภาพ</span></span>
+                <span class="block text-[10px] font-normal text-gray-600 mt-0.5">(หากติ๊กเลือก ระบบจะไม่ทำลายน้ำซ้ำบนภาพ และจะจำการตั้งค่านี้ไว้สำหรับการใช้งานครั้งต่อไป)</span>
+              </label>
+            </div>
+
+            <p id="swalEditWatermarkHint" class="text-[10px] text-gray-400 leading-tight">
+              💡 หากเลือกรูปใหม่ ระบบจะ${localStorage.getItem('slts_desktop_has_watermark') === 'true' ? 'ใช้ภาพตามเดิม (ไม่ประทับลายน้ำซ้ำ)' : 'ทำการประทับลายน้ำ'}และอัปโหลดทับไฟล์เดิมให้โดยอัตโนมัติ
             </p>
           </div>
         </div>
@@ -6765,6 +7289,14 @@ window.openEditSummonsModal = async function(caseNumber, specificRecord = null) 
         };
       }
 
+      const wmChk = document.getElementById('swalEditHasWatermark');
+      if (wmChk) {
+        wmChk.onchange = () => {
+          const hint = document.getElementById('swalEditWatermarkHint');
+          if (hint) hint.textContent = `💡 หากเลือกรูปใหม่ ระบบจะ${wmChk.checked ? 'ใช้ภาพตามเดิม (ไม่ประทับลายน้ำซ้ำ)' : 'ทำการประทับลายน้ำ'}และอัปโหลดทับไฟล์เดิมให้โดยอัตโนมัติ`;
+        };
+      }
+
       if (fileInput) {
         fileInput.onchange = (e) => {
           const f = e.target.files[0];
@@ -6829,7 +7361,8 @@ window.openEditSummonsModal = async function(caseNumber, specificRecord = null) 
         newLocationType,
         newLocationText,
         parsedLat,
-        parsedLng
+        parsedLng,
+        hasWatermarkAlready: Boolean(document.getElementById('swalEditHasWatermark')?.checked)
       };
     }
   }).then(async (res) => {
@@ -6838,7 +7371,26 @@ window.openEditSummonsModal = async function(caseNumber, specificRecord = null) 
       let compressedImgBase64 = null;
       let finalFileName = fileName;
 
-      if (newImageBase64) {
+      // จำการตั้งค่า "ภาพถ่ายมีพิกัดบนภาพ" เหมือนหน้าบันทึกส่งหมาย
+      try {
+        localStorage.setItem('slts_desktop_has_watermark', val.hasWatermarkAlready ? 'true' : 'false');
+        localStorage.setItem('slts_has_watermark', val.hasWatermarkAlready ? 'true' : 'false');
+        if (elements.chkDesktopHasWatermark) elements.chkDesktopHasWatermark.checked = val.hasWatermarkAlready;
+        if (typeof updateDesktopWatermarkBadge === 'function') updateDesktopWatermarkBadge(val.hasWatermarkAlready);
+      } catch (_) {}
+
+      if (newImageBase64 && val.hasWatermarkAlready) {
+        // ภาพมีพิกัด/ลายน้ำอยู่แล้ว → ไม่ประทับซ้ำ
+        showCustomLoading('กำลังประมวลผลรูปภาพใหม่...', 'กำลังเตรียมไฟล์รูปภาพเพื่ออัปโหลด');
+        try {
+          compressedImgBase64 = await compressImageToMax1MB(newImageBase64);
+          finalFileName = val.newCaseNumber.replace(/\//g, '-') + '.jpg';
+        } catch (imgErr) {
+          console.warn('Image compress error on edit:', imgErr);
+        } finally {
+          hideCustomLoading();
+        }
+      } else if (newImageBase64) {
         showCustomLoading('กำลังประมวลผลรูปภาพใหม่...', 'กำลังสร้างลายน้ำและเตรียมอัปโหลด');
         try {
           const img = new Image();
@@ -6874,6 +7426,7 @@ window.openEditSummonsModal = async function(caseNumber, specificRecord = null) 
 
       const updatePayload = {
         action: 'edit_record',
+        recordId: rec._id || '',
         rowIndex: rowIndex,
         oldFileId: fileId,
         timestamp: rawTimestamp,
@@ -6899,7 +7452,8 @@ window.openEditSummonsModal = async function(caseNumber, specificRecord = null) 
         const resJson = await uploadWithProgressBar(updatePayload, `กำลังบันทึกการแก้ไขเลขคดี ${val.newCaseNumber}...`);
 
         if (state.allSheetRows) {
-          const target = state.allSheetRows.find(r => {
+          const target = (rec._id && state.allSheetRows.find(r => String(r._id || '') === String(rec._id))) ||
+            state.allSheetRows.find(r => {
             return (r['เลขคดี'] || '').trim() === caseNumber.trim() &&
                    (!rawTimestamp || (r['วัน-เวลาบันทึก'] || r['Timestamp'] || '') === rawTimestamp);
           });
@@ -6990,6 +7544,9 @@ window.openCaseHistoryModal = function(caseNumber) {
         <span>ไม่มีข้อมูลภาพในระบบ</span>
       </button>
     `;
+    if (!imgUrl && rec['ไม่มีภาพ (เหตุผล)']) {
+      imgBtn = `<span class="px-2.5 py-1 bg-violet-50 text-violet-800 rounded-lg text-xs font-semibold border border-violet-200 inline-flex items-center gap-1.5" title="${String(rec['ไม่มีภาพ (เหตุผล)']).replace(/"/g, '&quot;')}"><i class="fa-solid fa-signature"></i> ไม่มีภาพ · เซ็นรับ</span>`;
+    }
     if (imgUrl && String(imgUrl).trim() !== '' && String(imgUrl).startsWith('http')) {
       imgBtn = `
         <button type="button" onclick="viewPhotoModal('${imgUrl}', '${caseNumber}', '${locationFull}', '${formattedTimestamp}', '${lat}', '${lng}')" class="px-2.5 py-1 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-semibold shadow-sm transition flex items-center gap-1 cursor-pointer">
@@ -7002,7 +7559,7 @@ window.openCaseHistoryModal = function(caseNumber) {
     let editBtn = '';
     if (canEditItem) {
       editBtn = `
-        <button type="button" onclick="Swal.close(); openEditSummonsModal('${caseNumber.replace(/'/g, "\\'")}', state.allSheetRows ? state.allSheetRows[${rec.originalIndex}] : null)" class="px-2.5 py-1 bg-amber-500 hover:bg-amber-600 active:scale-95 text-white rounded-lg text-xs font-bold shadow-sm transition inline-flex items-center gap-1 cursor-pointer" title="แก้ไขรายการนี้">
+        <button type="button" onclick="Swal.close(); openEditSummonsModal('${caseNumber.replace(/'/g, "\\'")}', sltsSheetRowById('${String(rec._id || '').replace(/[^0-9A-Za-z_-]/g, '')}', '${String(rawTimestamp).replace(/'/g, "\\'")}', '${caseNumber.replace(/'/g, "\\'")}'))" class="px-2.5 py-1 bg-amber-500 hover:bg-amber-600 active:scale-95 text-white rounded-lg text-xs font-bold shadow-sm transition inline-flex items-center gap-1 cursor-pointer" title="แก้ไขรายการนี้">
           <i class="fa-solid fa-pen-to-square"></i>
           <span>แก้ไข</span>
         </button>
@@ -7639,13 +8196,10 @@ window.openMobileCaseSearchModal = async function(initialQuery = '', forceLock =
     return;
   }
   // 1. โหลดข้อมูลเดิมจาก memory หรือ cache ในเครื่องทันทีก่อน เพื่อให้เปิดหน้าต่างได้เร็วที่สุดโดยไม่ต้องรอโหลด
+  if (!sltsIsValidSheetRows(state.allSheetRows)) state.allSheetRows = [];
   if (!state.allSheetRows || state.allSheetRows.length === 0) {
-    try {
-      const cachedStr = localStorage.getItem('slts_cached_sheet_data');
-      if (cachedStr) {
-        state.allSheetRows = JSON.parse(cachedStr);
-      }
-    } catch (e) {}
+    const cachedRows = sltsReadCachedRows();
+    if (cachedRows.length) { state.allSheetRows = cachedRows; sltsNormalizeRowPhotoLinks(state.allSheetRows); }
   }
 
   const isOutside = (typeof isUserOutsideAssignedProvince === 'function' && isUserOutsideAssignedProvince()) || forceLock;
@@ -7696,7 +8250,7 @@ window.openMobileCaseSearchModal = async function(initialQuery = '', forceLock =
 
         <!-- ช่องค้นหาเลขคดี + ปุ่มรีเฟรชข้อมูล (บีบระยะห่างชิดด้านบนตามข้อ 1) -->
         <div class="flex gap-1.5 items-center">
-          <input type="text" id="mobileSearchInput" value="${initialQuery || ''}" placeholder="พิมพ์เลขคดี หรือ ที่ตั้งส่งหมาย..." class="flex-1 bg-white border border-gray-300 rounded-xl px-3 py-2 text-xs sm:text-sm font-semibold text-gray-800 placeholder-gray-400 focus:border-blue-500 focus:ring-2 focus:ring-blue-100 transition">
+          <input type="search" enterkeyhint="search" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" id="mobileSearchInput" value="${initialQuery || ''}" placeholder="พิมพ์เลขคดี หรือ ที่ตั้งส่งหมาย..." class="flex-1 bg-white border border-gray-300 rounded-xl px-3 py-2 text-xs sm:text-sm font-semibold text-gray-800 placeholder-gray-400 focus:border-blue-500 focus:ring-2 focus:ring-blue-100 transition">
           ${isOnline ? `
             <button type="button" id="btnRefreshMobileSearch" class="px-3 py-2 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 active:scale-95 text-white font-bold rounded-xl text-xs shadow flex items-center gap-1.5 transition cursor-pointer" title="รีเฟรชตรวจสอบข้อมูลใหม่">
               <i class="fa-solid fa-rotate-right" id="iconRefreshMobileSearch"></i>
@@ -7726,6 +8280,8 @@ window.openMobileCaseSearchModal = async function(initialQuery = '', forceLock =
     allowOutsideClick: !isOutside,
     allowEscapeKey: !isOutside,
     didOpen: () => {
+      // v2.9.4: มือถือ (ตัวแสดงหน้าแบบเบา) จัดหน้าเต็มจอเอง — ไม่ต้องบีบ padding แบบ SweetAlert เดิม
+      if (!(window.Swal && Swal.__sltsLite)) {
       // บีบพื้นที่ส่วนหัวในกรอบสี่เหลี่ยมสีแดงขึ้นชิดขอบบนทันที กำจัด padding/margin ส่วนเกินทั้งหมด
       const titleEl = Swal.getTitle();
       if (titleEl) {
@@ -7749,6 +8305,7 @@ window.openMobileCaseSearchModal = async function(initialQuery = '', forceLock =
         containerEl.style.setProperty('align-items', 'flex-start', 'important');
         containerEl.style.setProperty('padding-top', 'max(4px, env(safe-area-inset-top, 4px))', 'important');
       }
+      }
 
       const searchInput = document.getElementById('mobileSearchInput');
       const refreshBtn = document.getElementById('btnRefreshMobileSearch');
@@ -7763,6 +8320,50 @@ window.openMobileCaseSearchModal = async function(initialQuery = '', forceLock =
           try { searchInput.select(); } catch(e) {}
         }, 200);
       }
+
+      // v2.7.6: รายการจ่ายหมายที่ยังไม่ส่ง (บัญชีจ่ายหมาย Excel) — ค้นหาได้แม้ยังไม่มีประวัติส่งหมาย
+      const IRs = window.SLTS && SLTS.issuedRoute;
+      let issuedPending = (IRs && IRs.cache && IRs.cache.pending) || [];
+      const issuedHitsFor = (q) => {
+        if (!q || !issuedPending.length) return [];
+        const nq = q.replace(/\s+/g, '');
+        return issuedPending.filter((it) => {
+          const c = ((it.kind === 'T' && it.t_no ? it.t_no : it.black_no) || '').toLowerCase().replace(/\s+/g, '');
+          const other = [it.black_no, it.t_no, it.recipient, IRs.issuedLocText(it)].join(' ').toLowerCase();
+          return c.includes(nq) || other.includes(q);
+        }).slice(0, 10);
+      };
+      const issuedStopCache = new Map();
+      const issuedCardsHtml = (hits) => hits.map((it) => {
+        if (!issuedStopCache.has(it.id)) issuedStopCache.set(it.id, IRs.stopFromIssued(it));
+        const st = issuedStopCache.get(it.id);
+        const caseNo = (it.kind === 'T' && it.t_no ? it.t_no : it.black_no) || '-';
+        const pin = st.lat && st.lng;
+        return `<div class="bg-white rounded-2xl border ${pin ? 'border-violet-200' : 'border-red-200 border-dashed'} p-3 shadow-sm space-y-1.5 text-left">
+          <div class="flex items-start justify-between gap-2">
+            <span class="font-bold text-sm text-violet-700">${caseNo}</span>
+            <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-violet-50 text-violet-700 border border-violet-200">รายการจ่ายหมาย · ยังไม่ส่ง</span>
+          </div>
+          <p class="text-[11px] text-gray-600">${it.summon_type || ''}${it.recipient ? ' · ' + it.recipient : ''}</p>
+          <p class="text-xs text-gray-700"><i class="fa-solid fa-location-dot text-red-500 mr-1"></i>${IRs.issuedLocText(it) || '-'}</p>
+          ${pin ? `<a href="https://www.google.com/maps?q=${st.lat},${st.lng}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1 px-2 py-1 bg-rose-50 text-rose-700 rounded-lg text-xs font-bold border border-rose-200"><i class="fa-solid fa-map-location-dot"></i> ${st.matchType === 'near' ? 'หมุดใกล้เคียง' : 'Google Maps'}</a>`
+            : '<span class="slts-unpinned-tag"><i class="fa-solid fa-location-pin-lock"></i> ยังปักหมุดไม่ได้</span>'}
+        </div>`;
+      }).join('');
+      if (IRs && navigator.onLine) IRs.fetchPending().then((l) => { issuedPending = l || []; if (searchInput && searchInput.value.trim()) renderList(searchInput.value); }).catch(() => {});
+
+      let searchIdxRows = null; let searchIdx = [];
+      const ensureSearchIndex = () => {
+        const rows = state.allSheetRows || [];
+        if (searchIdxRows === rows && searchIdx.length === rows.length) return;
+        searchIdxRows = rows;
+        searchIdx = rows.map((r) => ({
+          r,
+          prov: r._resolvedProvince || (r._resolvedProvince = getRowProvince(r)),
+          c: String(r['เลขคดี'] || '').toLowerCase(),
+          d: String(r['ที่ตั้งส่งหมาย (เต็ม)'] || r['ที่ตั้งส่งหมาย'] || '').toLowerCase(),
+        }));
+      };
 
       const renderList = (query = '') => {
         const q = query.trim().toLowerCase();
@@ -7785,20 +8386,12 @@ window.openMobileCaseSearchModal = async function(initialQuery = '', forceLock =
           return;
         }
 
-        const allRows = state.allSheetRows || [];
-
-        // 1. กรองเป็นข้อมูลของจังหวัดนั้นเท่านั้น เพื่อลดการดึงข้อมูลทั้งหมด
-        const provRows = allRows.filter(r => {
-          const rProv = r._resolvedProvince || getRowProvince(r);
-          return rProv === activeProv;
-        });
-
-        // 2. กรองการค้นหาเฉพาะจังหวัดนั้นเท่านั้น
-        const filtered = provRows.filter(r => {
-          const c = (r['เลขคดี'] || '').toLowerCase();
-          const d = (r['ที่ตั้งส่งหมาย (เต็ม)'] || r['ที่ตั้งส่งหมาย'] || '').toLowerCase();
-          return c.includes(q) || d.includes(q);
-        });
+        // v2.7.7: ดัชนีค้นหาสร้างครั้งเดียวต่อชุดข้อมูล (ไม่คำนวณจังหวัด/ข้อความใหม่ทุกตัวอักษร)
+        ensureSearchIndex();
+        const filtered = [];
+        for (const e of searchIdx) {
+          if (e.prov === activeProv && (e.c.includes(q) || e.d.includes(q))) filtered.push(e.r);
+        }
 
         // จัดกลุ่มตามเลขคดี (Group by Case Number) เพื่อแสดงรายการที่ไม่ซ้ำ
         const groupMap = new Map();
@@ -7811,11 +8404,16 @@ window.openMobileCaseSearchModal = async function(initialQuery = '', forceLock =
         });
 
         const uniqueCases = Array.from(groupMap.keys());
+        const issuedHits = IRs ? issuedHitsFor(q) : [];
         if (countTxt) {
-          countTxt.innerHTML = `<span>ค้นหาใน จ.<b>${activeProv}</b>: พบ <b>${uniqueCases.length}</b> คดี (${filtered.length} รายการหมาย)</span>`;
+          countTxt.innerHTML = `<span>ค้นหาใน จ.<b>${activeProv}</b>: พบ <b>${uniqueCases.length}</b> คดี (${filtered.length} รายการหมาย)${issuedHits.length ? ` · รายการจ่ายหมายยังไม่ส่ง <b>${issuedHits.length}</b>` : ''}</span>`;
         }
         container.innerHTML = '';
 
+        if (uniqueCases.length === 0 && issuedHits.length) {
+          container.innerHTML = issuedCardsHtml(issuedHits);
+          return;
+        }
         if (uniqueCases.length === 0) {
           container.innerHTML = `
             <div class="p-6 text-center text-gray-400 bg-gray-50 rounded-2xl border border-gray-200">
@@ -7827,7 +8425,10 @@ window.openMobileCaseSearchModal = async function(initialQuery = '', forceLock =
           return;
         }
 
-        const displayKeys = uniqueCases;
+        // v2.7.7: แสดงสูงสุด 30 คดี (เดิมสร้างการ์ดทุกคดี — พิมพ์ตัวเดียวได้หลายร้อยใบ ทำให้มือถือค้าง)
+        const MAX_CARDS = 30;
+        const displayKeys = uniqueCases.slice(0, MAX_CARDS);
+        const frag = document.createDocumentFragment();
 
         displayKeys.forEach(caseNo => {
           const records = groupMap.get(caseNo);
@@ -7910,13 +8511,44 @@ window.openMobileCaseSearchModal = async function(initialQuery = '', forceLock =
             `}
           `;
 
-          container.appendChild(card);
+          frag.appendChild(card);
         });
+        container.appendChild(frag);
+        if (uniqueCases.length > MAX_CARDS) container.insertAdjacentHTML('beforeend', `<div class="p-3 text-center text-[11px] text-gray-500 bg-gray-50 rounded-xl border border-dashed border-gray-200">แสดง ${MAX_CARDS} จาก ${uniqueCases.length} คดี — พิมพ์เลขคดีให้ละเอียดขึ้นเพื่อกรองผลลัพธ์</div>`);
+        if (issuedHits.length) container.insertAdjacentHTML('beforeend', `<div class="pt-1 text-[11px] font-bold text-violet-700"><i class="fa-solid fa-file-import"></i> รายการจ่ายหมายที่ยังไม่ส่ง</div>${issuedCardsHtml(issuedHits)}`);
       };
 
       // แสดงรายการเดิมที่มีอยู่ทันทีก่อน
       renderList(initialQuery || '');
-      searchInput.addEventListener('input', (e) => renderList(e.target.value));
+      // v2.9.3: พิมพ์เสร็จแล้วรอ 1 วินาทีค่อยค้นหา (ไม่ค้นระหว่างพิมพ์), กดปุ่มค้นหาบนแป้นพิมพ์ = ค้นทันที
+      //         ระหว่างประกอบตัวอักษรไทย (IME) ไม่ค้นหา
+      let searchTimer = null; let composing = false; let lastQ = null;
+      const SEARCH_WAIT = 1000;
+      const runSearch = () => {
+        clearTimeout(searchTimer);
+        const v = searchInput.value;
+        if (v === lastQ) return;
+        lastQ = v;
+        renderList(v);
+      };
+      const schedule = () => {
+        clearTimeout(searchTimer);
+        if (composing) return;
+        const v = searchInput.value;
+        if (!v.trim()) { lastQ = v; renderList(''); return; }
+        if (countTxt && v !== lastQ) countTxt.innerHTML = '<span class="text-gray-400"><i class="fa-solid fa-keyboard mr-1"></i>พิมพ์เสร็จแล้วจะค้นหาอัตโนมัติ…</span>';
+        searchTimer = setTimeout(runSearch, SEARCH_WAIT);
+      };
+      searchInput.addEventListener('compositionstart', () => { composing = true; clearTimeout(searchTimer); });
+      searchInput.addEventListener('compositionend', () => { composing = false; schedule(); });
+      searchInput.addEventListener('input', (e) => { if (e.isComposing) return; schedule(); });
+      searchInput.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); runSearch(); try { searchInput.blur(); } catch (_) {} }
+      });
+      searchInput.addEventListener('search', () => { if (!searchInput.value) { lastQ = ''; renderList(''); } }); // ปุ่มล้างคำค้น
+      lastQ = initialQuery || '';
+      // สร้างดัชนีค้นหาไว้ก่อนตอนเครื่องว่าง (ไม่ไปทำตอนกดค้นหาครั้งแรก)
+      (window.requestIdleCallback || ((f) => setTimeout(f, 300)))(() => { try { ensureSearchIndex(); } catch (_) {} });
 
       /**
        * ฟังก์ชันอัปเดตข้อมูลเบื้องหลังอัตโนมัติ (Silent Background Update ตามข้อ 2)
@@ -7929,27 +8561,11 @@ window.openMobileCaseSearchModal = async function(initialQuery = '', forceLock =
         if (refreshBtn) refreshBtn.disabled = true;
 
         try {
-          const now = Date.now();
-          const csvFetchUrl = `${state.googleSheetCsvUrl}&_t=${now}`;
-          const freshRows = await new Promise((resolve, reject) => {
-            Papa.parse(csvFetchUrl, {
-              download: true,
-              header: true,
-              skipEmptyLines: true,
-              complete: (results) => resolve(results.data || []),
-              error: (err) => reject(err)
-            });
-          });
-
-          if (freshRows && freshRows.length > 0) {
-            state.allSheetRows = freshRows;
-            // บันทึกลงหน่วยความจำเครื่องไว้ให้ใช้งานในโหมดออฟไลน์ได้
-            try {
-              localStorage.setItem('slts_cached_sheet_data', JSON.stringify(freshRows));
-            } catch (errCache) {}
-            // อัปเดตรายการที่แสดงผลอยู่ให้เป็นปัจจุบันทันที
-            renderList(searchInput ? searchInput.value : '');
-          }
+          // v2.7.6: ดึงข้อมูลหมายจาก API ของระบบ (Neon) — เดิมโหลด CSV จาก Google Sheet ซึ่ง URL ว่างแล้ว
+          // ทำให้แอป APK ได้หน้า index.html มาแทนข้อมูล และเขียนทับข้อมูลหมายทั้งหมดจนค้นหาไม่เจอ
+          // v2.7.7: ดึงแบบเบา ไม่วาดตารางประวัติใหม่ (เดิมทำให้หน้าจอค้างบนมือถือ)
+          const changed = await sltsQuietRefreshRows();
+          if (changed && searchInput && searchInput.value.trim()) renderList(searchInput.value);
         } catch (err) {
           console.warn('Silent background search update error:', err);
         } finally {
@@ -8085,6 +8701,7 @@ window.openMobileSubRecordsModal = function(caseNumber) {
     showConfirmButton: false,
     allowOutsideClick: false,
     didOpen: () => {
+      if (window.Swal && Swal.__sltsLite) return; // v2.9.4: มือถือจัดหน้าเต็มจอเอง
       const titleEl = Swal.getTitle();
       if (titleEl) {
         titleEl.style.setProperty('padding', '0', 'important');
@@ -8159,6 +8776,7 @@ window.copyCoordinates = function(lat, lng) {
  * แสดงภาพถ่ายเต็มด้วย SweetAlert พร้อมปุ่มดาวน์โหลด และคลิกดูเต็มหน้าจอได้ (สเกลไม่เกิน 80vh)
  */
 window.viewPhotoModal = function(imgUrl, caseNumber, locationFull, timestamp, lat, lng) {
+  if (typeof window.sltsFixPhotoUrl === 'function') imgUrl = window.sltsFixPhotoUrl(imgUrl);
   let directImgUrl = imgUrl;
   const match = (imgUrl || '').match(/id=([a-zA-Z0-9_-]+)/) || (imgUrl || '').match(/\/d\/([a-zA-Z0-9_-]+)/);
   if (match && match[1]) {
@@ -8318,8 +8936,10 @@ window.openFullScreenImage = function(imgSrc, originalUrl = '', caseNo = '', loc
       popup: 'border-0 rounded-2xl slts-image-preview-popup',
       image: 'slts-preview-image-constrained'
     },
-    allowOutsideClick: true
+    allowOutsideClick: true,
+    sltsPush: true // v2.9.2 (มือถือ): เปิดซ้อนบนหน้ารายละเอียด ย้อนกลับแล้วกลับหน้าเดิมทันที
   }).then(() => {
+    if (window.Swal && Swal.__sltsLite) return; // หน้าเดิมยังอยู่ใต้ภาพ ไม่ต้องสร้างใหม่
     handleFsClose();
   });
 };
@@ -8394,8 +9014,16 @@ window.deleteRecord = function(fileId, fileName, timestamp, caseNumber, rowIndex
             allowOutsideClick: false,
             confirmButtonColor: '#2563eb'
           });
-          // โหลดตารางสดใหม่ทันที
-          loadGoogleSheetData(true);
+          // ลบออกจากตารางในเครื่องทันที (คงเงื่อนไขค้นหา/หน้าเดิม) แล้วซิงค์จากเซิร์ฟเวอร์เบื้องหลัง
+          if (Array.isArray(state.allSheetRows)) {
+            const before = state.allSheetRows.length;
+            state.allSheetRows = state.allSheetRows.filter((r) => !(
+              (fileId && String(r['Drive File ID'] || '') === String(fileId)) ||
+              (!fileId && (r['เลขคดี'] || '').trim() === String(caseNumber || '').trim() && (r['วัน-เวลาบันทึก'] || r['Timestamp'] || '') === timestamp)
+            ));
+            if (state.allSheetRows.length !== before) renderDataTable(state.allSheetRows);
+          }
+          loadGoogleSheetData(true, true);
         } else {
           throw new Error(resJson.message || 'ไม่สามารถลบข้อมูลได้');
         }
@@ -8525,7 +9153,11 @@ function saveLocalAdminName(name) {
 
 function initProvinceSystem() {
   const savedProv = localStorage.getItem('slts_selected_province');
-  state.selectedProvince = savedProv || (typeof THAILAND_PROVINCES !== 'undefined' && THAILAND_PROVINCES.length > 0 ? THAILAND_PROVINCES[0].name : 'กรุงเทพมหานคร');
+  // v2.7.5: ติดตั้งใหม่/ยังไม่เคยเลือกจังหวัดเอง → ใช้จังหวัดที่รับผิดชอบของผู้ใช้ (ไม่ใช่จังหวัดแรกในรายการ = กรุงเทพฯ)
+  let assignedProv = '';
+  try { const cu = JSON.parse(localStorage.getItem('slts_current_user') || 'null'); assignedProv = (cu && cu.assignedProvince ? String(cu.assignedProvince) : '').trim(); } catch (_) {}
+  const userChose = localStorage.getItem('slts_province_chosen') === '1';
+  state.selectedProvince = (userChose && savedProv) || assignedProv || savedProv || 'อุดรธานี';
 
   if (elements.provinceSelect) {
     elements.provinceSelect.innerHTML = '';
@@ -8542,6 +9174,7 @@ function initProvinceSystem() {
     }
 
     elements.provinceSelect.addEventListener('change', (e) => {
+      try { localStorage.setItem('slts_province_chosen', '1'); } catch (_) {}
       setProvince(e.target.value);
     });
   }
@@ -9886,7 +10519,7 @@ window.showMobileHistorySearchModal = async function() {
     const cachedStr = localStorage.getItem(CACHE_KEY_SHEET_DATA);
     if (cachedStr) {
       try {
-        state.allSheetRows = JSON.parse(cachedStr);
+        state.allSheetRows = JSON.parse(cachedStr); sltsNormalizeRowPhotoLinks(state.allSheetRows);
       } catch (e) {}
     }
   }
@@ -10354,6 +10987,8 @@ window.showMobileUploadPhotoModal = function(existingDataUrl = null) {
           return;
         }
 
+        window._mobileManualPhotoDate = null;
+        if (window.SLTS && SLTS.geo && SLTS.geo.readExifDate) SLTS.geo.readExifDate(file).then((d) => { window._mobileManualPhotoDate = d; }).catch(() => {});
         const reader = new FileReader();
         reader.onload = async (ev) => {
           selectedDataUrl = ev.target.result;
@@ -10542,7 +11177,7 @@ window.submitMobileManualUploadForm = async function() {
       lat: formatFullCoordinateString(coordsLat, 6),
       lng: formatFullCoordinateString(coordsLng, 6),
       heading: currentHeading,
-      dateTime: WatermarkEngine.formatThaiDateTime(new Date()),
+      dateTime: WatermarkEngine.formatThaiDateTime(window._mobileManualPhotoDate || new Date()), // วันที่ถ่ายภาพ (EXIF) = วันที่ส่งหมาย
       uploader: state.currentUser?.username || '',
       uploadedBy: state.currentUser?.username || '',
       user_id: state.currentUser?.username || '',
@@ -10977,8 +11612,11 @@ window.showMobileSummonsFormModal = function(isEditing = false, allowLandscape =
               <i class="fa-solid fa-arrow-left mr-1"></i> ย้อนกลับไปหน้าเลือกแนบรูป
             </button>
           ` : `
-            <button type="button" class="slts-confirm-btn" onclick="(async () => { const v = validateAndExtractModalForm(); if (v) { state.tempModalValues = v; Swal.close(); applyModalFormValues(v); await openCameraModal(); } })()">
+            ${state.noPhotoMode ? '' : `<button type="button" class="slts-confirm-btn" onclick="(async () => { const v = validateAndExtractModalForm(); if (v) { state.tempModalValues = v; Swal.close(); applyModalFormValues(v); await openCameraModal(); } })()">
               <i class="fa-solid fa-camera mr-1.5"></i> ยืนยันข้อมูลและเปิดกล้องถ่ายภาพ
+            </button>`}
+            <button type="button" class="${state.noPhotoMode ? 'slts-confirm-btn' : 'slts-cancel-btn'}" style="${state.noPhotoMode ? 'background:#7c3aed' : 'color:#6d28d9;border-color:#c4b5fd'}" onclick="(() => { const v = validateAndExtractModalForm(); if (v) { state.tempModalValues = v; state.noPhotoMode = false; Swal.close(); applyModalFormValues(v); setTimeout(() => submitMobileNoPhoto(v), 250); } })()">
+              <i class="fa-solid fa-signature mr-1.5"></i> ${state.noPhotoMode ? 'บันทึกรายการส่งหมาย (ไม่มีภาพถ่าย)' : 'ไม่มีภาพถ่าย — ผู้รับเซ็นรับหมายเอง'}
             </button>
             ${isEditing ? '<button type="button" class="slts-cancel-btn" onclick="Swal.close()"><i class="fa-solid fa-xmark mr-1"></i> กลับไปยังกล้อง</button>' : ''}
           `}
@@ -11039,6 +11677,7 @@ window.showMobileSummonsFormModal = function(isEditing = false, allowLandscape =
       }
     },
     didClose: () => {
+      state.noPhotoMode = false;
       // ── Cleanup viewport listeners เมื่อปิด modal ──
       const vv = window.visualViewport;
       const popup = document.querySelector('.swal2-popup');
@@ -11056,6 +11695,93 @@ window.showMobileSummonsFormModal = function(isEditing = false, allowLandscape =
       }, 60);
     }
   });
+};
+
+// ---------------------------------------------------------------------------
+// v2.7: บันทึกหมายที่ไม่มีภาพถ่าย (ผู้รับเซ็นรับหมายเอง / มารับที่ศาล) จากมือถือ
+//       ออฟไลน์ได้ — เก็บไว้ในเครื่องแล้วส่งอัตโนมัติเมื่อมีอินเทอร์เน็ต
+// ---------------------------------------------------------------------------
+const NOPHOTO_QUEUE_KEY = 'slts_nophoto_queue';
+function getNoPhotoQueue() { try { return JSON.parse(localStorage.getItem(NOPHOTO_QUEUE_KEY) || '[]'); } catch (_) { return []; } }
+function setNoPhotoQueue(q) { try { localStorage.setItem(NOPHOTO_QUEUE_KEY, JSON.stringify(q)); } catch (_) {} }
+let _noPhotoFlushing = false;
+async function flushNoPhotoQueue() {
+  if (_noPhotoFlushing || !navigator.onLine) return 0;
+  const q = getNoPhotoQueue(); if (!q.length) return 0;
+  _noPhotoFlushing = true; let sent = 0;
+  try {
+    for (const item of q.slice()) {
+      try {
+        const res = await SLTS.api('upload_image', item, { timeoutMs: 25000 });
+        if (res && res.status === 'success') {
+          sent++; setNoPhotoQueue(getNoPhotoQueue().filter((x) => x.clientUploadId !== item.clientUploadId));
+        } else if (res && res._http && res._http < 500 && res._http !== 401) {
+          // ข้อมูลผิด (ไม่ใช่ปัญหาเครือข่าย) → แจ้งและเอาออกจากคิว
+          setNoPhotoQueue(getNoPhotoQueue().filter((x) => x.clientUploadId !== item.clientUploadId));
+          if (window.SLTSUI) SLTSUI.toast(`บันทึก ${item.caseNumber} ไม่สำเร็จ: ${res.message || ''}`, 'error', 4000);
+        } else break;
+      } catch (_) { break; }
+    }
+  } finally { _noPhotoFlushing = false; }
+  if (sent) {
+    if (window.SLTSUI) SLTSUI.toast(`ส่งรายการไม่มีภาพถ่ายเข้าระบบแล้ว ${sent} รายการ`, 'success', 2500);
+    try { localStorage.removeItem(CACHE_KEY_SHEET_DATA); localStorage.removeItem(CACHE_KEY_SHEET_TIME); } catch (_) {}
+    if (typeof loadGoogleSheetData === 'function') loadGoogleSheetData(true, true);
+  }
+  return sent;
+}
+window.flushNoPhotoQueue = flushNoPhotoQueue;
+window.addEventListener('online', () => setTimeout(flushNoPhotoQueue, 1500));
+document.addEventListener('DOMContentLoaded', () => setTimeout(flushNoPhotoQueue, 6000));
+
+/** เปิดฟอร์มกรอกข้อมูลหมายในโหมด "ไม่มีภาพถ่าย" (จากเมนู) */
+window.showMobileNoPhotoForm = function () {
+  state.noPhotoMode = true;
+  showMobileSummonsFormModal(true);
+};
+
+/** ยืนยันเหตุผลและบันทึกรายการไม่มีภาพถ่าย (ค่าฟอร์มถูกนำไปใส่ฟอร์มหลักแล้ว) */
+window.submitMobileNoPhoto = async function (v) {
+  const esc = (t) => String(t || '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const caseNumber = getFormattedCaseNumber();
+  const locationText = getFullLocationText();
+  const r = await Swal.fire({
+    title: 'บันทึกโดยไม่มีภาพถ่าย',
+    html: `<div style="text-align:left;font-size:14px;line-height:1.6">
+        <div><b>${esc(caseNumber)}</b></div><div style="color:#6b7280;font-size:12px">${esc(locationText)}</div>
+        <label style="display:block;margin-top:10px;font-weight:700;font-size:13px">เหตุที่ไม่มีภาพ</label>
+        <select id="npMReason" class="swal2-select" style="width:100%;margin:4px 0;display:block;font-size:15px">
+          <option>ผู้รับเซ็นรับหมายเอง (ไม่มีภาพถ่าย)</option>
+          <option>มารับหมายที่ศาล (ไม่มีภาพถ่าย)</option>
+          <option value="__other">อื่น ๆ (ระบุ)</option>
+        </select>
+        <input id="npMOther" class="swal2-input" placeholder="ระบุเหตุผล" style="display:none;width:100%;margin:4px 0;font-size:15px">
+        ${navigator.onLine ? '' : '<div style="margin-top:8px;padding:8px;border-radius:10px;background:#fffbeb;border:1px solid #fde68a;color:#92400e;font-size:12px">ออฟไลน์อยู่ — จะเก็บไว้ในเครื่องและส่งอัตโนมัติเมื่อมีอินเทอร์เน็ต</div>'}
+      </div>`,
+    showCancelButton: true, confirmButtonText: 'บันทึก', cancelButtonText: 'ยกเลิก', confirmButtonColor: '#7c3aed', reverseButtons: true,
+    didOpen: () => { const sel = document.getElementById('npMReason'); const o = document.getElementById('npMOther'); sel.onchange = () => { o.style.display = sel.value === '__other' ? 'block' : 'none'; }; },
+    preConfirm: () => {
+      const sel = document.getElementById('npMReason').value; const o = document.getElementById('npMOther').value.trim();
+      if (sel === '__other' && !o) { Swal.showValidationMessage('กรุณาระบุเหตุผล'); return false; }
+      return sel === '__other' ? o : sel;
+    },
+  });
+  if (!r.isConfirmed) { if (typeof window.resumeCameraStream === 'function') setTimeout(() => window.resumeCameraStream(), 200); return; }
+  const item = {
+    caseNumber, courtType: (v && v.courtType) || (elements.courtTypeSelect ? elements.courtTypeSelect.value : ''),
+    province: state.selectedProvince || 'อุดรธานี', district: state.selectedDistrict || (v && v.district) || '', subdistrict: state.selectedSubdistrict || (v && v.subdistrict) || '',
+    locationType: (v && v.locType) || 'หมายบ้าน', locationText, lat: null, lng: null,
+    dateTime: WatermarkEngine.formatThaiDateTime(new Date()),
+    noPhoto: true, noPhotoReason: r.value,
+    clientUploadId: 'nophoto-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8),
+    stopId: (state.activeRouteStopTarget && state.activeRouteStopTarget.id) || '',
+    recipient: (sltsActiveStop(caseNumber) || {}).recipient || '',
+  };
+  setNoPhotoQueue(getNoPhotoQueue().concat([item]));
+  const sent = navigator.onLine ? await flushNoPhotoQueue() : 0;
+  if (typeof resetFormForNextCase === 'function') { try { resetFormForNextCase(); } catch (_) {} }
+  await Swal.fire({ icon: 'success', title: sent ? 'บันทึกเข้าระบบแล้ว' : 'เก็บไว้ในเครื่องแล้ว', text: sent ? `${caseNumber} — ${r.value}` : `${caseNumber} จะถูกส่งอัตโนมัติเมื่อมีอินเทอร์เน็ต`, timer: 1800, showConfirmButton: false });
+  if (typeof window.resumeCameraStream === 'function') window.resumeCameraStream();
 };
 
 // ยกเลิกการแนบภาพถ่ายส่งหมาย และกลับสู่แบบฟอร์มบันทึกการส่งหมายปกติ (ตามข้อกำหนด 2)
@@ -11302,7 +12028,7 @@ function applyModalFormValues(val) {
 
   if (val.province) {
     state.selectedProvince = val.province;
-    try { localStorage.setItem('slts_selected_province', val.province); } catch(e){}
+    try { localStorage.setItem('slts_selected_province', val.province); localStorage.setItem('slts_province_chosen', '1'); } catch(e){}
     if (elements.provinceSelect && elements.provinceSelect.value !== val.province) {
       elements.provinceSelect.value = val.province;
     }
@@ -11921,8 +12647,7 @@ function performDesktopSimilarSearch() {
   let allRows = (state.allSheetRows && state.allSheetRows.length > 0) ? state.allSheetRows : [];
   if (allRows.length === 0) {
     try {
-      const cached = localStorage.getItem('slts_cached_sheet_data');
-      if (cached) allRows = JSON.parse(cached);
+      allRows = sltsReadCachedRows();
     } catch (e) {}
   }
 
@@ -11930,7 +12655,14 @@ function performDesktopSimilarSearch() {
   const historyList = (typeof getDesktopFormHistory === 'function') ? getDesktopFormHistory() : [];
   const combinedRows = [...allRows];
   historyList.forEach(h => {
+    // ประวัติการกรอกในเครื่อง: ถ้ามีรายการเดียวกันในฐานข้อมูลแล้วไม่ต้องซ้ำ / ถ้าไม่มีให้ติดป้าย "เฉพาะในเครื่องนี้"
+    const inDb = h.caseNumber && allRows.some(r => {
+      const rc = String(r['เลขคดี'] || '').trim();
+      return rc && dtSearchNorm(rc) === dtSearchNorm(h.caseNumber);
+    });
+    if (inDb) return;
     combinedRows.push({
+      _srcLocal: true,
       'เลขคดี': h.caseNumber,
       'ประเภทศาล': h.courtType,
       'จังหวัด': h.province,
@@ -12333,6 +13065,7 @@ function renderDesktopSimilarResults(results) {
             <span class="text-[11px] text-gray-600 bg-gray-100 px-2 py-0.5 rounded-md font-medium">
               ${court}
             </span>
+            ${r._srcLocal ? `<span class="text-[11px] text-red-700 bg-red-50 px-2 py-0.5 rounded-md font-bold border border-red-200" title="มาจากประวัติการกรอกข้อมูลบนเครื่องนี้ ไม่พบในฐานข้อมูลที่ระบบเชื่อมต่ออยู่"><i class="fa-solid fa-laptop mr-1"></i>เฉพาะในเครื่องนี้ • ไม่พบในฐานข้อมูล</span>` : ''}
           </div>
           <div class="text-xs text-gray-700 flex items-center gap-1.5 flex-wrap">
             <i class="fa-solid fa-location-dot text-rose-500 shrink-0"></i>
@@ -12741,7 +13474,8 @@ function initLocationService() {
     }
 
     // ตรวจสอบสิทธิ์เบื้องต้นผ่าน Permissions API บนมือถือ (Chrome/Safari)
-    if (sltsMobileLogic() && navigator.permissions && navigator.permissions.query) {
+    // v2.8.3: ในแอป Android ไม่ใช้ Permissions API ของเว็บ (ตอบ "denied/prompt" ไม่ตรงกับสิทธิ์จริงของแอป → เคยเด้งเตือนซ้ำ)
+    if (sltsMobileLogic() && !(window.SLTS && SLTS.isNative) && navigator.permissions && navigator.permissions.query) {
       try {
         navigator.permissions.query({ name: 'geolocation' }).then((result) => {
           if (result.state === 'denied') {
@@ -12781,6 +13515,8 @@ function startLocationInterval() {
   if (sltsMobileLogic()) {
     state.locationIntervalId = setInterval(() => {
       if (document.hidden) return; // v2.3: ไม่ใช้ GPS ขณะแอปอยู่เบื้องหลัง (ประหยัดแบตเตอรี่)
+      // v2.9.0: GPS ต่อเนื่อง (watch) ทำงานและได้พิกัดใหม่อยู่ → ไม่ต้องถามซ้ำ
+      if (window.SLTS && SLTS.gps && SLTS.gps.watching() && SLTS.gps.fresh()) return;
       fetchCurrentLocation(false);
     }, 5000);
   }
@@ -12880,6 +13616,9 @@ function fetchCurrentLocation(isManual = false, isFallbackPhase = false, callbac
   navigator.geolocation.getCurrentPosition(
     (position) => {
       isFetchingLocation = false;
+      // v2.9.0: ไม่ให้พิกัดที่แย่กว่า (เช่น จากเครือข่าย) ทับพิกัด GPS ที่ดีกว่าที่เพิ่งได้ (ยกเว้นผู้ใช้กดหาพิกัดเอง)
+      if (!isManual && window.SLTS && SLTS.gpsAccept && !SLTS.gpsAccept(position)) { if (callback) callback(true, position); return; }
+      if (isManual && window.SLTS && SLTS.gpsAccept) SLTS.gpsAccept(position);
       state.locationSource = 'gps';
       state.lat = Number(position.coords.latitude.toFixed(6));
       state.lng = Number(position.coords.longitude.toFixed(6));
@@ -12993,7 +13732,7 @@ window.handleCameraRefreshGps = function(e) {
     } catch (err) {}
   }
 
-  const icon = document.querySelector('#btnFlipOrientationQuick i');
+  const icon = document.querySelector('#btnCameraGpsMini i') || document.querySelector('#btnFlipOrientationQuick i');
   if (icon) icon.classList.add('fa-spin');
 
   fetchCurrentLocation(true, false, (success, errOrPos) => {
@@ -13467,6 +14206,9 @@ function initDesktopUploadEvents() {
           elements.desktopImageSizeBadge.textContent = `${file.name} (${sizeKb} KB → บีบอัดก่อนส่ง < 500 KB)`;
         }
 
+        // วันที่ส่งหมายจากภาพ (EXIF → วันที่บนภาพ) — ทำงานคู่ขนานกับการอ่านพิกัด
+        if (!sltsMobileLogic()) fillDesktopServeDateFromPhoto(file, state.selectedDesktopImageDataUrl);
+
         // ตรวจสอบและดึงพิกัด GPS จากภาพถ่ายอัตโนมัติ (เฉพาะ Desktop > 768px)
         if (!sltsMobileLogic()) {
           const gpsResult = await extractGpsFromImage(file, state.selectedDesktopImageDataUrl, true);
@@ -13546,6 +14288,10 @@ function initDesktopUploadEvents() {
   if (elements.btnConfirmDesktopUpload) {
     elements.btnConfirmDesktopUpload.addEventListener('click', handleDesktopUpload);
   }
+  const chkNoPhoto = document.getElementById('chkDesktopNoPhoto');
+  if (chkNoPhoto) chkNoPhoto.addEventListener('change', syncDesktopNoPhotoUi);
+  const serveInp = document.getElementById('desktopServeDateTime');
+  if (serveInp) serveInp.addEventListener('input', () => { serveInp.dataset.touched = '1'; const src = document.getElementById('desktopServeDateSrc'); if (src) src.textContent = '(แก้ไขเอง)'; });
 }
 
 function updateDesktopWatermarkBadge(hasWatermark) {
@@ -13577,7 +14323,107 @@ window.viewDesktopFullPreview = function() {
 
 window.isDesktopUploadInProgress = false;
 
+/** Date → ค่าสำหรับ <input type="datetime-local"> */
+function toLocalDateTimeInput(d) {
+  const p = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+/** อ่านวันที่ส่งหมายจากภาพที่เลือกในหน้าบันทึกส่งหมาย (PC) แล้วกรอกให้ */
+async function fillDesktopServeDateFromPhoto(file, dataUrl) {
+  const row = document.getElementById('desktopServeDateRow');
+  const inp = document.getElementById('desktopServeDateTime');
+  const src = document.getElementById('desktopServeDateSrc');
+  if (!row || !inp) return;
+  row.classList.remove('hidden');
+  inp.dataset.touched = '';
+  inp.value = toLocalDateTimeInput(new Date());
+  if (src) src.textContent = '(กำลังอ่านวันที่จากภาพ…)';
+  const token = (state._serveDateToken = (state._serveDateToken || 0) + 1);
+  let r = null;
+  try { r = (window.SLTS && SLTS.geo && SLTS.geo.readPhotoDate) ? await SLTS.geo.readPhotoDate(file, dataUrl) : null; } catch (_) {}
+  if (token !== state._serveDateToken || inp.dataset.touched) return;
+  if (r && r.date) {
+    inp.value = toLocalDateTimeInput(r.date);
+    if (src) src.textContent = r.source === 'exif' ? '(จากข้อมูลภาพถ่าย)' : r.source === 'ocr' ? '(อ่านจากวันที่บนภาพ — โปรดตรวจสอบ)' : '(จากวันที่ของไฟล์ — โปรดตรวจสอบ)';
+  } else if (src) {
+    src.textContent = '(ไม่พบวันที่ในภาพ — ใช้เวลาปัจจุบัน แก้ไขได้)';
+  }
+}
+/** วันเวลาส่งหมายที่ใช้บันทึก (ภาพ/ที่แก้ไข) หรือเวลาปัจจุบัน */
+function desktopServeDateValue() {
+  const inp = document.getElementById('desktopServeDateTime');
+  const row = document.getElementById('desktopServeDateRow');
+  if (inp && row && !row.classList.contains('hidden') && inp.value) {
+    const d = new Date(inp.value);
+    if (!isNaN(d) && d.getTime() <= Date.now() + 864e5) return d;
+  }
+  return new Date();
+}
+window.fillDesktopServeDateFromPhoto = fillDesktopServeDateFromPhoto;
+
+/** สลับหน้าฟอร์มเมื่อเลือก "ไม่มีภาพถ่าย (ผู้รับเซ็นรับหมายเอง)" */
+function syncDesktopNoPhotoUi() {
+  const on = Boolean(document.getElementById('chkDesktopNoPhoto')?.checked);
+  const sel = document.getElementById('desktopNoPhotoReason');
+  if (sel) sel.classList.toggle('hidden', !on);
+  const fileWrap = elements.desktopImageFileInput ? elements.desktopImageFileInput.closest('div') : null;
+  if (fileWrap) { fileWrap.style.opacity = on ? '0.45' : ''; fileWrap.style.pointerEvents = on ? 'none' : ''; }
+  const btn = elements.btnConfirmDesktopUpload;
+  const span = btn && btn.querySelector('span');
+  if (span) span.textContent = on ? 'บันทึกรายการส่งหมาย (ไม่มีภาพถ่าย)' : 'ยืนยันอัปโหลดภาพส่งหมาย';
+  if (btn) btn.classList.toggle('!bg-violet-600', on);
+}
+window.syncDesktopNoPhotoUi = syncDesktopNoPhotoUi;
+
+/** บันทึกรายการส่งหมายโดยไม่มีภาพถ่าย (ส่งตรงเข้าระบบ ไม่ผ่านคิวรูปภาพ) */
+async function handleDesktopNoPhotoUpload() {
+  if (!validateForm({ skipGps: true })) return;
+  const caseNumber = getFormattedCaseNumber();
+  const courtType = (elements.courtTypeSelect ? elements.courtTypeSelect.value : '') || 'ศาลจังหวัดอุดรธานี';
+  const province = (elements.provinceSelect ? elements.provinceSelect.value : '') || state.selectedProvince || 'อุดรธานี';
+  const district = (elements.districtSelect ? elements.districtSelect.value : '') || state.selectedDistrict || '';
+  const subdistrict = (elements.subdistrictSelect ? elements.subdistrictSelect.value : '') || state.selectedSubdistrict || '';
+  const locationType = elements.locationTypeSelect ? elements.locationTypeSelect.value : 'หมายบ้าน';
+  const locationText = getFullLocationText();
+  const reason = document.getElementById('desktopNoPhotoReason')?.value || 'ผู้รับเซ็นรับหมายเอง (ไม่มีภาพถ่าย)';
+  const esc = (t) => String(t || '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const ok = await Swal.fire({
+    icon: 'question',
+    title: 'บันทึกรายการส่งหมาย (ไม่มีภาพถ่าย)?',
+    html: `<div class="text-left text-sm space-y-1"><div><b>${esc(caseNumber)}</b> · ${esc(courtType)}</div><div class="text-gray-600 text-xs">${esc(locationText)}</div><div class="mt-2 p-2 rounded-lg bg-violet-50 border border-violet-200 text-violet-900 text-xs font-semibold"><i class="fa-solid fa-signature mr-1"></i>${esc(reason)}</div></div>`,
+    showCancelButton: true, confirmButtonText: 'บันทึก', cancelButtonText: 'ยกเลิก', confirmButtonColor: '#7c3aed'
+  });
+  if (!ok.isConfirmed) return;
+  const payload = {
+    action: 'upload_image', caseNumber, courtType, province, district, subdistrict, locationType, locationText,
+    lat: null, lng: null, // ไม่มีภาพถ่าย = ไม่มีพิกัดจุดส่งหมายจริง (ไม่ปักหมุดผิดที่)
+    dateTime: WatermarkEngine.formatThaiDateTime(new Date()),
+    noPhoto: true, noPhotoReason: reason, clientUploadId: 'nophoto-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8)
+  };
+  try {
+    await uploadWithProgressBar(payload, `กำลังบันทึกเลขคดี ${caseNumber} (ไม่มีภาพถ่าย)...`);
+    saveDesktopFormHistory({ caseNumber, courtType, province, district, subdistrict, locationType, locationText,
+      houseNo: elements.houseNoInput ? elements.houseNoInput.value.trim() : '', moo: elements.mooInput ? elements.mooInput.value.trim() : '' });
+    localStorage.removeItem(CACHE_KEY_SHEET_DATA);
+    localStorage.removeItem(CACHE_KEY_SHEET_TIME);
+    if (typeof loadGoogleSheetData === 'function') loadGoogleSheetData(true, true);
+    const chk = document.getElementById('chkDesktopNoPhoto');
+    if (chk) { chk.checked = false; syncDesktopNoPhotoUi(); }
+    resetDesktopForm(true);
+    Swal.fire({ icon: 'success', title: 'บันทึกแล้ว', text: `${caseNumber} — ${reason}`, timer: 1800, showConfirmButton: false });
+  } catch (err) {
+    console.error('No-photo record error:', err);
+    Swal.fire({ icon: 'error', title: 'บันทึกไม่สำเร็จ', text: err && err.message ? err.message : String(err) });
+  }
+}
+
 async function handleDesktopUpload() {
+  if (document.getElementById('chkDesktopNoPhoto')?.checked) {
+    if (window.isDesktopUploadInProgress) return;
+    window.isDesktopUploadInProgress = true;
+    try { await handleDesktopNoPhotoUpload(); } finally { window.isDesktopUploadInProgress = false; }
+    return;
+  }
   if (window.isDesktopUploadInProgress) {
     console.warn('[Desktop Upload] Upload already in progress, ignoring duplicate submit.');
     return;
@@ -13698,7 +14544,7 @@ async function handleDesktopUpload() {
       lat: state.lat,
       lng: state.lng,
       heading: heading,
-      dateTime: WatermarkEngine.formatThaiDateTime(new Date()),
+      dateTime: WatermarkEngine.formatThaiDateTime(desktopServeDateValue()),
       uploader: state.currentUser?.username || '',
       uploadedBy: state.currentUser?.username || '',
       user_id: state.currentUser?.username || '',
@@ -13925,6 +14771,7 @@ async function handleDesktopUpload() {
 }
 
 function resetDesktopForm(keepValues = true) {
+  { const row = document.getElementById('desktopServeDateRow'); if (row) row.classList.add('hidden'); const inp = document.getElementById('desktopServeDateTime'); if (inp) { inp.value = ''; inp.dataset.touched = ''; } }
   state.selectedDesktopImageDataUrl = null;
   if (elements.desktopImageFileInput) elements.desktopImageFileInput.value = '';
   if (elements.desktopImagePreviewContainer) elements.desktopImagePreviewContainer.classList.add('hidden');
@@ -14210,7 +15057,7 @@ function setCaptureOrientation(mode) {
   }
 }
 
-function validateForm() {
+function validateForm(opts = {}) {
   const courtType = (elements.courtTypeSelect ? elements.courtTypeSelect.value : '') || (document.getElementById('courtType') ? document.getElementById('courtType').value : '');
 
   // 1. ตรวจสอบชื่อศาลกรณีเลือกศาลที่ไม่สังกัดภาค
@@ -14337,6 +15184,9 @@ function validateForm() {
       return false;
     }
   }
+
+  // หมายที่ไม่มีภาพถ่าย (เซ็นรับเอง): ไม่ต้องมีพิกัด
+  if (opts.skipGps) return true;
 
   // 6. ตรวจสอบและดึงพิกัดจากช่องกรอกพิกัด (ตรวจสอบรูปแบบและขอบเขตพิกัดอย่างละเอียด)
   const coordsRaw = (elements.coordinatesInput ? elements.coordinatesInput.value : '').trim();
@@ -14586,6 +15436,9 @@ async function openCameraModal() {
     elements.cameraModal.classList.remove('hidden');
     elements.cameraModal.classList.add('flex');
   }
+  state.isCameraStreamPaused = false;
+  if (elements.videoPreview) elements.videoPreview.style.display = '';
+  startCameraWatchdog();
   applySafariMobileCameraSafeAreas();
   updateCaptureButtonState();
   if (typeof repositionLandscapeHUD === 'function') {
@@ -14618,6 +15471,8 @@ async function openCameraModal() {
 
 function closeCameraModal() {
   stopLiveCameraHUD();
+  stopCameraWatchdog();
+  _camGen++; // ทิ้งคำขอเปิดกล้องที่ค้างอยู่
   if (state.cameraStream) {
     state.cameraStream.getTracks().forEach(track => track.stop());
     state.cameraStream = null;
@@ -14637,6 +15492,7 @@ function closeCameraModal() {
  */
 window.pauseCameraStream = function() {
   stopLiveCameraHUD();
+  _camGen++; // ทิ้งคำขอเปิดกล้องที่ค้างอยู่ (กันกล้องเปิดขึ้นมาหลังผู้ใช้ไปหน้าอื่นแล้ว)
   // หยุดการทำงานของฮาร์ดแวร์กล้อง Native Camera ทันที (ชัตเตอร์ฮาร์ดแวร์ปิด ไม่สะสมความร้อน ไม่กินแบต)
   if (state.cameraStream) {
     state.cameraStream.getTracks().forEach(track => {
@@ -14706,11 +15562,14 @@ function startLiveCameraHUD() {
     const curHeading = window.compassManager ? window.compassManager.getHeading() : 0;
 
     // วาดเข็มทิศเฉพาะเมื่อองศาทิศเปลี่ยนจริง (>= 1 องศา) เพื่อลดภาระ GPU Canvas Clear/Stroke ซ้ำซ้อน
+    if (window.__sltsCompassDirty) { window.__sltsCompassDirty = false; lastDrawnHeading = -999; }
     if (elements.liveCompassCanvas && window.compassManager && Math.abs(curHeading - lastDrawnHeading) >= 1) {
       lastDrawnHeading = curHeading;
-      const ctx = elements.liveCompassCanvas.getContext('2d');
-      ctx.clearRect(0, 0, 84, 84);
-      window.compassManager.drawCompass(ctx, 42, 42, 34);
+      const cv = elements.liveCompassCanvas;
+      const S = cv.width || 84;
+      const ctx = cv.getContext('2d');
+      ctx.clearRect(0, 0, S, S);
+      window.compassManager.drawCompass(ctx, S / 2, S / 2, S * 34 / 84);
     }
 
     // อัปเดตข้อมูลข้อความ วัน-เวลา และพิกัด
@@ -14757,7 +15616,7 @@ function startLiveCameraHUD() {
   };
 
   updateHUD();
-  state.hudIntervalId = setInterval(updateHUD, 250);
+  state.hudIntervalId = setInterval(updateHUD, window.SLTS_LITE ? 500 : 250); // โหมดประหยัด: วาด HUD ครึ่งหนึ่ง
 }
 
 let lastMapSnapshotLat = null;
@@ -14777,10 +15636,12 @@ async function updateLiveMapHUD() {
   lastMapSnapshotLng = state.lng;
 
   try {
-    const ctx = elements.liveMapCanvas.getContext('2d');
-    const mapImg = await window.mapSnapshotManager.getMapImage(state.lat, state.lng, 100, 75);
+    const cv = elements.liveMapCanvas;
+    const MW = cv.width || 100, MH = cv.height || 75;
+    const ctx = cv.getContext('2d');
+    const mapImg = await window.mapSnapshotManager.getMapImage(state.lat, state.lng, MW, MH);
     if (mapImg) {
-      ctx.drawImage(mapImg, 0, 0, 100, 75);
+      ctx.drawImage(mapImg, 0, 0, MW, MH);
       if (typeof repositionLandscapeHUD === 'function') {
         repositionLandscapeHUD();
       }
@@ -14789,6 +15650,40 @@ async function updateLiveMapHUD() {
     console.warn('Map HUD render error:', e);
   }
 }
+
+/**
+ * v2.10.15: ใช้ค่าตั้งค่าลายน้ำกับ HUD กล้องสด (ขนาดตัวอักษร/แบบอักษร/แผนที่ย่อ/เข็มทิศ)
+ */
+function sltsApplyWatermarkSettings(s) {
+  try {
+    s = s || (window.WatermarkEngine ? WatermarkEngine.getSettings() : { font: 'sarabun', text: 1.15, map: 1.25, compass: 1.3 });
+    const root = document.documentElement;
+    const fs = 10 * s.text;
+    root.style.setProperty('--wm-fs', `${fs.toFixed(1)}px`);
+    root.style.setProperty('--wm-fs-case', `${(fs * 1.1).toFixed(1)}px`);
+    root.style.setProperty('--wm-font', window.WatermarkEngine ? WatermarkEngine.fontCss(s.font) : "'Sarabun', sans-serif");
+    const dpr = Math.min(3, window.devicePixelRatio || 1);
+    const mw = Math.round(100 * s.map), mh = Math.round(75 * s.map);
+    root.style.setProperty('--wm-map-w', `${mw}px`);
+    root.style.setProperty('--wm-map-h', `${mh}px`);
+    const mc = document.getElementById('liveMapCanvas');
+    if (mc && (mc.width !== Math.round(mw * dpr) || mc.height !== Math.round(mh * dpr))) {
+      mc.width = Math.round(mw * dpr); mc.height = Math.round(mh * dpr);
+      lastMapSnapshotLat = null; lastMapSnapshotLng = null;
+      if (typeof updateLiveMapHUD === 'function') updateLiveMapHUD();
+    }
+    const cs = Math.round(84 * s.compass);
+    root.style.setProperty('--wm-compass', `${cs}px`);
+    const cc = document.getElementById('liveCompassCanvas');
+    if (cc && cc.width !== Math.round(cs * dpr)) { cc.width = Math.round(cs * dpr); cc.height = Math.round(cs * dpr); }
+    window.__sltsCompassDirty = true;
+    if (window.WatermarkEngine) WatermarkEngine.ensureFont(s.font);
+    if (typeof repositionLandscapeHUD === 'function') setTimeout(repositionLandscapeHUD, 30);
+  } catch (e) { console.warn('wm settings', e); }
+}
+window.sltsApplyWatermarkSettings = sltsApplyWatermarkSettings;
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => sltsApplyWatermarkSettings());
+else setTimeout(() => sltsApplyWatermarkSettings(), 0);
 
 function stopLiveCameraHUD() {
   if (state.hudIntervalId) {
@@ -14978,56 +15873,217 @@ window.handleCameraAccessError = function(err) {
   });
 };
 
-async function startCameraStream() {
+// ---------------------------------------------------------------------------
+// v2.7: กล้องเสถียรขึ้น — เปิดกล้องทีละคำขอ (ไม่แย่งฮาร์ดแวร์กัน), ลองใหม่เมื่อกล้องยังไม่ว่าง,
+//       ทิ้งสตรีมที่ได้มาช้าหลังผู้ใช้ไปหน้าอื่นแล้ว และมีตัวเฝ้าระวังฟื้นภาพเมื่อจอมืดค้าง
+// ---------------------------------------------------------------------------
+let _camGen = 0;          // เลขรุ่นคำขอเปิดกล้อง (คำขอเก่าที่ถูกแทนที่จะถูกทิ้ง)
+let _camStartChain = Promise.resolve();
+function cameraViewVisible() {
+  return Boolean(elements.cameraModal && !elements.cameraModal.classList.contains('hidden'));
+}
+/** มีหน้าต่างอื่นบังหน้ากล้องอยู่หรือไม่ (ไม่นับ toast) */
+function cameraBlockedByOverlay() {
+  if (typeof Swal !== 'undefined' && Swal.isVisible()) {
+    const pop = Swal.getPopup();
+    if (pop && !pop.classList.contains('swal2-toast')) return true;
+  }
+  if (elements.loginModal && !elements.loginModal.classList.contains('hidden')) return true;
+  if (elements.previewModal && !elements.previewModal.classList.contains('hidden')) return true;
+  return false;
+}
+function stopStreamTracks(stream) {
+  try { stream && stream.getTracks().forEach((t) => { try { t.stop(); } catch (_) {} }); } catch (_) {}
+}
+
+function startCameraStream() {
+  const gen = ++_camGen;
+  // ต่อคิว: รอคำขอก่อนหน้าปล่อยกล้องให้เสร็จก่อน (Android เปิดกล้องซ้อนกันไม่ได้ → จอมืด)
+  _camStartChain = _camStartChain.catch(() => {}).then(() => _startCameraStreamNow(gen));
+  return _camStartChain;
+}
+
+async function _startCameraStreamNow(gen) {
+  if (gen !== _camGen) return; // มีคำขอใหม่กว่าแล้ว
   if (state.cameraStream) {
-    state.cameraStream.getTracks().forEach(track => track.stop());
+    stopStreamTracks(state.cameraStream);
     state.cameraStream = null;
   }
+  if (elements.cameraStatus) elements.cameraStatus.textContent = 'กำลังเปิดกล้อง...';
 
-  if (elements.cameraStatus) {
-    elements.cameraStatus.textContent = 'กำลังเปิดกล้อง...';
+  const isMobile = sltsMobileLogic();
+  const lite = Boolean(window.SLTS_LITE);
+  const make = (relaxed) => ({
+    video: relaxed ? { facingMode: { ideal: state.facingMode || 'environment' } } : {
+      facingMode: { ideal: state.facingMode || 'environment' },
+      // มือถือ: พรีวิว 1280x720 (โหมดประหยัด 960x540) — ภาพนิ่งยังถ่ายความละเอียดเต็มจากเซนเซอร์
+      width: { ideal: isMobile ? (lite ? 960 : 1280) : 1920, max: 1920 },
+      height: { ideal: isMobile ? (lite ? 540 : 720) : 1080, max: 1080 },
+      frameRate: { ideal: lite ? 24 : 30, max: 30 },
+    },
+    audio: false,
+  });
+
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    handleCameraAccessError(new Error('navigator.mediaDevices.getUserMedia is not supported'));
+    return;
   }
 
-  try {
-    const isMobile = sltsMobileLogic();
-    const constraints = {
-      video: {
-        facingMode: { ideal: state.facingMode || 'environment' },
-        // บนมือถือ (< 768px) ปรับขนาดพรีวิว 1280x720 เพื่อลดการกินทรัพยากรเครื่องและความร้อนลงอย่างมาก
-        width: { ideal: isMobile ? 1280 : 1920, max: 1920 },
-        height: { ideal: isMobile ? 720 : 1080, max: 1080 }
-      },
-      audio: false
-    };
-
-    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-      throw new Error('navigator.mediaDevices.getUserMedia is not supported');
+  let stream = null; let lastErr = null;
+  for (let attempt = 0; attempt < 4 && !stream; attempt++) {
+    if (gen !== _camGen) return;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia(make(attempt >= 2));
+    } catch (err) {
+      lastErr = err;
+      const name = (err && err.name) || '';
+      if (name === 'NotAllowedError' || name === 'SecurityError') break; // ไม่ได้รับสิทธิ์ — ลองซ้ำไม่ช่วย
+      // กล้องยังถูกปล่อยไม่ทัน (NotReadableError/AbortError/TrackStartError) หรือขนาดภาพไม่รองรับ → รอแล้วลองใหม่
+      await new Promise((r) => setTimeout(r, 350 + attempt * 450));
     }
-
-    const stream = await navigator.mediaDevices.getUserMedia(constraints);
-    state.cameraStream = stream;
-    if (elements.videoPreview) {
-      elements.videoPreview.style.display = '';
-      elements.videoPreview.srcObject = stream;
-      try {
-        await elements.videoPreview.play();
-      } catch (pErr) {
-        console.warn('Video preview play error:', pErr);
-        // v2.3.5: บางเครื่อง/WebView บล็อกการเล่นอัตโนมัติ → เริ่มภาพกล้องเมื่อแตะหน้าจอครั้งแรก
-        const resume = () => { try { elements.videoPreview.play(); } catch (_) {} };
-        document.addEventListener('touchstart', resume, { once: true, passive: true });
-        document.addEventListener('click', resume, { once: true });
-        if (elements.cameraStatus) elements.cameraStatus.textContent = 'แตะหน้าจอเพื่อเปิดภาพกล้อง';
-      }
-    }
-    if (elements.cameraStatus) {
-      elements.cameraStatus.textContent = 'พร้อมถ่ายภาพ';
-    }
-  } catch (err) {
-    console.error('Camera access error:', err);
-    handleCameraAccessError(err);
   }
+  if (!stream) {
+    console.error('Camera access error:', lastErr);
+    if (gen === _camGen) handleCameraAccessError(lastErr || new Error('camera'));
+    return;
+  }
+  // ผู้ใช้ออกจากหน้ากล้อง/เปิดหน้าต่างอื่นระหว่างรอ → ปล่อยกล้องทันที (ไม่ค้างกล้องไว้เบื้องหลัง)
+  if (gen !== _camGen || state.isCameraStreamPaused || !cameraViewVisible()) {
+    stopStreamTracks(stream);
+    return;
+  }
+
+  state.cameraStream = stream;
+  const v = elements.videoPreview;
+  if (v) {
+    v.style.display = '';
+    v.srcObject = stream;
+    try {
+      await v.play();
+    } catch (pErr) {
+      console.warn('Video preview play error:', pErr);
+      // v2.3.5: บางเครื่อง/WebView บล็อกการเล่นอัตโนมัติ → เริ่มภาพกล้องเมื่อแตะหน้าจอครั้งแรก
+      const resume = () => { try { v.play(); } catch (_) {} };
+      document.addEventListener('touchstart', resume, { once: true, passive: true });
+      document.addEventListener('click', resume, { once: true });
+      if (elements.cameraStatus) elements.cameraStatus.textContent = 'แตะหน้าจอเพื่อเปิดภาพกล้อง';
+      return;
+    }
+  }
+  if (elements.cameraStatus) elements.cameraStatus.textContent = 'พร้อมถ่ายภาพ';
 }
+
+/**
+ * ตัวเฝ้าระวังกล้อง: ทำงานเฉพาะตอนหน้ากล้องเปิดอยู่ (ทุก 1.5 วินาที งานเบามาก)
+ * ฟื้นกล้องเองเมื่อ: ถูกพักค้างหลังปิดหน้าต่างอื่น, สตรีมหลุด, วิดีโอหยุด, หรือภาพไม่ขยับ (จอมืดค้าง)
+ */
+let _camWatchTimer = null;
+let _camWatchState = { lastTime: -1, stuck: 0, healing: false };
+function startCameraWatchdog() {
+  if (_camWatchTimer) return;
+  _camWatchState = { lastTime: -1, stuck: 0, healing: false };
+  _camWatchTimer = setInterval(cameraWatchTick, 1500);
+}
+function stopCameraWatchdog() {
+  if (_camWatchTimer) clearInterval(_camWatchTimer);
+  _camWatchTimer = null;
+}
+async function cameraWatchTick() {
+  if (!cameraViewVisible()) return stopCameraWatchdog();
+  if (document.hidden || cameraBlockedByOverlay() || _camWatchState.healing || isCaptureInProgress) { _camWatchState.stuck = 0; return; }
+  const v = elements.videoPreview;
+  const tracks = state.cameraStream ? state.cameraStream.getVideoTracks() : [];
+  const dead = !tracks.length || tracks.some((t) => t.readyState === 'ended');
+  let need = '';
+  if (state.isCameraStreamPaused) need = 'paused';
+  else if (dead) need = 'dead';
+  else if (v && v.paused) { try { await v.play(); } catch (_) { need = 'play'; } }
+  else if (v) {
+    const t = v.currentTime;
+    if (v.readyState < 2 || t === _camWatchState.lastTime) _camWatchState.stuck++; else _camWatchState.stuck = 0;
+    _camWatchState.lastTime = t;
+    if (_camWatchState.stuck >= 3) need = 'frozen';
+  }
+  if (!need) return;
+  _camWatchState.healing = true; _camWatchState.stuck = 0;
+  try {
+    console.warn('[Camera] auto-heal:', need);
+    state.isCameraStreamPaused = false;
+    if (v) v.style.display = '';
+    await startCameraStream();
+    startLiveCameraHUD();
+  } catch (e) { console.warn('[Camera] heal failed', e); }
+  finally { _camWatchState.healing = false; }
+}
+// ปิดหน้าต่าง SweetAlert แล้ว → ฟื้นกล้องทันที (ไม่ต้องรอตัวเฝ้าระวัง)
+(function watchSwalCloseForCamera() {
+  try {
+    let wasShown = false;
+    new MutationObserver(() => {
+      const shown = document.body.classList.contains('swal2-shown');
+      if (wasShown && !shown) setTimeout(() => { if (cameraViewVisible() && !cameraBlockedByOverlay()) cameraWatchTick(); }, 180);
+      wasShown = shown;
+    }).observe(document.body, { attributes: true, attributeFilter: ['class'] });
+  } catch (_) { /* ไม่มี MutationObserver */ }
+})();
+
+// ---------------------------------------------------------------------------
+// ภาพถ่ายล่าสุด (มุมซ้ายล่างหน้ากล้อง) + บันทึกลงคลังภาพของโทรศัพท์ (แอป Android)
+// ---------------------------------------------------------------------------
+function sltsNativePlugin() {
+  return (window.SLTS && SLTS.isNative && window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.SltsNative) || null;
+}
+function setLastPhotoThumb(dataUrl, info) {
+  try {
+    state.lastCapturedPhoto = Object.assign({ dataUrl, at: Date.now() }, info || {});
+    const btn = document.getElementById('btnLastPhoto');
+    if (!btn) return;
+    // ย่อภาพเล็ก ๆ ไว้แสดง (ไม่เก็บภาพเต็มใน DOM)
+    const img = new Image();
+    img.onload = () => {
+      const c = document.createElement('canvas'); const S = 120;
+      const r = Math.max(S / img.width, S / img.height);
+      c.width = S; c.height = S;
+      c.getContext('2d').drawImage(img, (S - img.width * r) / 2, (S - img.height * r) / 2, img.width * r, img.height * r);
+      const thumb = c.toDataURL('image/jpeg', 0.7);
+      btn.innerHTML = `<img src="${thumb}" alt="ภาพถ่ายล่าสุด">`;
+      try { localStorage.setItem('slts_last_photo_thumb', thumb); localStorage.setItem('slts_last_photo_uri', (info && info.uri) || ''); } catch (_) {}
+    };
+    img.src = dataUrl;
+  } catch (_) {}
+}
+window.setLastPhotoThumb = setLastPhotoThumb;
+function restoreLastPhotoThumb() {
+  try {
+    const thumb = localStorage.getItem('slts_last_photo_thumb');
+    const btn = document.getElementById('btnLastPhoto');
+    if (thumb && btn) btn.innerHTML = `<img src="${thumb}" alt="ภาพถ่ายล่าสุด">`;
+  } catch (_) {}
+}
+/** บันทึกภาพลงคลังภาพของโทรศัพท์ (Pictures/SLTS) — คืน uri ของไฟล์ในคลังภาพ */
+async function saveCapturedPhotoToGallery(dataUrl, fileName) {
+  const plug = sltsNativePlugin();
+  if (!plug || !dataUrl) return '';
+  try {
+    const r = await plug.saveImage({ base64: String(dataUrl).split(',')[1] || '', fileName: String(fileName || 'SLTS.jpg') });
+    return (r && r.uri) || '';
+  } catch (e) { console.warn('[Gallery] save failed', e); return ''; }
+}
+window.saveCapturedPhotoToGallery = saveCapturedPhotoToGallery;
+/** แตะภาพถ่ายล่าสุด → เปิดภาพในคลังภาพของโทรศัพท์ (แอป) / คลังภาพในเครื่องของระบบ (เว็บ) */
+window.openLastCapturedPhoto = async function (e) {
+  try { e && e.preventDefault(); e && e.stopPropagation(); } catch (_) {}
+  const plug = sltsNativePlugin();
+  const uri = (state.lastCapturedPhoto && state.lastCapturedPhoto.uri) || localStorage.getItem('slts_last_photo_uri') || '';
+  if (plug) {
+    try { await plug.openGallery({ uri }); return; } catch (err) { console.warn('[Gallery] open failed', err); }
+  }
+  if (window.SLTSUI && typeof SLTSUI.openVault === 'function') return SLTSUI.openVault();
+  if (state.lastCapturedPhoto && state.lastCapturedPhoto.dataUrl) {
+    Swal.fire({ imageUrl: state.lastCapturedPhoto.dataUrl, imageAlt: 'ภาพถ่ายล่าสุด', showConfirmButton: false, showCloseButton: true });
+  }
+};
+document.addEventListener('DOMContentLoaded', restoreLastPhotoThumb);
 
 /**
  * v2.3.5: ถ่ายภาพนิ่งความละเอียดเต็มจากเซนเซอร์กล้องโดยตรง (ImageCapture.takePhoto) แบบแอปกล้องทั่วไป
@@ -15044,7 +16100,7 @@ async function sltsGrabHiResStill(video, stream) {
     const ic = new ImageCapture(track);
     const blob = await Promise.race([
       ic.takePhoto(),
-      new Promise((_, rej) => setTimeout(() => rej(new Error('takePhoto timeout')), 3500))
+      new Promise((_, rej) => setTimeout(() => rej(new Error('takePhoto timeout')), 1500))
     ]);
     const bmp = await createImageBitmap(blob);
     // ทิศของภาพนิ่งต้องตรงกับพรีวิว (แนวนอน/แนวตั้งเหมือนกัน) จึงใช้ค่าการหมุนชุดเดิมได้ถูกต้อง
@@ -15077,6 +16133,22 @@ async function captureAndProcessPhoto() {
     btnCap.disabled = true;
     btnCap.classList.add('pointer-events-none', 'opacity-40');
   }
+
+  // v2.9.1: ด่านสุดท้าย — หมายที่เลือกจากแผนที่ต้องตรงกับฟอร์มที่จะบันทึก
+  // ถ้าฟอร์มถูกเปลี่ยนโดยระบบ (ไม่ใช่ผู้ใช้พิมพ์เอง) หลังเลือกหมาย → คืนค่าของหมายที่เลือก
+  try {
+    const tgt = state.activeRouteStopTarget;
+    if (tgt && tgt.caseNumber && state.tempModalValues && !(state.formTouchedAt && tgt.loadedAt && state.formTouchedAt > tgt.loadedAt)) {
+      const formCase = typeof getFormattedCaseNumber === 'function' ? getFormattedCaseNumber() : '';
+      const formLoc = typeof getFullLocationText === 'function' ? getFullLocationText() : '';
+      const caseOk = !formCase || sltsCaseSame(formCase, tgt.caseNumber);
+      const locOk = !formLoc || !tgt.locationText || sltsLocSame(formLoc, tgt.locationText);
+      if (!caseOk || !locOk) {
+        console.warn('[Capture] ฟอร์มไม่ตรงกับหมายที่เลือก → คืนค่าหมายที่เลือก', { formCase, formLoc, tgt });
+        applyModalFormValues(state.tempModalValues);
+      }
+    }
+  } catch (e) { console.warn('[Capture] target check', e); }
 
   try {
     if (typeof isUserOutsideAssignedProvince === 'function' && isUserOutsideAssignedProvince()) {
@@ -15157,7 +16229,8 @@ async function captureAndProcessPhoto() {
       uploader: state.currentUser?.username || '',
       uploadedBy: state.currentUser?.username || '',
       user_id: state.currentUser?.username || '',
-      uploaderRole: state.currentUser?.role || 'user'
+      uploaderRole: state.currentUser?.role || 'user',
+      recipient: (sltsActiveStop(caseNumber) || {}).recipient || '' // v2.10.5: ภาพนี้เป็นของผู้รับคนไหน
     };
 
     // v2.3.1 (แก้บั๊ก: ภาพแนวนอนกลับหัว): การหมุนภาพตอนบันทึกต้องอ้างอิง "ทิศเดียวกับที่หน้าจอกล้องใช้วาง HUD/ลายน้ำ"
@@ -15185,7 +16258,11 @@ async function captureAndProcessPhoto() {
     const imageFilename = baseFilename + '.jpg';
 
     // ปรับลดขนาดรูปภาพให้ <= 1MB
-    const compressedImageBase64 = await compressImageToMax1MB(result.dataUrl);
+    let compressedImageBase64 = await compressImageToMax1MB(result.dataUrl);
+    // v2.8.0: ฝังพิกัด/เลขคดี/เวลาไว้ในไฟล์ภาพ — อัปโหลดภาพนี้จากคลังภาพภายหลังอ่านลายน้ำได้ทันที (ไม่ต้อง OCR)
+    if (window.SLTS && SLTS.geo && SLTS.geo.embedMeta && payloadData.lat && payloadData.lng) {
+      compressedImageBase64 = SLTS.geo.embedMeta(compressedImageBase64, { lat: Number(payloadData.lat), lng: Number(payloadData.lng), dt: new Date().toISOString(), case: caseNumber, loc: String(locationText || '').slice(0, 200) });
+    }
 
     uploadPayload = {
       action: 'upload_image',
@@ -15200,6 +16277,7 @@ async function captureAndProcessPhoto() {
     };
 
     const activeTarget = state.activeRouteStopTarget;
+    if (activeTarget && activeTarget.id) uploadPayload.stopId = activeTarget.id; // v2.10: ผูกกับหมายในบัญชีจ่ายหมาย
     const origCaseNumber = activeTarget?.caseNumber || caseNumber;
     const targetStopIndex = (activeTarget && typeof activeTarget.index === 'number') ? activeTarget.index : undefined;
 
@@ -15215,12 +16293,20 @@ async function captureAndProcessPhoto() {
           payload: { ...uploadPayload, imageBase64: undefined },
           meta: { originalCaseNumber: origCaseNumber, routeStopIndex: targetStopIndex, stopId: activeTarget?.id, locationText: locationText, courtType: payloadData.courtType }
         });
-        SLTS.vault.exportToDevice(captureId).catch(() => {});
+        SLTS.vault.exportToDevice(captureId).then((uri) => {
+          if (typeof uri === 'string' && uri && uri !== 'saved') {
+            if (state.lastCapturedPhoto) state.lastCapturedPhoto.uri = uri;
+            try { localStorage.setItem('slts_last_photo_uri', uri); } catch (_) {}
+          }
+        }).catch(() => {});
       } catch (vaultErr) {
         console.warn('[Vault] save failed (continuing with queue only):', vaultErr);
         if (SLTS.reportError) SLTS.reportError(vaultErr, { where: 'vault.save' });
       }
     }
+
+    // ภาพถ่ายล่าสุดที่มุมซ้ายล่างหน้ากล้อง
+    setLastPhotoThumb(compressedImageBase64, { caseNumber, id: captureId });
 
     // จัดการคิวผ่านระบบ Unified Multi-Tier Queue (ทำงานเบื้องหลัง 100%)
     const enqueued = enqueueBackgroundUpload({
@@ -15248,8 +16334,9 @@ async function captureAndProcessPhoto() {
       });
     }
 
+    // v2.9.0: ถ่ายก่อน ส่งทีหลัง — เริ่มอัปโหลดหลังถ่ายเสร็จสักครู่ ไม่แย่งเครื่องตอนถ่ายภาพถัดไป
     if (enqueued && navigator.onLine) {
-      processBackgroundQueue();
+      setTimeout(() => processBackgroundQueue(), 1200);
     }
 
     // รีเซ็ตฟอร์มให้พร้อมสำหรับกรอกหมายถัดไปทันที (Instant Form Release)
@@ -15263,23 +16350,7 @@ async function captureAndProcessPhoto() {
       navigator.vibrate([40, 30, 40]);
     }
 
-    // แสดงแจ้งเตือน Toast สั้นๆ ด้านบนจอ พร้อมจำนวนคิวและ Progress Bar ให้ผู้ใช้ทราบว่ากำลังนำส่งข้อมูล
-    if (typeof Swal !== 'undefined') {
-      const queueCount = (typeof getBackgroundQueue === 'function') ? getBackgroundQueue().length : 0;
-      const Toast = Swal.mixin({
-        toast: true,
-        position: 'top',
-        showConfirmButton: false,
-        timer: 2200,
-        timerProgressBar: true
-      });
-      Toast.fire({
-        icon: 'success',
-        title: queueCount > 0 
-          ? `ถ่ายภาพสำเร็จ กำลังนำส่ง... (${queueCount} รายการ)` 
-          : 'ถ่ายภาพสำเร็จ บันทึกข้อมูลเบื้องหลังเรียบร้อย'
-      });
-    }
+    // v2.9.0: ไม่แสดงข้อความหลังถ่าย/ระหว่างอัปโหลด (ไม่บังหน้ากล้อง) — แสงชัตเตอร์ + สั่น + ภาพย่อมุมจอ + ตัวเลขคิวบนแถบบน
 
   } catch (error) {
     console.error('Capture/Upload error:', error);
@@ -15342,7 +16413,8 @@ async function handleFallbackFile(e) {
       lat: state.lat,
       lng: state.lng,
       heading: currentHeading,
-      dateTime: WatermarkEngine.formatThaiDateTime(new Date())
+      dateTime: WatermarkEngine.formatThaiDateTime(new Date()),
+      recipient: (sltsActiveStop(caseNumber) || {}).recipient || ''
     };
 
     const result = await WatermarkEngine.renderWatermark(img, payloadData);
@@ -15405,19 +16477,7 @@ async function handleFallbackFile(e) {
       navigator.vibrate([40, 30, 40]);
     }
 
-    if (typeof Swal !== 'undefined') {
-      const Toast = Swal.mixin({
-        toast: true,
-        position: 'top',
-        showConfirmButton: false,
-        timer: 2200,
-        timerProgressBar: false
-      });
-      Toast.fire({
-        icon: 'success',
-        title: 'บันทึกภาพถ่ายและข้อมูลเบื้องหลังเรียบร้อย'
-      });
-    }
+    // v2.9.0: ไม่แสดงข้อความแจ้ง (ส่งเบื้องหลังเงียบ ๆ — ดูสถานะได้ที่ตัวเลขคิวบนแถบบน)
   } catch (err) {
     console.error(err);
     if (typeof hideCustomLoading === 'function') {
@@ -15931,13 +16991,9 @@ async function optimizeRouteSequenceRealRoad(options = {}) {
         if (ordered.length === stopsWithCoords.length) {
           // เก็บข้อมูล Polyline ถนนจริง และระยะทางรวม เพื่อให้แผนที่แสดงผลได้ทันที
           if (trip) {
-            if (trip.geometry && trip.geometry.coordinates) {
-              state.routeRoadPolylineCoords = trip.geometry.coordinates.map(pt => [pt[1], pt[0]]);
-              state.mapRoutePolylineCoords = state.routeRoadPolylineCoords;
-              try {
-                localStorage.setItem('slts_shared_route_polyline', JSON.stringify(state.routeRoadPolylineCoords));
-              } catch (e) {}
-            }
+            // ใช้ OSRM เฉพาะจัดลำดับจุด — เส้นทางที่แสดงคำนวณใหม่บนถนนสายหลัก (ไม่เก็บเส้นที่ลัดซอย)
+            state.routeRoadPolylineCoords = [];
+            state.mapRoutePolylineCoords = null;
             if (trip.distance) {
               state.calculatedRoadDistanceKm = trip.distance / 1000;
             }
@@ -16233,6 +17289,8 @@ function getStopDisplayPhotoData(stop) {
   }
 
   // 2. ตรวจสอบรูปภาพจาก matchedRow (หากมีเก็บไว้ใน stop จากการจับคู่ประวัติ)
+  // v2.9.1: ภาพที่เคยจับคู่ไว้ต้องเป็นของหมายนี้จริง (เดิมจำภาพของคดีอื่นที่ที่อยู่คล้ายกันไว้)
+  if (stop.matchedRow && !matchStopWithSheetRow(stop, stop.matchedRow)) delete stop.matchedRow;
   if (stop.matchedRow) {
     const matchedImg = typeof extractRowImageUrl === 'function' ? extractRowImageUrl(stop.matchedRow) : '';
     if (matchedImg) {
@@ -16262,6 +17320,7 @@ function getStopDisplayPhotoData(stop) {
     // 3.1 ตรวจสอบความตรงกันผ่าน matchStopWithSheetRow
     for (let i = allRows.length - 1; i >= 0; i--) {
       const row = allRows[i];
+      if (sltsRowDetachedFor(stop, row)) continue;
       if (typeof matchStopWithSheetRow === 'function' ? matchStopWithSheetRow(stop, row) : false) {
         const rImg = typeof extractRowImageUrl === 'function' ? extractRowImageUrl(row) : '';
         if (rImg) {
@@ -16271,8 +17330,8 @@ function getStopDisplayPhotoData(stop) {
       }
     }
 
-    // 3.2 หากยังไม่พบ ให้ค้นหาด้วยเลขคดีโดยตรง (Exact Case Number Match)
-    if (!matchedRow && stop.caseNumber) {
+    // 3.2 หากยังไม่พบ ให้ค้นหาด้วยเลขคดีโดยตรง — เฉพาะคดีที่มีที่อยู่เดียวในเส้นทาง (หลายที่อยู่ → ไม่เดาภาพ)
+    if (!matchedRow && stop.caseNumber && !sltsCaseShared(stop.caseNumber)) {
       const sCase = String(stop.caseNumber).trim();
       if (sCase && sCase !== 'หมายส่ง' && sCase !== '-' && sCase !== 'undefined') {
         for (let i = allRows.length - 1; i >= 0; i--) {
@@ -19052,6 +20111,108 @@ function convertParsedRecordsToStops(records, province = 'อุดรธาน�
 /**
  * เปิด Pop Up ระบุพื้นที่ หรือ จัดรายการตารางส่งหมาย (แทนที่ PDF)
  */
+/**
+ * v2.7.6: แผนที่และหมุด (PC) — มีรายการจ่ายหมายที่นำเข้า (Excel) และยังไม่ส่ง → ข้ามการเลือกพื้นที่/โซน ดึงรายการมาจัดเส้นทางเลย
+ * opt: { manual, fresh, openSelectorIfEmpty }
+ */
+window.sltsSyncIssuedIntoMap = async function(opt = {}) {
+  const IR = window.SLTS && SLTS.issuedRoute;
+  if (!IR) { if (opt.openSelectorIfEmpty) openMapAreaSelectorModal(); return { added: 0 }; }
+  let pending = [];
+  try { pending = await IR.fetchPending({ fresh: Boolean(opt.fresh) }); } catch (_) { pending = []; }
+  const before = state.currentRouteStops || [];
+  if (!pending.length && !before.some((s) => s && s.source === 'issued')) {
+    if (opt.manual) Swal.fire({ icon: 'info', title: 'ไม่พบรายการจ่ายหมายที่ยังไม่ส่ง', text: 'นำเข้าบัญชีจ่ายหมาย (Excel) ของรอบนี้ หรือเลือกพื้นที่เพื่อดึงหมุดจากประวัติ', confirmButtonText: 'นำเข้าบัญชีจ่ายหมาย', showDenyButton: true, denyButtonText: 'เลือกพื้นที่', showCancelButton: true, cancelButtonText: 'ปิด' }).then((r) => { if (r.isConfirmed) window.sltsImportIssuedExcel(); else if (r.isDenied) openMapAreaSelectorModal(); });
+    else if (!before.length && opt.openSelectorIfEmpty) openMapAreaSelectorModal();
+    return { added: 0 };
+  }
+  const r = IR.mergeInto(before, pending);
+  state.currentRouteStops = r.stops;
+  if (r.added || r.removed) { try { saveCurrentRouteStopsHistory(state.currentRouteStops); } catch (_) {} }
+  setTimeout(() => {
+    initLeafletMapInstance();
+    const badgeEl = document.getElementById('mapAreaCurrentBadge');
+    if (badgeEl) badgeEl.textContent = `📋 รายการจ่ายหมาย (${state.currentRouteStops.length} รายการ)`;
+    recalculateRouteFromStops(!before.length); // ดึงครั้งแรก → จัดลำดับสั้นสุดเป็นค่าตั้งต้น
+    if (state.interactiveLeafletMap) state.interactiveLeafletMap.invalidateSize();
+  }, 150);
+  if (r.added || r.removed || opt.manual) {
+    const sm = IR.summary(state.currentRouteStops);
+    Swal.fire({ toast: true, position: 'top-end', timer: 4500, showConfirmButton: false, icon: sm.none ? 'warning' : 'success',
+      title: r.added ? `ดึงรายการจ่ายหมาย ${r.added} รายการ` : 'รายการจ่ายหมายเป็นปัจจุบันแล้ว',
+      text: IR.summaryText(state.currentRouteStops) + (r.removed ? ` · ตัดรายการที่ส่งแล้ว ${r.removed}` : '') });
+  }
+  return r;
+};
+
+/** v2.7.6: แผนที่เส้นทางส่งหมาย (มือถือ) — รวมรายการจ่ายหมายที่ยังไม่ส่งเข้าเส้นทางของผู้ใช้ คืน true เมื่อมีการเปลี่ยนแปลง */
+window.sltsEnsureMobileIssuedRoute = async function(opt = {}) {
+  const IR = window.SLTS && SLTS.issuedRoute;
+  const uid = String((state.currentUser && state.currentUser.username) || '').trim().toLowerCase();
+  if (!IR || !uid || (state.currentUser && state.currentUser.role === 'guest')) return false;
+  let pending = [];
+  try { pending = await IR.fetchPending({ fresh: Boolean(opt.fresh) }); } catch (_) { pending = []; }
+  const active = getUserActiveRoute();
+  const existing = (active && Array.isArray(active.stops)) ? active.stops : [];
+  if (!pending.length && !existing.some((s) => s && s.source === 'issued')) {
+    if (opt.manual) {
+      const st = IR.roundStatus ? IR.roundStatus() : {};
+      Swal.fire({ icon: 'info', title: st.needImport ? 'รอบใหม่ยังไม่มีบัญชีจ่ายหมาย' : 'ไม่พบรายการจ่ายหมายที่ยังไม่ส่ง', text: 'นำเข้าไฟล์ "บัญชีจ่ายหมาย พนักงานศาลนี้ส่ง" (Excel) เพื่อดึงรายการเข้าแผนที่', showCancelButton: true, confirmButtonText: 'นำเข้าบัญชีจ่ายหมาย', cancelButtonText: 'ปิด' })
+        .then((r) => { if (r.isConfirmed) window.sltsImportIssuedExcel(); });
+    }
+    return false;
+  }
+  const r = IR.mergeInto(existing, pending);
+  window.sltsLastIssuedSync = { at: Date.now(), added: r.added || 0, removed: r.removed || 0, pending: pending.length };
+  if (!r.added && !r.removed && !r.changed) {
+    if (opt.manual) Swal.fire({ toast: true, position: 'top', timer: 3500, showConfirmButton: false, icon: 'success', title: 'รายการจ่ายหมายเป็นปัจจุบันแล้ว', text: IR.summaryText(existing) });
+    return false;
+  }
+  const start = (active && active.startLocation) || state.routeStartLocation || { name: 'ศาลจังหวัดอุดรธานี (ค่าเริ่มต้น)', lat: 17.4138, lng: 102.7872, isCustom: false };
+  const payload = Object.assign({}, active || {}, {
+    type: (active && active.type) || 'issued', source: (active && active.source) || 'issued', status: (active && active.status) || 'pending',
+    user_id: uid, target_user_id: uid, stops: r.stops, startLocation: start, endLocation: (active && active.endLocation) || state.routeEndLocation || null,
+    routeRoadPolyline: null, totalDistanceKm: null, timestamp: new Date().toISOString(),
+  });
+  try { localStorage.setItem('slts_user_route_' + uid, JSON.stringify(payload)); } catch (_) {}
+  // v2.8.2: เส้นทางบนมือถือ = ชุดนี้ทันที และส่งชุดที่ถูกต้องขึ้นเซิร์ฟเวอร์ (แทนชุดเก่าที่ข้อมูลเพี้ยน)
+  if (sltsMobileLogic()) state.currentRouteStops = r.stops;
+  // v2.10.15: จำนวนหมายบนปุ่มแผนที่ต้องตามการซิงค์
+  if (typeof window.updateMobileRouteMapButtonBadge === 'function') { try { window.updateMobileRouteMapButtonBadge(r.stops.length); } catch (_) {} }
+  if (typeof window.saveRouteToServer === 'function') window.saveRouteToServer(payload);
+  if (opt.manual) Swal.fire({ toast: true, position: 'top', timer: 4000, showConfirmButton: false, icon: IR.summary(r.stops).none ? 'warning' : 'success', title: r.added ? `เพิ่มรายการจ่ายหมาย ${r.added} รายการ` : 'อัปเดตรายการจ่ายหมายแล้ว', text: IR.summaryText(r.stops) });
+  return true;
+};
+/**
+ * v2.10.12: นำเข้าบัญชีจ่ายหมาย (Excel) จากที่ใดก็ได้ (หน้ารายงานหมาย / แผนที่ / มือถือ)
+ * นำเข้าแล้ว: ล้างแคชรายการจ่ายหมาย และดึงเข้าเส้นทาง/แผนที่ทันที
+ */
+window.sltsImportIssuedExcel = async function() {
+  const UI = window.SltsReportUI;
+  if (!UI || typeof UI.importExcel !== 'function') return Swal.fire({ icon: 'error', title: 'ยังโหลดระบบรายงานหมายไม่เสร็จ', text: 'ลองใหม่อีกครั้ง' });
+  if (!navigator.onLine) return Swal.fire({ icon: 'warning', title: 'ต้องเชื่อมต่ออินเทอร์เน็ต', text: 'การนำเข้าบัญชีจ่ายหมายต้องออนไลน์' });
+  const res = await UI.importExcel();
+  if (!res) return null;
+  const IR = window.SLTS && SLTS.issuedRoute; if (IR && IR.invalidate) IR.invalidate();
+  try {
+    if (sltsMobileLogic()) {
+      const changed = await window.sltsEnsureMobileIssuedRoute({ manual: true, fresh: true });
+      if (changed || document.getElementById('mobileMapRouteStopsList')) window.sltsRefreshMobileRouteView();
+    } else {
+      const mapTab = document.getElementById('tabContentMap');
+      if (mapTab && !mapTab.classList.contains('hidden')) await window.sltsSyncIssuedIntoMap({ fresh: true, manual: true });
+    }
+  } catch (_) {}
+  return res;
+};
+window.sltsRefreshMobileRouteView = function() {
+  if (typeof renderMobileRouteList === 'function') renderMobileRouteList();
+  if (typeof window.updateMobileRouteMapButtonBadge === 'function') { try { window.updateMobileRouteMapButtonBadge((state.currentRouteStops || []).length); } catch (_) {} }
+  const sub = document.getElementById('mobileRouteStopCountText');
+  if (sub) sub.textContent = `📍 จ.${state.selectedProvince || 'อุดรธานี'} (${(state.currentRouteStops || []).length} จุดหมาย)`;
+  setTimeout(() => { if (typeof initMobileModalMapInstance === 'function') initMobileModalMapInstance(); }, 60);
+};
+
 window.openMapAreaSelectorModal = function() {
   if (!state.lastScheduleFormData) {
     try {
@@ -21346,43 +22507,112 @@ let routeFetchSeq = 0;
  */
 async function fetchRealRoadRoute(coords) {
   if (!coords || coords.length < 2) return null;
+  // 1) ถนนสัญจรหลัก (Valhalla): เกาะหมุดเข้าถนนสายหลัก ไม่ใช้ซอย ทางในหมู่บ้าน ทางบริการ ทางเกวียน
+  try {
+    const main = await fetchMainRoadRoute(coords);
+    if (main) return main;
+  } catch (e) { console.warn('[route] main-road routing failed', e); }
+  // 2) สำรอง: OSRM (ถนนจริงทุกประเภท)
+  return fetchOsrmRoadRoute(coords);
+}
+
+// ------------------------------------------------------------------
+// เส้นทางถนนสัญจรหลัก (Valhalla — valhalla1.openstreetmap.de, จำกัด 10 จุด/คำขอ, ~1 คำขอ/วินาที)
+// ------------------------------------------------------------------
+const MAIN_ROAD_MIN_CLASS = 'unclassified'; // ถนนเชื่อมหมู่บ้านขึ้นไป (ไม่รวม residential/service/track)
+const _mainRoadCache = new Map();
+let _valhallaLastCall = 0;
+
+function decodePolyline6(str) {
+  const out = []; let idx = 0, lat = 0, lng = 0;
+  while (idx < str.length) {
+    let b, shift = 0, res = 0;
+    do { b = str.charCodeAt(idx++) - 63; res |= (b & 0x1f) << shift; shift += 5; } while (b >= 0x20);
+    lat += (res & 1) ? ~(res >> 1) : (res >> 1);
+    shift = 0; res = 0;
+    do { b = str.charCodeAt(idx++) - 63; res |= (b & 0x1f) << shift; shift += 5; } while (b >= 0x20);
+    lng += (res & 1) ? ~(res >> 1) : (res >> 1);
+    out.push([lat / 1e6, lng / 1e6]);
+  }
+  return out;
+}
+
+async function valhallaRouteChunk(pts, minClass) {
+  const wait = 1100 - (Date.now() - _valhallaLastCall);
+  if (wait > 0) await new Promise(r => setTimeout(r, wait));
+  _valhallaLastCall = Date.now();
+  const body = {
+    locations: pts.map(c => {
+      const loc = { lat: Number(c[0]), lon: Number(c[1]), type: 'break', radius: 0 };
+      if (minClass) loc.search_filter = { min_road_class: minClass, exclude_ramp: false };
+      return loc;
+    }),
+    costing: 'auto',
+    costing_options: { auto: { use_living_streets: 0, use_tracks: 0, service_penalty: 600, service_factor: 8, use_highways: 1, use_ferry: 0, exclude_unpaved: false } },
+    directions_type: 'none',
+    units: 'kilometers'
+  };
+  const res = await fetch('https://valhalla1.openstreetmap.de/route?json=' + encodeURIComponent(JSON.stringify(body)), { signal: AbortSignal.timeout(12000) });
+  const json = await res.json().catch(() => null);
+  if (!res.ok || !json || !json.trip) {
+    const err = new Error((json && json.error) || ('Valhalla HTTP ' + res.status));
+    err.code = json && json.error_code;
+    throw err;
+  }
+  const latLngs = [];
+  (json.trip.legs || []).forEach(leg => {
+    const seg = decodePolyline6(leg.shape || '');
+    if (latLngs.length && seg.length) seg.shift();
+    latLngs.push(...seg);
+  });
+  return { latLngs, distanceKm: Number(json.trip.summary?.length || 0), durationMin: Number(json.trip.summary?.time || 0) / 60 };
+}
+
+async function fetchMainRoadRoute(coords) {
+  const pts = coords.filter(c => c && isFinite(c[0]) && isFinite(c[1]) && Number(c[0]) !== 0);
+  if (pts.length < 2) return null;
+  const key = pts.map(c => Number(c[0]).toFixed(5) + ',' + Number(c[1]).toFixed(5)).join(';');
+  if (_mainRoadCache.has(key)) return _mainRoadCache.get(key);
+  const all = []; let km = 0, min = 0;
+  for (let i = 0; i < pts.length - 1; i += 9) {
+    const chunk = pts.slice(i, i + 10);
+    if (chunk.length < 2) break;
+    let part = null;
+    // ถ้าหมุดอยู่ไกลจากถนนสายหลักจนหาไม่พบ ค่อยผ่อนเป็นถนนในชุมชน (ยังไม่ใช้ทางบริการ/ทางเกวียน)
+    for (const cls of [MAIN_ROAD_MIN_CLASS, 'residential']) {
+      try { part = await valhallaRouteChunk(chunk, cls); break; }
+      catch (e) { if (e.code !== 171 && e.code !== 442 && e.code !== 443) throw e; }
+    }
+    if (!part || !part.latLngs.length) return null;
+    if (all.length) part.latLngs.shift();
+    all.push(...part.latLngs);
+    km += part.distanceKm; min += part.durationMin;
+  }
+  const result = { latLngs: all, distanceKm: km, durationMin: min, source: 'main-road' };
+  if (_mainRoadCache.size > 50) _mainRoadCache.clear();
+  _mainRoadCache.set(key, result);
+  return result;
+}
+window.fetchMainRoadRoute = fetchMainRoadRoute;
+
+async function fetchOsrmRoadRoute(coords) {
+  if (!coords || coords.length < 2) return null;
 
   // แปลงพิกัดเป็น lng,lat ตามข้อกำหนดของ OSRM
   const coordQuery = coords.map(c => `${c[1]},${c[0]}`).join(';');
   const osrmUrl1 = `https://router.project-osrm.org/route/v1/driving/${coordQuery}?overview=full&geometries=geojson&steps=false&continue_straight=true`;
   const osrmUrl2 = `https://routing.openstreetmap.de/routed-car/route/v1/driving/${coordQuery}?overview=full&geometries=geojson&steps=false&continue_straight=true`;
 
-  try {
-    let res = await fetch(osrmUrl1, { signal: AbortSignal.timeout(6000) });
-    if (!res.ok) throw new Error('OSRM mirror 1 error');
-    let data = await res.json();
-    if (data.code === 'Ok' && data.routes && data.routes[0]) {
-      const route = data.routes[0];
-      const roadLatLngs = route.geometry.coordinates.map(pt => [pt[1], pt[0]]);
-      return {
-        latLngs: roadLatLngs,
-        distanceKm: route.distance / 1000,
-        durationMin: route.duration / 60
-      };
-    }
-  } catch (err1) {
+  for (const u of [osrmUrl1, osrmUrl2]) {
     try {
-      let res2 = await fetch(osrmUrl2, { signal: AbortSignal.timeout(6000) });
-      if (res2.ok) {
-        let data2 = await res2.json();
-        if (data2.code === 'Ok' && data2.routes && data2.routes[0]) {
-          const route = data2.routes[0];
-          const roadLatLngs = route.geometry.coordinates.map(pt => [pt[1], pt[0]]);
-          return {
-            latLngs: roadLatLngs,
-            distanceKm: route.distance / 1000,
-            durationMin: route.duration / 60
-          };
-        }
+      const res = await fetch(u, { signal: AbortSignal.timeout(8000) });
+      if (!res.ok) continue;
+      const data = await res.json();
+      if (data.code === 'Ok' && data.routes && data.routes[0]) {
+        const route = data.routes[0];
+        return { latLngs: route.geometry.coordinates.map(pt => [pt[1], pt[0]]), distanceKm: route.distance / 1000, durationMin: route.duration / 60, source: 'osrm' };
       }
-    } catch (err2) {
-      console.warn('OSRM routing failed:', err2);
-    }
+    } catch (e) { console.warn('OSRM routing failed:', e.message); }
   }
   return null;
 }
@@ -21602,14 +22832,13 @@ function recalculateRouteFromStops(isResetToOptimal = false) {
   if (polylineCoords.length > 1 && state.showRouteLayer) {
     const currentSeq = ++routeFetchSeq;
 
-    // สร้างเส้นพื้นฐานไว้ก่อนระหว่างรอ API โครงข่ายถนนจริง
-    state.mapRoutePolyline = L.polyline(polylineCoords, {
-      color: '#2563eb',
-      weight: 4,
-      opacity: 0.6,
-      lineJoin: 'round',
-      lineCap: 'round'
-    }).addTo(state.interactiveLeafletMap);
+    // ไม่ลากเส้นตรงระหว่างหมุด (ไม่ใช่เส้นทางจริง) — รอเส้นทางถนนสัญจรหลักจากระบบนำทาง
+    state.mapRoutePolyline = null;
+    state.mapRoutePolylineCoords = null;
+    setTimeout(() => {
+      const el = document.getElementById('mapTotalDistanceText');
+      if (el && currentSeq === routeFetchSeq) el.textContent = 'กำลังคำนวณเส้นทางถนนหลัก…';
+    }, 0);
 
     // ดึงเส้นทางโครงข่ายถนนสัญจรหลักจริง (OSRM Driving Engine)
     fetchRealRoadRoute(polylineCoords).then(roadResult => {
@@ -21629,13 +22858,17 @@ function recalculateRouteFromStops(isResetToOptimal = false) {
           lineCap: 'round'
         }).addTo(state.interactiveLeafletMap);
 
+        state.routeRoadPolylineCoords = roadResult.latLngs;
         // อัปเดตระยะทางรวมบนถนนจริง
         if (roadResult.distanceKm > 0) {
           const totalDistEl = document.getElementById('mapTotalDistanceText');
           if (totalDistEl) {
-            totalDistEl.textContent = `${roadResult.distanceKm.toFixed(1)} กม. (ถนนจริง)`;
+            totalDistEl.textContent = `${roadResult.distanceKm.toFixed(1)} กม. (${roadResult.source === 'main-road' ? 'ถนนสายหลัก' : 'ถนนจริง'})`;
           }
         }
+      } else {
+        const totalDistEl = document.getElementById('mapTotalDistanceText');
+        if (totalDistEl) totalDistEl.textContent = 'ดึงเส้นทางถนนไม่สำเร็จ (แสดงเฉพาะหมุด)';
       }
     }).catch(e => console.warn('Real road route render error:', e));
   }
@@ -21710,7 +22943,7 @@ function renderRouteSidebarList(stops, totalDistKm) {
     return;
   }
 
-  let html = '';
+  let html = (window.SLTS && SLTS.issuedRoute) ? SLTS.issuedRoute.unpinnedBannerHtml(stops) : '';
   stops.forEach((stop, index) => {
     const isExact = stop.matchType === 'exact' || stop.isMatched;
     const isNear = stop.matchType === 'near';
@@ -21723,13 +22956,13 @@ function renderRouteSidebarList(stops, totalDistKm) {
       ? `<span class="text-[9px] text-emerald-700 font-bold inline-block mt-0.5"><i class="fa-solid fa-circle-check text-[8px] mr-1"></i>ตรงกับประวัติ (มีหมุดเส้นทาง)</span>`
       : (isNear
         ? `<span class="text-[9px] text-amber-800 font-bold inline-block mt-0.5"><i class="fa-solid fa-location-dot text-[8px] mr-1"></i>${stop.matchNote || 'หมุดใกล้เคียง'}</span>`
-        : `<span class="text-[9px] text-gray-400 font-normal inline-block mt-0.5">ไม่มีข้อมูลในฐานข้อมูล (ไม่มีหมุด)</span>`);
+        : `<span class="slts-unpinned-tag"><i class="fa-solid fa-location-pin-lock"></i> ยังปักหมุดไม่ได้${stop.recipient ? ' · ' + stop.recipient : ''}</span>`);
 
     const displayLoc = typeof getStopDisplayLocationText === 'function' ? getStopDisplayLocationText(stop) : (stop.locationText || '');
     const safeLocText = displayLoc.replace(/'/g, "\\'");
 
     html += `
-      <div class="slts-route-stop-item p-2.5 rounded-xl border relative flex items-start gap-2 transition ${itemClass}" draggable="true" id="routeStopItem_${index}" data-index="${index}">
+      <div class="slts-route-stop-item p-2.5 rounded-xl border relative flex items-start gap-2 transition ${itemClass} ${hasPin ? '' : 'slts-stop-unpinned'}" draggable="true" id="routeStopItem_${index}" data-index="${index}">
         <!-- Drag Handle -->
         <div class="slts-drag-handle text-gray-400 hover:text-gray-600 pt-1 cursor-grab" title="ลากเพื่อสลับตำแหน่ง">
           <i class="fa-solid fa-grip-vertical text-xs"></i>
@@ -22656,7 +23889,8 @@ window.loadRouteStopIntoSummonsFormAndCamera = async function(stopIndex) {
     index: typeof stopIndex === 'number' ? stopIndex : 0,
     caseNumber: stop.caseNumber,
     id: stop.id,
-    locationText: stop.locationText
+    locationText: stop.locationText,
+    loadedAt: Date.now()
   };
 
   // 1. ปิด Modals อื่นๆ ที่เปิดอยู่
@@ -23183,7 +24417,8 @@ window.saveRouteToServer = function(routeData = null) {
             type: 'route_status_update',
             user_id: userId,
             stops: cleaned,
-            timestamp: payload.timestamp
+            timestamp: payload.timestamp,
+            _sltsFrom: window.__sltsTabId // v2.7.8: ให้หน้าเดียวกันไม่ประมวลผลซ้ำ (ข้อมูลอยู่ในเครื่องแล้ว)
           });
         } catch (bce) {}
       }
@@ -23245,6 +24480,11 @@ window.fetchActiveRouteFromServer = async function() {
 
       if (r.timestamp !== window.dismissedHandoffTime && Array.isArray(r.stops) && r.stops.length > 0) {
         r.stops = deduplicateRouteStops(r.stops);
+        // v2.8.2: จุดจากบัญชีจ่ายหมาย → ใช้ข้อมูลจากบัญชีเสมอ (ชุดบนเซิร์ฟเวอร์อาจถูกเขียนทับผิดหมายมาก่อน)
+        if (window.SLTS && SLTS.issuedRoute && SLTS.issuedRoute.reconcile) {
+          const rc = SLTS.issuedRoute.reconcile(r.stops);
+          if (rc.changed) { r.stops = rc.stops; window.__sltsRouteFixed = true; }
+        }
 
         // บันทึก Active Route ของ User ลง localStorage เสมอ
         localStorage.setItem('slts_user_route_' + userId, JSON.stringify(r));
@@ -23303,18 +24543,15 @@ window.fetchActiveRouteFromServer = async function() {
           // ถ้าจำนวน stops ใน server ต่างจากในเครื่อง (มีการเพิ่มหรือลบรายการจาก Mobile)
           if (r.stops.length !== state.currentRouteStops.length) {
             const oldLocalMap = new Map();
-            state.currentRouteStops.forEach((ls, lIdx) => {
-              if (ls.id) oldLocalMap.set(ls.id, ls);
-              if (ls.caseNumber) oldLocalMap.set(ls.caseNumber, ls);
-              if (ls.locationText && typeof normalizeLocationString === 'function') {
-                oldLocalMap.set(normalizeLocationString(ls.locationText), ls);
-              }
+            // v2.8.2: จับคู่ด้วยรหัสจุด หรือ เลขคดี+ที่อยู่ (คดีเดียวมีหลายที่อยู่ — เดิมจับด้วยเลขคดีอย่างเดียวทำให้สถานะ/ข้อมูลไปผิดหมาย)
+            const ckey = (x) => String(x.caseNumber || '').replace(/\s+/g, '') + '|' + (typeof normalizeLocationString === 'function' ? normalizeLocationString(x.locationText || '') : String(x.locationText || '').replace(/\s+/g, ''));
+            state.currentRouteStops.forEach((ls) => {
+              if (ls.id) oldLocalMap.set('id:' + ls.id, ls);
+              if (ls.caseNumber || ls.locationText) oldLocalMap.set('ck:' + ckey(ls), ls);
             });
 
             state.currentRouteStops = r.stops.map(ss => {
-              const prev = (ss.id && oldLocalMap.get(ss.id)) ||
-                           (ss.caseNumber && oldLocalMap.get(ss.caseNumber)) ||
-                           (ss.locationText && typeof normalizeLocationString === 'function' && oldLocalMap.get(normalizeLocationString(ss.locationText)));
+              const prev = (ss.id ? oldLocalMap.get('id:' + ss.id) : null) || (!ss.id ? oldLocalMap.get('ck:' + ckey(ss)) : null);
               if (prev && prev.deliveryStatus === 'uploaded' && (!ss.deliveryStatus || ss.deliveryStatus === 'pending')) {
                 return {
                   ...ss,
@@ -23331,19 +24568,17 @@ window.fetchActiveRouteFromServer = async function() {
           } else {
             r.stops.forEach((serverStop, sIdx) => {
               const sCase = String(serverStop.caseNumber || '').trim();
-              const localStop = state.currentRouteStops.find((ls, lIdx) => {
-                if (serverStop.id && ls.id && serverStop.id === ls.id) return true;
-                if (sCase && typeof matchCaseNumbers === 'function' && matchCaseNumbers(ls.caseNumber, sCase)) {
-                  return true;
-                }
-                if (sCase && String(ls.caseNumber || '').trim().replace(/\s+/g, '') === sCase.replace(/\s+/g, '')) {
-                  return true;
-                }
-                if (serverStop.locationText && ls.locationText && (typeof matchLocations === 'function' ? matchLocations(ls.locationText, serverStop.locationText) : ls.locationText.trim() === serverStop.locationText.trim())) {
-                  return true;
-                }
-                return lIdx === sIdx;
-              });
+              // v2.8.2: มีรหัสจุด → จับคู่ด้วยรหัสเท่านั้น; ไม่มี → ต้องตรงทั้งเลขคดีและที่อยู่ (ไม่เดาจากลำดับในรายการอีก)
+              const localStop = serverStop.id
+                ? state.currentRouteStops.find((ls) => ls.id === serverStop.id)
+                : state.currentRouteStops.find((ls) => {
+                    if (ls.id && String(ls.id).startsWith('issued_')) return false;
+                    const sameCase = sCase && (String(ls.caseNumber || '').trim().replace(/\s+/g, '') === sCase.replace(/\s+/g, '') || (typeof matchCaseNumbers === 'function' && matchCaseNumbers(ls.caseNumber, sCase)));
+                    const sameLoc = serverStop.locationText && ls.locationText && (typeof matchLocations === 'function' ? matchLocations(ls.locationText, serverStop.locationText) : ls.locationText.trim() === serverStop.locationText.trim());
+                    return sCase ? (sameCase && sameLoc) : sameLoc;
+                  });
+              // จุดจากบัญชีจ่ายหมาย: ข้อมูลที่ตั้งยึดบัญชี — รับเฉพาะสถานะการส่ง/ภาพจากเซิร์ฟเวอร์
+              const statusOnly = localStop && localStop.source === 'issued';
 
               if (localStop) {
                 // 1. ซิงค์สถานะการส่งหมายและรูปภาพ
@@ -23371,6 +24606,7 @@ window.fetchActiveRouteFromServer = async function() {
                 }
 
                 // 2. ซิงค์การแก้ไขข้อมูลที่ตั้งจาก Mobile -> PC
+                if (statusOnly) return;
                 if (serverStop.locationText && localStop.locationText !== serverStop.locationText) {
                   localStop.locationText = serverStop.locationText;
                   changed = true;
@@ -23432,6 +24668,11 @@ window.fetchActiveRouteFromServer = async function() {
             });
           }
 
+          if (window.SLTS && SLTS.issuedRoute && SLTS.issuedRoute.reconcile) {
+            const rc2 = SLTS.issuedRoute.reconcile(state.currentRouteStops);
+            if (rc2.changed) { state.currentRouteStops = rc2.stops; changed = true; window.__sltsRouteFixed = true; }
+          }
+          if (window.__sltsRouteFixed && typeof window.saveRouteToServer === 'function') { window.__sltsRouteFixed = false; window.saveRouteToServer(); }
           if (changed) {
             try {
               localStorage.setItem('slts_shared_route_stops', JSON.stringify(state.currentRouteStops));
@@ -23523,6 +24764,7 @@ window.initMobileHandoffReceiver = function() {
           }
 
           // ตรวจสอบกรณีเป็นการอัปเดตสถานะการส่งหมายรายจุด (Route Status Update)
+          if (event.data.type === 'route_status_update' && event.data._sltsFrom && event.data._sltsFrom === window.__sltsTabId) return;
           if (event.data.type === 'route_status_update') {
             if (uId && targetUserId === uId && Array.isArray(event.data.stops)) {
               if (!sltsMobileLogic()) {
@@ -23805,22 +25047,9 @@ function applyReceivedHandoff(handoff) {
     // อัปเดตสถานะและจำนวนจุดส่งหมายบนปุ่มแผนที่หน้าจอมือถือ
     updateMobileRouteMapButtonBadge(stopsCount);
 
-    // ปรับปรุงข้อมูลในฟอร์มและ GPS ให้ตรงกับหมายแรกที่ได้รับ
-    if (handoff.stops && handoff.stops.length > 0) {
-      const firstStop = handoff.stops[0];
-      if (firstStop.district && elements.districtSelect) elements.districtSelect.value = firstStop.district;
-      if (firstStop.subdistrict && elements.subdistrictSelect) elements.subdistrictSelect.value = firstStop.subdistrict;
-      if (firstStop.houseNo && elements.houseNoInput) elements.houseNoInput.value = firstStop.houseNo;
-      if (firstStop.moo && elements.mooInput) elements.mooInput.value = firstStop.moo;
-      if (firstStop.caseNo && elements.udonCaseNoInput) elements.udonCaseNoInput.value = firstStop.caseNo;
-      if (firstStop.caseYear && elements.udonCaseYearSelect) elements.udonCaseYearSelect.value = firstStop.caseYear;
-      if (firstStop.prefix && elements.udonPrefixInput) elements.udonPrefixInput.value = firstStop.prefix;
-      if (firstStop.lat && firstStop.lng) {
-        state.lat = parseFloat(firstStop.lat);
-        state.lng = parseFloat(firstStop.lng);
-        if (elements.coordinatesInput) elements.coordinatesInput.value = `${state.lat.toFixed(6)}, ${state.lng.toFixed(6)}`;
-      }
-    }
+    // v2.9.1: ไม่เขียนข้อมูล "หมายแรก" ลงฟอร์ม/พิกัดอัตโนมัติอีกต่อไป
+    // (เดิมทุกครั้งที่ได้รับ/อัปเดตเส้นทาง ฟอร์มถูกเปลี่ยนเป็นเลขคดี-ที่อยู่ของหมายแรก และพิกัดเครื่องถูกแทนด้วยหมุดหมายแรก
+    //  ขณะผู้ใช้กำลังถ่ายหมายอื่น → ภาพถูกบันทึกเป็นเลขคดี/ที่อยู่/พิกัดของหมายอื่น) — ผู้ใช้เลือกหมายจากแผนที่เอง
 
     // กรณีหน้าจอเปิดหน้าต่างแผนที่ค้างไว้อยู่แล้ว (slts-province-modal): ให้สั่งวาดหมุดใหม่ลงแผนที่และอัปเดตลิสต์ทันที
     const isMapModalOpen = Boolean(document.querySelector('.slts-province-modal'));
@@ -23869,6 +25098,8 @@ function applyReceivedHandoff(handoff) {
     }
 
     // แสดงหน้าต่าง Modal แจ้งเตือนเพื่อให้ผู้ใช้เปิดดูแผนที่หรือเลือกจุดแรกได้ทันที
+    // v2.9.1: กำลังทำงานกับหมายอยู่ (เลือกหมายไว้ / เปิดหน้าแผนที่) → ไม่ขัดจังหวะ แค่ป้ายแจ้งด้านบน
+    if (state.activeRouteStopTarget || (window.sltsRouteScreenVisible && window.sltsRouteScreenVisible()) || (typeof isCaptureInProgress !== 'undefined' && isCaptureInProgress)) return;
     Swal.fire({
       icon: 'info',
       title: isShareRoute ? '🔔 ได้รับเส้นทางแชร์จากเพื่อนร่วมงาน' : '📲 ได้รับเส้นทางและหมุดจากคอมพิวเตอร์!',
@@ -24096,22 +25327,7 @@ function applyReceivedHandoff(handoff) {
   // เซฟลง Server เป็น Active Route เพื่อซิงค์ข้ามอุปกรณ์
   saveRouteToServer();
 
-  // 3. ปรับปรุงข้อมูลในฟอร์มและ GPS ให้ตรงกับหมายแรกที่ได้รับ
-  if (handoff.stops && handoff.stops.length > 0) {
-    const firstStop = handoff.stops[0];
-    if (firstStop.district && elements.districtSelect) elements.districtSelect.value = firstStop.district;
-    if (firstStop.subdistrict && elements.subdistrictSelect) elements.subdistrictSelect.value = firstStop.subdistrict;
-    if (firstStop.houseNo && elements.houseNoInput) elements.houseNoInput.value = firstStop.houseNo;
-    if (firstStop.moo && elements.mooInput) elements.mooInput.value = firstStop.moo;
-    if (firstStop.caseNo && elements.udonCaseNoInput) elements.udonCaseNoInput.value = firstStop.caseNo;
-    if (firstStop.caseYear && elements.udonCaseYearSelect) elements.udonCaseYearSelect.value = firstStop.caseYear;
-    if (firstStop.prefix && elements.udonPrefixInput) elements.udonPrefixInput.value = firstStop.prefix;
-    if (firstStop.lat && firstStop.lng) {
-      state.lat = parseFloat(firstStop.lat);
-      state.lng = parseFloat(firstStop.lng);
-      if (elements.coordinatesInput) elements.coordinatesInput.value = `${state.lat.toFixed(6)}, ${state.lng.toFixed(6)}`;
-    }
-  }
+  // 3. v2.9.1: ไม่เขียนข้อมูลหมายแรกลงฟอร์ม/พิกัดเครื่องอัตโนมัติ (ทำให้ภาพถูกบันทึกเป็นเลขคดี/ที่อยู่/พิกัดของหมายอื่น)
 
   // 4. อัปเดต UI Badge และ Floating Pill Banner บนหน้าจอกล้อง
   updateMobileRouteMapButtonBadge(handoff.stops ? handoff.stops.length : 0);
@@ -24546,20 +25762,13 @@ window.setRouteStopDeliveryStatus = function(caseNumber, status, extra = {}) {
   // Sync to state.currentRouteStops
   if (Array.isArray(state.currentRouteStops)) {
     let changed = false;
+    // v2.9.1: อัปเดตเฉพาะ "หมายที่ถ่ายจริง" — มีรหัสจุด → ตรงรหัสเท่านั้น; ไม่มี → เลขคดี (+ที่อยู่ถ้าคดีมีหลายที่อยู่)
+    // เดิมจับแบบ "อย่างใดอย่างหนึ่ง" (เลขคดีคล้าย / ที่อยู่ / ลำดับเดิม) → ภาพไปติดหลายรายการ/รายการผิดคดี
+    const ref = { id: extra.id, caseNumber: cleanCase, originalCaseNumber: origCase, locationText: extra.locationText };
+    const idKnown = Boolean(extra.id && state.currentRouteStops.some((x) => x && x.id === extra.id));
     state.currentRouteStops.forEach((stop, idx) => {
-      const sCase = String(stop.caseNumber || '').trim();
-      const isIdMatch = (extra.id && stop.id && extra.id === stop.id);
-      const isIndexMatch = (extra.routeStopIndex !== undefined && extra.routeStopIndex === idx) ||
-                           (state.activeRouteStopTarget && state.activeRouteStopTarget.index === idx);
-      const isCaseMatch = (typeof matchCaseNumbers === 'function') ?
-                          (matchCaseNumbers(sCase, cleanCase) || (origCase && matchCaseNumbers(sCase, origCase))) :
-                          (sCase === cleanCase || sCase.replace(/\s+/g, '') === cleanCase.replace(/\s+/g, ''));
-      const isLocationMatch = extra.locationText && stop.locationText && (
-        stop.locationText.trim() === extra.locationText.trim() ||
-        (typeof matchLocations === 'function' && matchLocations(stop.locationText, extra.locationText))
-      );
-
-      if (isIdMatch || isIndexMatch || isCaseMatch || isLocationMatch) {
+      const hit = idKnown ? stop.id === extra.id : sltsStopIs(stop, ref);
+      if (hit) {
         stop.deliveryStatus = status;
         if (extra.capturedAt) stop.capturedAt = extra.capturedAt;
         if (extra.uploadedAt) stop.uploadedAt = extra.uploadedAt;
@@ -24730,17 +25939,15 @@ window.getNewlyUploadedPhotoForStop = function(stop) {
 
   const uId = getRouteDeliveryUserKey();
   const statusMap = getRouteStopStatusMap(uId);
-  let mapped = statusMap[sCase] || (normCase ? statusMap[normCase] : null);
-  if (!mapped && stop.id && statusMap['id_' + stop.id]) {
-    mapped = statusMap['id_' + stop.id];
+  // v2.9.1: ภาพต้องเป็นของหมายนี้จริง (รหัสจุด / เลขคดี+ที่อยู่) — เดิมหยิบภาพจากเลขคดีคล้ายกันหรือที่อยู่เดียวกันของคดีอื่น
+  const okFor = (m) => m && (m.id ? (!stop.id || m.id === stop.id) : sltsStopIs(stop, m));
+  let mapped = (stop.id && statusMap['id_' + stop.id]) || null;
+  if (!mapped) {
+    const cands = [statusMap[sCase], normCase ? statusMap[normCase] : null,
+      (stop.locationText && typeof normalizeLocationString === 'function') ? statusMap['loc_' + normalizeLocationString(stop.locationText)] : null];
+    mapped = cands.find(okFor) || null;
   }
-  if (!mapped && stop.locationText && typeof normalizeLocationString === 'function') {
-    mapped = statusMap['loc_' + normalizeLocationString(stop.locationText)];
-  }
-  if (!mapped && sCase) {
-    const entries = Object.values(statusMap);
-    mapped = entries.find(m => (typeof matchCaseNumbers === 'function') ? (matchCaseNumbers(m.caseNumber, sCase) || matchCaseNumbers(m.originalCaseNumber, sCase)) : false);
-  }
+  if (!mapped && sCase) mapped = Object.values(statusMap).find(okFor) || null;
 
   // รูปภาพอ้างอิงจากการวางแผนในแผนที่และหมุด (ห้ามนำมาใช้เป็นภาพส่งหมายเด็ดขาด!)
   const refImgs = [stop.planImageUrl, stop.customRoutePlanImg].filter(Boolean);
@@ -24776,6 +25983,7 @@ window.getNewlyUploadedPhotoForStop = function(stop) {
     const routeStartTime = typeof getRouteStartTime === 'function' ? getRouteStartTime() : 0;
     for (let i = state.allSheetRows.length - 1; i >= 0; i--) {
       const row = state.allSheetRows[i];
+      if (sltsRowDetachedFor(stop, row)) continue;
       if (typeof matchStopWithSheetRow === 'function' ? matchStopWithSheetRow(stop, row) : false) {
         const driveFileId = String(row['Drive File ID'] || '').trim() || (row['ลิงก์รูปภาพใน Google Drive'] ? extractDriveIdFromUrl(row['ลิงก์รูปภาพใน Google Drive']) : '');
         const driveUrl = row['ลิงก์รูปภาพใน Google Drive'] || (driveFileId ? sltsImgUrl(driveFileId, 1600) : '');
@@ -24915,16 +26123,16 @@ window.syncStopsWithDeliveryStatus = function(stops) {
 
     const normCase = (typeof normalizeCaseForMatching === 'function') ? normalizeCaseForMatching(sCase) : sCase.replace(/\s+/g, '');
 
-    let mapped = statusMap[sCase] || (normCase ? statusMap[normCase] : null);
-    if (!mapped && stop.id && statusMap['id_' + stop.id]) {
-      mapped = statusMap['id_' + stop.id];
-    }
-    if (!mapped && stop.locationText && typeof normalizeLocationString === 'function') {
-      mapped = statusMap['loc_' + normalizeLocationString(stop.locationText)];
+    // v2.9.1: สถานะต้องเป็นของหมายนี้จริง — ใช้รหัสจุดก่อน; รายการที่บันทึกด้วยเลขคดี/ที่อยู่ ต้องผ่านกฎตัวตนเดียวกัน
+    const okFor = (m) => m && (m.id ? (!stop.id || m.id === stop.id) : sltsStopIs(stop, m, stops));
+    let mapped = (stop.id && statusMap['id_' + stop.id]) || null;
+    if (!mapped) {
+      const cands = [statusMap[sCase], normCase ? statusMap[normCase] : null,
+        (stop.locationText && typeof normalizeLocationString === 'function') ? statusMap['loc_' + normalizeLocationString(stop.locationText)] : null];
+      mapped = cands.find(okFor) || null;
     }
     if (!mapped && sCase) {
-      const entries = Object.values(statusMap);
-      mapped = entries.find(m => (typeof matchCaseNumbers === 'function') ? (matchCaseNumbers(m.caseNumber, sCase) || matchCaseNumbers(m.originalCaseNumber, sCase)) : false);
+      mapped = Object.values(statusMap).find(okFor) || null;
     }
 
     const refImgs = [stop.planImageUrl, stop.customRoutePlanImg].filter(Boolean);
@@ -24939,6 +26147,7 @@ window.syncStopsWithDeliveryStatus = function(stops) {
     if (allRows.length > 0) {
       for (let rIdx = allRows.length - 1; rIdx >= 0; rIdx--) {
         const row = allRows[rIdx];
+        if (sltsRowDetachedFor(stop, row)) continue; // v2.9.5: ภาพที่ผู้ใช้เอาออกจากหมายนี้แล้ว
         if (typeof matchStopWithSheetRow === 'function' ? matchStopWithSheetRow(stop, row) : false) {
           const hasImg = Boolean(row['ลิงก์รูปภาพใน Google Drive'] || row['Drive File ID'] || row['ชื่อไฟล์รูปภาพ'] || row['fileName']);
           if (hasImg) {
@@ -24960,6 +26169,7 @@ window.syncStopsWithDeliveryStatus = function(stops) {
       }
     }
 
+    if (sheetMatchedRow || (mapped && mapped.id && stop.id && mapped.id === stop.id)) stop.__owned = true;
     if (sheetMatchedRow) {
       const driveFileId = String(sheetMatchedRow['Drive File ID'] || '').trim() || (sheetMatchedRow['ลิงก์รูปภาพใน Google Drive'] ? extractDriveIdFromUrl(sheetMatchedRow['ลิงก์รูปภาพใน Google Drive']) : '');
       const driveUrl = sheetMatchedRow['ลิงก์รูปภาพใน Google Drive'] || (driveFileId ? sltsImgUrl(driveFileId, 1600) : '');
@@ -24978,6 +26188,7 @@ window.syncStopsWithDeliveryStatus = function(stops) {
         capturedPhotoUrl: driveUrl || stop.capturedPhotoUrl,
         driveFileId: driveFileId || stop.driveFileId,
         locationText: stop.locationText,
+        id: stop.id,
         updatedAt: new Date().toISOString()
       };
       if (sCase) statusMap[sCase] = { ...(statusMap[sCase] || {}), ...statusEntry };
@@ -25011,18 +26222,8 @@ window.syncStopsWithDeliveryStatus = function(stops) {
 
     // ตรวจสอบว่าค้างอยู่ในคิว Background Queue หรือไม่
     if (stop.deliveryStatus !== 'uploaded') {
-      const inQueue = bgQueue.some(q => {
-        if (q.stopId && stop.id && q.stopId === stop.id) return true;
-        if (typeof matchCaseNumbers === 'function' && sCase) {
-          if (matchCaseNumbers(q.caseNumber, sCase) ||
-              (q.originalCaseNumber && matchCaseNumbers(q.originalCaseNumber, sCase))) {
-            return true;
-          }
-        }
-        if (q.routeStopIndex !== undefined && q.routeStopIndex === sIdx) return true;
-        if (q.locationText && stop.locationText && typeof matchLocations === 'function' && matchLocations(q.locationText, stop.locationText)) return true;
-        return sCase && String(q.caseNumber || '').trim().replace(/\s+/g, '') === sCase.replace(/\s+/g, '');
-      });
+      const inQueue = bgQueue.some(q => sltsStopIs(stop, { id: q.stopId, caseNumber: q.caseNumber, originalCaseNumber: q.originalCaseNumber, locationText: q.locationText }, stops));
+      if (inQueue && bgQueue.some(q => q.stopId && stop.id && q.stopId === stop.id)) stop.__owned = true;
       if (inQueue) {
         stop.deliveryStatus = 'captured_offline';
       }
@@ -25047,6 +26248,26 @@ window.syncStopsWithDeliveryStatus = function(stops) {
       stop.deliveryStatus = 'pending';
     }
   });
+
+  // v2.9.1: ซ่อมข้อมูลเดิม — ภาพเดียวกันติดอยู่หลายรายการ (จากการจับคู่หลวมก่อนหน้า)
+  // เก็บไว้เฉพาะรายการที่เป็นเจ้าของจริง (รหัสจุด/คิว/ประวัติตรง) รายการอื่นกลับเป็น "ยังไม่ส่ง"
+  const byPhoto = new Map();
+  stops.forEach((st) => {
+    const u = st && st.capturedPhotoUrl; if (!u || u === st.planImageUrl || u === st.customRoutePlanImg) return;
+    const k = u.length > 200 ? u.slice(0, 120) + '#' + u.length + '#' + u.slice(-60) : u;
+    if (!byPhoto.has(k)) byPhoto.set(k, []);
+    byPhoto.get(k).push(st);
+  });
+  byPhoto.forEach((group) => {
+    if (group.length < 2 || !group.some((st) => st.__owned)) return;
+    group.forEach((st) => {
+      if (st.__owned) return;
+      st.deliveryStatus = 'pending'; st.capturedPhotoUrl = null; st.capturedAt = null; st.uploadedAt = null; st.driveFileId = null;
+      if (st.id && statusMap['id_' + st.id]) delete statusMap['id_' + st.id];
+      statusMapModified = true;
+    });
+  });
+  stops.forEach((st) => { if (st) delete st.__owned; });
 
   if (statusMapModified) {
     saveRouteStopStatusMap(statusMap, uId);
@@ -25114,6 +26335,13 @@ window.renderRouteBatchTab = function() {
   const stops = (activeRoute && Array.isArray(activeRoute.stops)) ? deduplicateRouteStops(activeRoute.stops) : [];
   state.routeBatchStops = stops;
   // แยกข้อมูลออกจาก state.currentRouteStops อย่างเด็ดขาด เพื่อไม่ให้กระทบแผนที่ที่กำลังจัดอยู่
+
+  // v2.7.7: บนมือถือแท็บนี้ไม่แสดง — ไม่ต้องวาด (เดิมคำนวณภาพ/สถานะทุกจุดทุกครั้งที่มีข้อความเส้นทาง ทำให้หน้าจอค้าง)
+  const batchPane = document.getElementById('tabContentRouteBatch');
+  if (typeof sltsMobileLogic === 'function' && sltsMobileLogic() && (!batchPane || batchPane.offsetParent === null)) {
+    window.__routeBatchDirty = true;
+    return;
+  }
 
   const batchStart = activeRoute?.startLocation || { name: 'ศาลจังหวัดอุดรธานี (ค่าเริ่มต้น)' };
   const batchDistanceKm = activeRoute?.totalDistanceKm || 0;
@@ -26088,10 +27316,14 @@ window.showMobileRouteMapModal = function() {
               <i class="fa-solid fa-cloud-arrow-up text-[11px]"></i>
               <span class="text-[10px] hidden xs:inline">ตรวจสอบส่งใหม่</span>
             </button>
+            <!-- v2.7.6: ดึงรายการจ่ายหมายที่ยังไม่ส่งเข้าเส้นทาง -->
+            <button type="button" id="btnMobileIssuedRoute" onclick="window.sltsEnsureMobileIssuedRoute({ manual: true, fresh: true }).then((c) => { if (c) window.sltsRefreshMobileRouteView(); })" class="w-8 h-8 rounded-xl bg-white/20 hover:bg-white/30 text-white flex items-center justify-center text-xs font-bold transition cursor-pointer" title="ดึงรายการจ่ายหมายที่ยังไม่ส่ง" aria-label="ดึงรายการจ่ายหมาย">
+              <i class="fa-solid fa-file-import"></i>
+            </button>
           </div>
           <div class="flex-1 text-center px-2">
             <h2 class="text-xs font-bold text-white truncate">🗺️ แผนที่เส้นทางส่งหมาย</h2>
-            <p class="text-[10px] text-blue-100 truncate">📍 จ.${prov} (${stops.length} จุดหมาย)</p>
+            <p id="mobileRouteStopCountText" class="text-[10px] text-blue-100 truncate">📍 จ.${prov} (${stops.length} จุดหมาย)</p>
           </div>
           <div class="flex items-center gap-1.5 flex-shrink-0">
             <!-- ปุ่ม 'ล้าง' ถูกนำออกจากแผนที่เพื่อป้องกันการเผลอกดล้างข้อมูลเส้นทางส่งหมาย -->
@@ -26135,6 +27367,15 @@ window.showMobileRouteMapModal = function() {
             ` : ''}
           </div>
 
+          <!-- v2.8.0: ค้นหารายการส่งหมาย -->
+          ${stops.length > 0 ? `<div class="slts-route-search">
+            <div class="box"><i class="fa-solid fa-magnifying-glass" style="color:#9ca3af"></i>
+              <input id="mobileRouteSearchInput" type="search" enterkeyhint="search" autocomplete="off" placeholder="ค้นหาเลขคดี / ผู้รับ / ที่อยู่">
+              <button type="button" id="mobileRouteSearchClear" class="clr" aria-label="ล้างคำค้นหา" style="visibility:hidden"><i class="fa-solid fa-circle-xmark"></i></button></div>
+            <div class="chips"><button type="button" class="chip" data-f="todo">ยังไม่ส่ง</button><button type="button" class="chip" data-f="nopin">ไม่มีหมุด</button></div>
+          </div>
+          <div id="mobileRouteSearchCount" class="slts-route-search-count" hidden></div>` : ''}
+
           <!-- Stops List Scrollable Container -->
           <div id="mobileMapRouteStopsList" class="flex-1 overflow-y-auto p-2.5 space-y-2 slts-swal-body-scroll bg-gray-50/40">
             <!-- Rendered by renderMobileRouteList -->
@@ -26151,20 +27392,24 @@ window.showMobileRouteMapModal = function() {
       popup: 'slts-swal-fullscreen-80 slts-swal-no-padding rounded-2xl overflow-hidden'
     },
     didOpen: () => {
-      renderMobileRouteList();
-      setTimeout(() => {
+      // v2.7.8: แสดงหน้าต่างก่อน (ไม่ให้จอดำค้าง) แล้วค่อยคำนวณรายการ/สร้างแผนที่ในเฟรมถัดไป
+      const listEl = document.getElementById('mobileMapRouteStopsList');
+      if (listEl) listEl.innerHTML = '<div class="p-6 text-center text-xs text-gray-500"><i class="fa-solid fa-spinner fa-spin mr-1"></i> กำลังโหลดรายการส่งหมาย…</div>';
+      requestAnimationFrame(() => setTimeout(() => {
         initMobileModalMapInstance();
-      }, 200);
+        setTimeout(() => { if (document.getElementById('mobileMapRouteStopsList')) { renderMobileRouteList(); window.sltsBindRouteSearch(); } }, 0);
+      }, 0));
+      if (window.SLTS && SLTS.geo && SLTS.geo.warmOcr) setTimeout(() => SLTS.geo.warmOcr(), 1500); // เตรียมตัวอ่านลายน้ำไว้ก่อนแนบภาพ
+      // v2.7.6: รวมรายการจ่ายหมายที่ยังไม่ส่ง (ไม่ต้องจัดจาก PC ก่อน)
+      if (typeof window.sltsEnsureMobileIssuedRoute === 'function') {
+        window.sltsEnsureMobileIssuedRoute({}).then((changed) => { if (changed && document.getElementById('mobileMapRouteStopsList')) window.sltsRefreshMobileRouteView(); }).catch(() => {});
+      }
     },
     willClose: () => {
-      // ทำลายแผนที่ Leaflet ก่อนที่ Swal จะปิด (ป้องกัน memory leak)
+      // v2.8.0: เก็บแผนที่ไว้ใช้ต่อ (เดิมทำลายทิ้ง → เปิดใหม่ต้องสร้าง/โหลดใหม่ทั้งหมด จอดำค้าง)
       if (window.mobileModalMap) {
-        try {
-          window.mobileModalMap.stop();
-          window.mobileModalMap.remove();
-        } catch (e) {}
-        window.mobileModalMap = null;
-        window.mobileModalMarkersLayer = null;
+        try { window.mobileModalMap.stop(); } catch (e) {}
+        window.sltsParkMobileMap();
       }
     },
     didClose: () => {
@@ -26177,13 +27422,66 @@ window.showMobileRouteMapModal = function() {
   });
 };
 
-window.initMobileModalMapInstance = function() {
-  const container = document.getElementById('mobileModalLeafletMap');
+// ---------------------------------------------------------------------------
+// v2.8.0: แผนที่บนมือถือใช้ต่อได้ (ไม่ทำลายทุกครั้งที่ปิดหน้าต่าง) + จำเส้นทางถนนตามชุดจุด
+// ---------------------------------------------------------------------------
+function sltsMobileMapSig() {
+  return JSON.stringify([
+    (state.currentRouteStops || []).map((s) => [s.id || s.caseNumber || '', s.lat || '', s.lng || '', s.deliveryStatus || '', s.matchType || '']),
+    state.routeStartLocation ? [state.routeStartLocation.lat, state.routeStartLocation.lng] : null,
+    state.routeEndLocation && state.routeEndLocation.enabled ? [state.routeEndLocation.lat, state.routeEndLocation.lng] : null,
+    Boolean(state.isRoundTrip),
+  ]);
+}
+/** ลายเซ็นชุดจุดของเส้นทางถนน (จุดเริ่ม + จุดที่มีพิกัดตามลำดับ + จุดสิ้นสุด) */
+function sltsRoadSig(waypoints) {
+  return (waypoints || []).map((w) => Number(w[0]).toFixed(5) + ',' + Number(w[1]).toFixed(5)).join(';');
+}
+function sltsLoadRoadCache(sig) {
+  try { const c = JSON.parse(localStorage.getItem('slts_road_cache_v1') || 'null'); if (c && c.sig === sig && Array.isArray(c.latLngs) && c.latLngs.length) return c; } catch (_) {}
+  return null;
+}
+function sltsSaveRoadCache(sig, res) {
+  try { localStorage.setItem('slts_road_cache_v1', JSON.stringify({ sig, latLngs: res.latLngs, distanceKm: res.distanceKm || null })); } catch (_) {}
+}
+/** เก็บแผนที่ไว้นอกจอก่อนหน้าต่างปิด (ไม่ต้องสร้าง/โหลดภาพแผนที่ใหม่เมื่อเปิดอีกครั้ง) */
+window.sltsParkMobileMap = function() {
+  const el = document.getElementById('mobileModalLeafletMap');
+  if (!el || !window.mobileModalMap) return;
+  let host = document.getElementById('sltsMapParking');
+  if (!host) {
+    host = document.createElement('div');
+    host.id = 'sltsMapParking';
+    host.setAttribute('aria-hidden', 'true');
+    host.style.cssText = 'position:fixed;left:-10000px;top:0;width:360px;height:320px;overflow:hidden;visibility:hidden;pointer-events:none;';
+    document.body.appendChild(host);
+  }
+  host.appendChild(el);
+  window.__sltsParkedMapEl = el;
+};
+
+window.initMobileModalMapInstance = function(opts) {
+  let container = document.getElementById('mobileModalLeafletMap');
   if (!container || typeof L === 'undefined') return;
+
+  // ใช้แผนที่เดิมที่เก็บไว้ (ย้ายกลับเข้าหน้าต่าง) — วาดใหม่เฉพาะเมื่อรายการ/สถานะเปลี่ยน
+  const parked = window.__sltsParkedMapEl;
+  if (window.mobileModalMap && parked && parked !== container && parked.isConnected) {
+    parked.className = container.className;
+    container.replaceWith(parked);
+    container = parked;
+    window.__sltsParkedMapEl = null;
+    try { window.mobileModalMap.invalidateSize(); } catch (_) {}
+    if (!(opts && opts.force) && window.__sltsMobileMapSig === sltsMobileMapSig()) return;
+  } else if (window.mobileModalMap && !(opts && opts.force) && container._leaflet_id && window.__sltsMobileMapSig === sltsMobileMapSig()) {
+    try { window.mobileModalMap.invalidateSize(); } catch (_) {}
+    return;
+  }
 
   if (typeof syncStopsWithDeliveryStatus === 'function') {
     syncStopsWithDeliveryStatus(state.currentRouteStops);
   }
+  window.__sltsMobileMapSig = sltsMobileMapSig();
 
   if (window.mobileModalMap) {
     try {
@@ -26367,6 +27665,14 @@ window.initMobileModalMapInstance = function() {
 
   // 4. การลากเส้นทางบนถนนสัญจรจริงของชุมชน (Real Drivable Road Route)
   // ใช้เส้นทางที่คำนวณมาจากหน้าจอคอมพิวเตอร์ หรือดึงจากโครงข่ายถนนสัญจรจริง ไม่ตัดผ่านพื้นที่ป่า
+  // v2.8.0: ใช้เส้นทางเดิมเฉพาะเมื่อเป็นชุดจุดเดียวกัน (เดิมเส้นเก่าค้างเมื่อรายการเปลี่ยน) + จำไว้ในเครื่อง ไม่ดึงใหม่ทุกครั้ง
+  const roadSig = sltsRoadSig(waypoints);
+  if (state.__roadSig !== roadSig) {
+    const cached = sltsLoadRoadCache(roadSig);
+    state.routeRoadPolylineCoords = cached ? cached.latLngs : [];
+    if (cached && cached.distanceKm) state.calculatedRoadDistanceKm = cached.distanceKm;
+    state.__roadSig = roadSig;
+  }
   if (state.routeRoadPolylineCoords && state.routeRoadPolylineCoords.length > 0) {
     window.mobileModalPolyline = L.polyline(state.routeRoadPolylineCoords, {
       color: '#2563eb',
@@ -26379,19 +27685,17 @@ window.initMobileModalMapInstance = function() {
     const bounds = L.latLngBounds(state.routeRoadPolylineCoords);
     window.mobileModalMap.fitBounds(bounds, { padding: [25, 25] });
   } else if (waypoints.length > 1) {
-    window.mobileModalPolyline = L.polyline(waypoints, {
-      color: '#2563eb',
-      weight: 3,
-      opacity: 0.5,
-      dashArray: '4, 4'
-    }).addTo(window.mobileModalMap);
+    window.mobileModalPolyline = null; // ไม่ลากเส้นตรงระหว่างหมุด รอเส้นทางถนนสายหลัก
 
     window.mobileModalMap.fitBounds(L.latLngBounds(waypoints), { padding: [25, 25] });
 
     fetchRealRoadRoute(waypoints).then(roadResult => {
       if (roadResult && roadResult.latLngs && roadResult.latLngs.length > 0) {
+        if (state.__roadSig !== roadSig) return; // รายการเปลี่ยนระหว่างรอ
         state.routeRoadPolylineCoords = roadResult.latLngs;
         state.calculatedRoadDistanceKm = roadResult.distanceKm;
+        sltsSaveRoadCache(roadSig, roadResult);
+        if (!window.mobileModalMap) return;
         if (window.mobileModalPolyline && window.mobileModalMap) {
           window.mobileModalMap.removeLayer(window.mobileModalPolyline);
         }
@@ -26425,6 +27729,23 @@ window.centerMobileModalMap = function() {
   }
 };
 
+/**
+ * v2.9.1: ปุ่มในรายการชี้ "หมายตามรหัสจุด" ไม่ใช่ลำดับในรายการ
+ * (รายการอาจถูกเรียงใหม่/ซิงค์เบื้องหลังระหว่างที่หน้าจอแสดงอยู่ → ลำดับเดิมชี้ไปหมายอื่น)
+ */
+window.sltsIdxFor = function (el, idx) {
+  try {
+    const card = el && el.closest ? el.closest('[data-stop-id]') : null;
+    const id = card && card.getAttribute('data-stop-id');
+    const stops = state.currentRouteStops || [];
+    if (!id) return idx;
+    const cur = stops[idx];
+    if (cur && String(cur.id || '').replace(/[^\w\-]/g, '') === id) return idx;
+    const found = stops.findIndex((x) => x && String(x.id || '').replace(/[^\w\-]/g, '') === id);
+    return found >= 0 ? found : idx;
+  } catch (_) { return idx; }
+};
+
 window.renderMobileRouteList = function() {
   const container = document.getElementById('mobileMapRouteStopsList');
   if (!container) return;
@@ -26447,11 +27768,13 @@ window.renderMobileRouteList = function() {
   const end = state.routeEndLocation;
   
   if (stops.length === 0) {
-    container.innerHTML = `
+    const banner = (window.SLTS && SLTS.issuedRoute && SLTS.issuedRoute.importBannerHtml) ? SLTS.issuedRoute.importBannerHtml() : '';
+    container.innerHTML = banner + `
       <div class="p-8 text-center text-gray-400 flex flex-col items-center justify-center">
+        ${banner ? '' : `<button type="button" onclick="window.sltsImportIssuedExcel()" class="mb-3 px-4 py-2.5 rounded-xl bg-blue-700 text-white text-xs font-bold"><i class="fa-solid fa-file-excel"></i> นำเข้าบัญชีจ่ายหมาย (Excel)</button>`}
         <i class="fa-solid fa-map-location-dot text-3xl mb-2 text-gray-300"></i>
         <p class="text-xs font-bold text-gray-600">ยังไม่มีรายการส่งหมายในแผนที่</p>
-        <p class="text-[10px] text-gray-400 mt-0.5">จัดรายการตารางส่งหมายบนคอมพิวเตอร์และส่งมายังมือถือ</p>
+        <p class="text-[10px] text-gray-400 mt-0.5">กดปุ่ม <i class="fa-solid fa-file-import"></i> ด้านบนเพื่อดึงรายการจ่ายหมาย หรือจัดรายการบนคอมพิวเตอร์แล้วส่งมายังมือถือ</p>
       </div>
     `;
     return;
@@ -26466,7 +27789,7 @@ window.renderMobileRouteList = function() {
 
   // 0. แถบปุ่มตรวจสอบเพื่ออัพโหลดใหม่อีกครั้ง
   let html = `
-    <div class="p-2.5 rounded-2xl bg-gradient-to-r from-amber-50 to-orange-50 border border-amber-200/90 shadow-2xs space-y-2 mb-2">
+    <div class="slts-rl-status p-2.5 rounded-2xl bg-gradient-to-r from-amber-50 to-orange-50 border border-amber-200/90 shadow-2xs space-y-2 mb-2">
       <div class="flex items-center justify-between text-xs">
         <span class="font-bold text-amber-950 flex items-center gap-1.5">
           <i class="fa-solid fa-satellite-dish text-amber-600"></i>
@@ -26488,6 +27811,11 @@ window.renderMobileRouteList = function() {
       </button>
     </div>
   `;
+
+  // v2.10.12: เลื่อนโซนแล้วยังไม่มีบัญชีจ่ายหมายของรอบใหม่ → ปุ่มนำเข้า
+  if (window.SLTS && SLTS.issuedRoute && SLTS.issuedRoute.importBannerHtml) html += SLTS.issuedRoute.importBannerHtml();
+  // v2.7.6: แจ้งรายการที่ยังปักหมุดไม่ได้
+  if (window.SLTS && SLTS.issuedRoute) html += SLTS.issuedRoute.unpinnedBannerHtml(stops);
 
   // 1. หมุดจุดเริ่มต้นด้านบนสุด
   html += `
@@ -26513,12 +27841,12 @@ window.renderMobileRouteList = function() {
     const isNear = stop.matchType === 'near';
     const hasPin = stop.lat && stop.lng && !isNaN(stop.lat) && !isNaN(stop.lng) && stop.lat > 0 && stop.lng > 0;
     const currentPin = hasPin ? pinCounter++ : null;
-    const distText = hasPin ? `+ ${(stop.legDistanceKm || 0).toFixed(1)} กม.` : 'ไม่มีหมุด';
+    const distText = hasPin ? `+ ${(stop.legDistanceKm || 0).toFixed(1)} กม.` : 'ยังปักหมุดไม่ได้';
     const delStatus = stop.deliveryStatus || 'pending';
     const photoData = getStopDisplayPhotoData(stop);
     const hasCameraDelivery = delStatus === 'uploaded' || (delStatus === 'captured_offline' && !photoData.isReference);
 
-    let itemClass = isExact ? 'border-emerald-200 bg-emerald-50/50' : (isNear ? 'border-amber-200 bg-amber-50/50' : 'border-gray-200 bg-white');
+    let itemClass = isExact ? 'border-emerald-200 bg-emerald-50/50' : (isNear ? 'border-amber-200 bg-amber-50/50' : 'border-gray-200 bg-white slts-stop-unpinned');
     let badgeBg = isExact ? 'bg-emerald-600 text-white' : (isNear ? 'bg-amber-500 text-white' : 'bg-gray-300 text-gray-700');
     let statusPillHtml = '';
 
@@ -26532,91 +27860,33 @@ window.renderMobileRouteList = function() {
       statusPillHtml = `<span class="text-[10px] font-bold text-amber-800 bg-amber-100 border border-amber-300 px-1.5 py-0.2 rounded-md flex items-center gap-1"><i class="fa-solid fa-camera text-amber-600"></i> ถ่ายแล้ว (รอส่ง)</span>`;
     }
 
-    let captureBtnHtml = `
-      <button type="button" onclick="loadRouteStopIntoSummonsFormAndCamera(${index})" class="flex-1 py-1.5 px-2 bg-emerald-600 hover:bg-emerald-700 active:scale-95 text-white rounded-xl text-[11px] font-bold flex items-center justify-center gap-1 shadow-2xs transition cursor-pointer">
-        <i class="fa-solid fa-camera text-[10px]"></i> ถ่ายภาพหมายนี้
-      </button>
-    `;
-    if (hasCameraDelivery && delStatus === 'uploaded') {
-      captureBtnHtml = `
-        <button type="button" onclick="loadRouteStopIntoSummonsFormAndCamera(${index})" class="flex-1 py-1.5 px-2 bg-gray-600 hover:bg-gray-700 active:scale-95 text-white rounded-xl text-[11px] font-bold flex items-center justify-center gap-1 shadow-2xs transition cursor-pointer">
-          <i class="fa-solid fa-camera-rotate text-[10px]"></i> ถ่ายภาพซ้ำจุดนี้
-        </button>
-      `;
-    } else if (hasCameraDelivery && delStatus === 'captured_offline') {
-      captureBtnHtml = `
-        <button type="button" onclick="loadRouteStopIntoSummonsFormAndCamera(${index})" class="flex-1 py-1.5 px-2 bg-amber-600 hover:bg-amber-700 active:scale-95 text-white rounded-xl text-[11px] font-bold flex items-center justify-center gap-1 shadow-2xs transition cursor-pointer">
-          <i class="fa-solid fa-camera-rotate text-[10px]"></i> ถ่ายภาพใหม่จุดนี้
-        </button>
-      `;
-    }
-
-    const safePhoto = photoData.rawUrl.replace(/'/g, "\\'");
-    const safeCaseNo = (stop.caseNumber || 'รูปภาพประกอบ').replace(/'/g, "\\'");
+    const camCls = hasCameraDelivery && delStatus === 'uploaded' ? 'is-done' : (hasCameraDelivery && delStatus === 'captured_offline' ? 'is-wait' : '');
+    const camIcon = hasCameraDelivery ? 'fa-camera-rotate' : 'fa-camera';
+    const camTitle = hasCameraDelivery && delStatus === 'uploaded' ? 'ถ่ายภาพซ้ำจุดนี้' : (hasCameraDelivery ? 'ถ่ายภาพใหม่จุดนี้' : 'ถ่ายภาพหมายนี้');
     const displayLoc = typeof getStopDisplayLocationText === 'function' ? getStopDisplayLocationText(stop) : (stop.locationText || '');
-    const safeLocText = displayLoc.replace(/'/g, "\\'");
-    const safeDateTime = photoData.isReference ? 'ภาพอ้างอิงประกอบการจัดเส้นทาง' : ((stop.dateTime || stop.uploadedAt || '').replace(/'/g, "\\'"));
-    const sLat = (stop.lat !== null && stop.lat !== undefined) ? stop.lat : '';
-    const sLng = (stop.lng !== null && stop.lng !== undefined) ? stop.lng : '';
-
+    const stIcon = delStatus === 'uploaded' ? '<i class="fa-solid fa-cloud-check slts-mst done" title="ส่ง Server แล้ว"></i>'
+      : delStatus === 'captured_offline' ? '<i class="fa-solid fa-clock slts-mst wait" title="ถ่ายแล้ว (รอส่ง)"></i>' : '';
+    const pinIcon = isExact ? '<i class="fa-solid fa-location-dot slts-mpin exact" title="มีพิกัดตรง"></i>' : (isNear ? '<i class="fa-solid fa-location-dot slts-mpin near" title="' + escapeHtml(stop.matchNote || 'พิกัดใกล้เคียง') + '"></i>' : '<i class="fa-regular fa-circle slts-mpin none" title="ยังไม่มีหมุด"></i>');
+    const searchText = [stop.caseNumber, stop.recipient, stop.summonType, displayLoc, stop.houseNo, stop.moo ? 'ม.' + stop.moo : '', stop.subdistrict, stop.district].filter(Boolean).join(' ').toLowerCase().replace(/"/g, '');
+    const B = (act, icon, title, cls) => `<button type="button" class="slts-mib ${cls || ''}" data-sd-act="${act}" onclick="event.stopPropagation(); sltsStopAction('${act}', sltsIdxFor(this, ${index}))" title="${title}" aria-label="${title}"><i class="fa-solid ${icon}"></i></button>`;
+    // v2.10.11: รายการแบบ list view — ปุ่มเป็นสัญลักษณ์ · แตะรายการเพื่อดูรายละเอียด/คำสั่งทั้งหมด
     return `
-      <div class="p-2.5 rounded-2xl border flex items-start gap-2 text-xs transition shadow-2xs ${itemClass}">
-        <span class="w-6 h-6 rounded-full ${badgeBg} text-[11px] font-bold flex items-center justify-center flex-shrink-0 mt-0.5 shadow-xs">
-          ${currentPin !== null ? currentPin : '-'}
-        </span>
-        <div class="flex-1 min-w-0">
-          <div class="flex items-center justify-between gap-1 mb-0.5">
-            <span class="font-bold text-xs ${hasCameraDelivery && delStatus === 'uploaded' ? 'text-gray-900' : (hasCameraDelivery && delStatus === 'captured_offline' ? 'text-amber-950' : (isExact ? 'text-emerald-900' : (isNear ? 'text-amber-950' : 'text-gray-900')))} truncate">${stop.caseNumber}</span>
-            <div class="flex items-center gap-1 flex-shrink-0">
-              ${statusPillHtml}
-              <span class="text-[10px] font-semibold ${isExact ? 'text-emerald-700 bg-emerald-100/80 border-emerald-200' : (isNear ? 'text-amber-800 bg-amber-100/80 border-amber-200' : 'text-gray-500 bg-gray-100 border-gray-200')} px-1.5 py-0.2 rounded-md border flex-shrink-0">
-                ${distText}
-              </span>
-            </div>
-          </div>
-          <p class="text-[11px] text-gray-700 leading-snug truncate" title="${displayLoc}">${displayLoc}</p>
-          <div class="flex items-center justify-between mt-1 text-[10px]">
-            ${isExact ? `<span class="text-emerald-700 font-bold flex items-center gap-1"><i class="fa-solid fa-circle-check text-[9px]"></i> มีพิกัดตรง</span>` : (isNear ? `<span class="text-amber-800 font-bold flex items-center gap-1"><i class="fa-solid fa-location-dot text-[9px]"></i> ${stop.matchNote || 'ใกล้เคียง'}</span>` : `<span class="text-gray-400">○ ไม่มีหมุดในระบบ</span>`)}
-            ${hasPin ? `
-              <a href="https://www.google.com/maps?q=${stop.lat},${stop.lng}" target="_blank" class="text-blue-600 hover:text-blue-800 font-bold underline flex items-center gap-1">
-                <i class="fa-solid fa-location-arrow"></i> นำทาง
-              </a>
-            ` : ''}
-          </div>
-          <div class="mt-2 pt-1.5 border-t border-gray-100 flex items-center gap-1.5 flex-wrap">
-            ${captureBtnHtml}
-            <button type="button" onclick="triggerManualStopUpload(${index})" class="py-1.5 px-2.5 bg-purple-50 hover:bg-purple-100 active:scale-95 text-purple-700 border border-purple-200 rounded-xl text-[11px] font-bold flex items-center justify-center gap-1 transition cursor-pointer shadow-2xs" title="แนบภาพถ่ายส่งหมาย">
-              <i class="fa-solid fa-file-arrow-up text-[10px]"></i> แนบภาพ
-            </button>
-            <button type="button" onclick="retryStopUpload(${index})" class="py-1.5 px-2.5 bg-amber-500 hover:bg-amber-600 active:scale-95 text-white border border-amber-600 rounded-xl text-[11px] font-bold flex items-center justify-center gap-1 transition cursor-pointer shadow-xs" title="อัพโหลดหมายนี้อีกครั้ง">
-              <i class="fa-solid fa-cloud-arrow-up text-[10px]"></i> อัพโหลดอีกครั้ง
-            </button>
-            ${delStatus !== 'uploaded' ? `
-              <button type="button" onclick="markStopDeliveredManually(${index})" class="py-1.5 px-2.5 bg-slate-100 hover:bg-slate-200 active:scale-95 text-slate-700 border border-slate-300 rounded-xl text-[11px] font-bold flex items-center justify-center gap-1 transition cursor-pointer shadow-2xs" title="แจ้งส่งหมายแล้ว">
-                <i class="fa-solid fa-check-double text-[10px] text-emerald-600"></i> ส่งแล้ว
-              </button>
-            ` : ''}
+      <div class="slts-mstop slts-mcard ${itemClass}" data-stop-idx="${index}" data-stop-id="${String(stop.id || '').replace(/[^\w\-]/g, '')}" data-done="${delStatus === 'uploaded' || delStatus === 'captured_offline' ? '1' : '0'}" data-pin="${hasPin ? '1' : '0'}" data-q="${(typeof escapeHtml === 'function' ? escapeHtml(searchText) : searchText)}" onclick="sltsOpenStopDetail(sltsIdxFor(this, ${index}))" role="button" tabindex="0">
+        <span class="slts-mnum ${badgeBg}">${currentPin !== null ? currentPin : '-'}</span>
+        <div class="slts-mmain">
+          <div class="slts-mrow1"><b class="slts-mcase">${escapeHtml(stop.caseNumber || '')}</b>${stIcon}<span class="slts-mdist">${hasPin ? (stop.legDistanceKm || 0).toFixed(1) + ' กม.' : ''}</span></div>
+          ${stop.recipient ? `<div class="slts-mrecip"><i class="fa-solid fa-user"></i>${sltsRoleOf(stop.recipient) ? `<b class="slts-role">${escapeHtml(sltsRoleOf(stop.recipient))}</b>` : ''}<span>${escapeHtml(sltsNameOf(stop.recipient))}</span></div>` : ''}
+          <div class="slts-mloc">${pinIcon}<span>${escapeHtml(displayLoc)}</span></div>
+          <div class="slts-mact">
+            ${B('cam', camIcon, camTitle, 'primary ' + camCls)}
+            ${B('attach', 'fa-paperclip', 'แนบภาพ')}
+            ${delStatus === 'captured_offline' ? B('retry', 'fa-cloud-arrow-up', 'อัพโหลดอีกครั้ง', 'warn') : ''}
+            ${hasPin ? B('nav', 'fa-diamond-turn-right', 'นำทาง', 'nav') : ''}
+            ${delStatus !== 'uploaded' ? B('done', 'fa-check-double', 'แจ้งส่งหมายแล้ว') : ''}
+            <span class="slts-mmore"><i class="fa-solid fa-chevron-right"></i></span>
           </div>
         </div>
-        ${photoData.hasPhoto ? `
-          <div class="w-12 h-12 rounded-xl overflow-hidden bg-gray-100 border ${photoData.isReference ? 'border-blue-300 ring-1 ring-blue-200' : 'border-emerald-300 ring-1 ring-emerald-200'} shrink-0 self-center cursor-pointer shadow-2xs hover:opacity-90 active:scale-95 transition relative group" onclick="if(window.pushMobileModalState) window.pushMobileModalState(() => showMobileRouteMapModal()); if(window.viewPhotoModal) window.viewPhotoModal('${safePhoto}', '${safeCaseNo}', '${safeLocText}', '${safeDateTime}', '${sLat}', '${sLng}')" title="${photoData.isReference ? 'ภาพอ้างอิงประกอบการวางแผน' : 'ภาพถ่ายการส่งหมาย'}">
-            <img src="${photoData.thumbUrl}" alt="รูปประกอบ" class="w-full h-full object-cover" loading="lazy" referrerpolicy="no-referrer" onerror="if(this.dataset.fallback !== '1'){ this.dataset.fallback = '1'; this.src = '${photoData.fallbackUrl}'; } else { this.parentElement.style.display = 'none'; }">
-            <span class="absolute bottom-0 inset-x-0 text-[8px] text-center font-bold py-0.5 leading-none text-white ${photoData.isReference ? 'bg-blue-600/85' : 'bg-emerald-600/85'}">
-              ${photoData.isReference ? 'ภาพอ้างอิง' : 'ภาพส่งหมาย'}
-            </span>
-            <div class="absolute inset-0 bg-black/20 opacity-0 group-hover:opacity-100 transition flex items-center justify-center text-white text-[10px]">
-              <i class="fa-solid fa-magnifying-glass-plus"></i>
-            </div>
-          </div>
-        ` : ''}
-        <div class="flex items-center gap-1 flex-shrink-0 self-center">
-          <button type="button" onclick="openAddRouteStopModal(${index})" class="p-1.5 text-blue-600 hover:bg-blue-100/60 rounded-lg cursor-pointer" title="แก้ไข">
-            <i class="fa-solid fa-pen-to-square text-xs"></i>
-          </button>
-          <button type="button" onclick="deleteRouteStop(${index}, event); renderMobileRouteList(); initMobileModalMapInstance();" class="p-1.5 text-red-600 hover:bg-red-100/60 rounded-lg cursor-pointer" title="ลบ">
-            <i class="fa-solid fa-trash-can text-xs"></i>
-          </button>
-        </div>
+        ${photoData.hasPhoto ? `<div class="slts-mthumb ${photoData.isReference ? 'ref' : ''}" onclick="event.stopPropagation(); sltsStopAction('photo', sltsIdxFor(this, ${index}))" title="${photoData.isReference ? 'ภาพอ้างอิง' : 'ภาพส่งหมาย'}"><img src="${photoData.thumbUrl}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="if(this.dataset.fallback !== '1'){ this.dataset.fallback = '1'; this.src = '${photoData.fallbackUrl}'; } else { this.parentElement.style.display = 'none'; }"></div>` : ''}
       </div>
     `;
   }).join('');
@@ -26658,7 +27928,130 @@ window.renderMobileRouteList = function() {
     `;
   }
 
+  const keepScroll = container.scrollTop;
   container.innerHTML = html;
+  // v2.8.0: คงตัวกรองค้นหาและตำแหน่งเลื่อนเดิมหลังวาดใหม่
+  if (typeof window.sltsApplyRouteSearch === 'function') window.sltsApplyRouteSearch();
+  if (keepScroll) container.scrollTop = keepScroll;
+};
+
+/**
+ * v2.8.0: ค้นหา/กรองรายการในแผนที่เส้นทางส่งหมาย (มือถือ) — เลขคดี ผู้รับ ที่อยู่ + ตัวกรอง "ยังไม่ส่ง" / "ไม่มีหมุด"
+ */
+/** v2.10.11: คำสั่งของรายการส่งหมาย (มือถือ) — ใช้ทั้งปุ่มสัญลักษณ์ในรายการและหน้ารายละเอียด */
+window.sltsStopAction = function(act, index) {
+  const stop = (state.currentRouteStops || [])[index];
+  if (!stop) return;
+  switch (act) {
+    case 'cam': return loadRouteStopIntoSummonsFormAndCamera(index);
+    case 'attach': return triggerManualStopUpload(index);
+    case 'retry': return retryStopUpload(index);
+    case 'done': return markStopDeliveredManually(index);
+    case 'delphoto': return window.sltsRemoveStopPhoto(index);
+    case 'edit': return openAddRouteStopModal(index);
+    case 'del': return deleteRouteStop(index, { stopPropagation() {} }); // ถามยืนยันในตัว
+    case 'nav': if (stop.lat && stop.lng) window.open(`https://www.google.com/maps/dir/?api=1&destination=${stop.lat},${stop.lng}`, '_blank'); return;
+    case 'photo': {
+      const pd = getStopDisplayPhotoData(stop); if (!pd.hasPhoto) return;
+      const loc = typeof getStopDisplayLocationText === 'function' ? getStopDisplayLocationText(stop) : (stop.locationText || '');
+      if (window.pushMobileModalState) window.pushMobileModalState(() => showMobileRouteMapModal());
+      if (window.viewPhotoModal) window.viewPhotoModal(pd.rawUrl, stop.caseNumber || '', loc, pd.isReference ? 'ภาพอ้างอิงประกอบการจัดเส้นทาง' : (stop.dateTime || stop.uploadedAt || ''), stop.lat || '', stop.lng || '');
+      return;
+    }
+    default:
+  }
+};
+
+/** v2.10.11: หน้ารายละเอียดหมาย (มือถือ) — แตะรายการในแผนที่เส้นทางส่งหมาย */
+window.sltsOpenStopDetail = function(index) {
+  const stop = (state.currentRouteStops || [])[index];
+  if (!stop) return;
+  const e = (v) => escapeHtml(String(v == null ? '' : v));
+  const del = stop.deliveryStatus || 'pending';
+  const pd = getStopDisplayPhotoData(stop);
+  const loc = typeof getStopDisplayLocationText === 'function' ? getStopDisplayLocationText(stop) : (stop.locationText || '');
+  const hasPin = stop.lat && stop.lng && !isNaN(stop.lat) && !isNaN(stop.lng) && stop.lat > 0 && stop.lng > 0;
+  const st = del === 'uploaded' ? ['done', 'fa-cloud-check', 'ส่งภาพขึ้นระบบแล้ว'] : del === 'captured_offline' ? ['wait', 'fa-clock', 'ถ่ายแล้ว · รอส่งขึ้นระบบ'] : ['todo', 'fa-hourglass-half', 'ยังไม่ส่ง'];
+  const pinTxt = stop.matchType === 'exact' || stop.isMatched ? 'มีพิกัดตรง' : stop.matchType === 'near' ? (stop.matchNote || 'พิกัดใกล้เคียง') : 'ยังไม่มีหมุด';
+  const row = (icon, label, val) => val ? `<div class="sd-row"><i class="fa-solid ${icon}"></i><div><span>${label}</span><b>${val}</b></div></div>` : '';
+  const btn = (act, icon, label, cls) => `<button type="button" class="sd-btn ${cls || ''}" data-sd="${act}"><i class="fa-solid ${icon}"></i><span>${label}</span></button>`;
+  const html = `<div class="slts-sd">
+    <div class="sd-status ${st[0]}"><i class="fa-solid ${st[1]}"></i> ${st[2]}</div>
+    ${pd.hasPhoto ? `<div class="sd-photo" data-sd="photo"><img src="${pd.thumbUrl}" alt="" referrerpolicy="no-referrer"><span>${pd.isReference ? 'ภาพอ้างอิง' : 'ภาพส่งหมาย'} · แตะเพื่อขยาย</span></div>` : ''}
+    <div class="sd-card">
+      ${row('fa-scale-balanced', 'เลขคดี', e(stop.caseNumber))}
+      ${stop.recipient ? row('fa-user', 'ผู้รับหมาย', `${sltsRoleOf(stop.recipient) ? `<em class="slts-role">${e(sltsRoleOf(stop.recipient))}</em> ` : ''}${e(sltsNameOf(stop.recipient))}`) : ''}
+      ${row('fa-file-lines', 'หมาย', e(stop.summonType))}
+      ${row('fa-house', 'ที่ตั้ง', e(loc))}
+      ${row('fa-location-dot', 'พิกัด', `${e(pinTxt)}${hasPin ? ` · ${Number(stop.lat).toFixed(5)}, ${Number(stop.lng).toFixed(5)}` : ''}${hasPin && stop.legDistanceKm ? ` · +${Number(stop.legDistanceKm).toFixed(1)} กม.` : ''}`)}
+      ${stop.uploadedAt || stop.capturedAt ? row('fa-clock', 'บันทึกภาพ', e(new Date(stop.uploadedAt || stop.capturedAt).toLocaleString('th-TH'))) : ''}
+    </div>
+    <div class="sd-grid">
+      ${btn('cam', del === 'pending' ? 'fa-camera' : 'fa-camera-rotate', del === 'pending' ? 'ถ่ายภาพหมายนี้' : 'ถ่ายภาพใหม่', 'primary')}
+      ${btn('attach', 'fa-paperclip', 'แนบภาพ')}
+      ${hasPin ? btn('nav', 'fa-diamond-turn-right', 'นำทาง') : ''}
+      ${del === 'captured_offline' ? btn('retry', 'fa-cloud-arrow-up', 'อัพโหลดอีกครั้ง', 'warn') : ''}
+      ${del !== 'uploaded' ? btn('done', 'fa-check-double', 'แจ้งส่งแล้ว') : ''}
+      ${del === 'uploaded' || del === 'captured_offline' ? btn('delphoto', 'fa-image', 'ลบภาพ', 'danger') : ''}
+      ${btn('edit', 'fa-pen-to-square', 'แก้ไขข้อมูล')}
+      ${btn('del', 'fa-trash-can', 'ลบจุดนี้', 'danger')}
+    </div></div>`;
+  Swal.fire({
+    title: stop.caseNumber || 'รายละเอียดหมาย', html, showConfirmButton: false, showCloseButton: false,
+    customClass: { popup: 'slts-stop-detail' },
+    didOpen: (popup) => {
+      popup.addEventListener('click', (ev) => {
+        const b = ev.target.closest('[data-sd]'); if (!b) return;
+        const act = b.getAttribute('data-sd');
+        const id = stop.id;
+        const idx = () => { const i = (state.currentRouteStops || []).findIndex((x) => x && x.id === id); return i >= 0 ? i : index; };
+        if (act === 'photo') return window.sltsStopAction('photo', idx()); // ซ้อนบนหน้ารายละเอียด
+        if (act === 'nav') return window.sltsStopAction('nav', idx());
+        Swal.close();
+        setTimeout(() => window.sltsStopAction(act, idx()), 60);
+      });
+    },
+  });
+};
+
+window.sltsRouteSearch = window.sltsRouteSearch || { q: '', todo: false, nopin: false };
+window.sltsApplyRouteSearch = function() {
+  const box = document.getElementById('mobileMapRouteStopsList');
+  if (!box) return;
+  const f = window.sltsRouteSearch;
+  const terms = String(f.q || '').trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const cards = box.querySelectorAll('.slts-mstop');
+  let shown = 0;
+  cards.forEach((el) => {
+    const q = el.getAttribute('data-q') || '';
+    const ok = terms.every((t) => q.includes(t)) && (!f.todo || el.dataset.done !== '1') && (!f.nopin || el.dataset.pin !== '1');
+    el.style.display = ok ? '' : 'none';
+    if (ok) shown++;
+  });
+  const filtering = terms.length || f.todo || f.nopin;
+  // ซ่อนส่วนหัว/แถบอื่นในรายการระหว่างค้นหา ให้เห็นผลลัพธ์ทันที
+  box.querySelectorAll(':scope > div:not(.slts-mstop)').forEach((el) => { el.style.display = filtering ? 'none' : ''; });
+  const cnt = document.getElementById('mobileRouteSearchCount');
+  if (cnt) {
+    cnt.hidden = !filtering;
+    cnt.innerHTML = filtering ? (shown ? `พบ <b>${shown}</b> จาก ${cards.length} รายการ` : `<span style="color:#b45309">ไม่พบรายการที่ตรงกับ "${(typeof escapeHtml === 'function' ? escapeHtml(f.q || '') : f.q || '')}"</span>`) : '';
+  }
+  const inp = document.getElementById('mobileRouteSearchInput');
+  if (inp && inp.value !== (f.q || '')) inp.value = f.q || '';
+  const clr = document.getElementById('mobileRouteSearchClear'); if (clr) clr.style.visibility = f.q ? '' : 'hidden';
+  document.querySelectorAll('.slts-route-search .chip').forEach((c) => c.classList.toggle('on', Boolean(f[c.dataset.f])));
+};
+window.sltsBindRouteSearch = function() {
+  const inp = document.getElementById('mobileRouteSearchInput');
+  if (!inp || inp.dataset.bound) return;
+  inp.dataset.bound = '1';
+  let t = null;
+  inp.addEventListener('input', () => { clearTimeout(t); t = setTimeout(() => { window.sltsRouteSearch.q = inp.value; window.sltsApplyRouteSearch(); const l = document.getElementById('mobileMapRouteStopsList'); if (l) l.scrollTop = 0; }, 120); });
+  inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); inp.blur(); } });
+  const clr = document.getElementById('mobileRouteSearchClear');
+  if (clr) clr.onclick = () => { window.sltsRouteSearch.q = ''; inp.value = ''; window.sltsApplyRouteSearch(); };
+  document.querySelectorAll('.slts-route-search .chip').forEach((c) => { c.onclick = () => { window.sltsRouteSearch[c.dataset.f] = !window.sltsRouteSearch[c.dataset.f]; window.sltsApplyRouteSearch(); }; });
+  window.sltsApplyRouteSearch();
 };
 
 /**
