@@ -2,6 +2,11 @@
 
 สร้างอัตโนมัติจาก `version.json` ด้วย `npm run version:bump`
 
+## [2.10.14] - 2026-12-01
+### แก้ไข
+- ส่งไม่ได้/อื่นๆ → ประเภทการส่งหมาย "เห็นควรเสนอศาลเพื่อมีคำสั่ง" อัตโนมัติ (หมายศาล/หมายประกาศ) — `needsCourtOrder`, `effectiveFileType`, `file_type_manual`
+- แม่แบบ local_notice / t_notice: ตัดเส้นใต้หน้า "ความ" หน้า 2
+
 ## [2.10.13] - 2026-12-01
 ### เพิ่ม
 - `actions.sr_issued_version`; `SLTS.issuedRoute.checkVersion` / `syncInfo`; route screen `syncIssued` (ปุ่ม, ทุก 45 วิ, เปิดหน้า, visibilitychange/online), แถบสถานะซิงค์

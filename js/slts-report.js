@@ -1016,7 +1016,7 @@
       server_name: meInfo().full || it.server_name || myName(),
       serve_date: firstTime ? L.toIso(firstTime) : L.todayIso(),
       result_code: code, result_text: L.resultText(code), result_extra: '',
-      file_type: 'file', resend_to: '', court_note: '', note: '',
+      file_type: 'file', file_type_manual: false, resend_to: '', court_note: '', note: '',
       reporter_name: meInfo().full || prof.name || myName(), reporter_position: meInfo().position || prof.position || '',
       recipient: it.recipient,
       inspector_id: insp ? insp.id : '', inspector_name: insp ? insp.full_name : '', inspector_position: insp ? insp.position : '',
@@ -1404,6 +1404,20 @@
     // เปิดแบบฟอร์มที่มีผลการส่งหมายเพิ่มเติมอยู่แล้ว แต่ข้อ 5 ยังว่าง → เติมให้
     if (v.result_extra && !String(v.other_text || '').trim()) { autoOther = ''; syncOther(); }
     wrap.addEventListener('change', (e) => { if (e.target.id === 'rf_result_code' || e.target.id === 'rf_result_extra') syncOther(); });
+    // ส่งไม่ได้ / อื่นๆ → ประเภทการส่งหมาย = "เห็นควรเสนอศาลเพื่อมีคำสั่ง" (หมายศาล/หมายประกาศ; หมาย ต. ไม่มีช่องนี้)
+    let autoCourt = false;
+    const syncCourt = () => {
+      const ft = g('file_type'); if (!ft || it.kind === 'T') return;
+      if (v.file_type_manual === true || v.file_type_manual === 'true') return;
+      const need = L.needsCourtOrder((g('result_code') || {}).value);
+      if (need && ft.value === 'file') { ft.value = 'court'; autoCourt = true; }
+      else if (!need && autoCourt && ft.value === 'court') { ft.value = 'file'; autoCourt = false; }
+    };
+    syncCourt();
+    wrap.addEventListener('change', (e) => {
+      if (e.target.id === 'rf_result_code') syncCourt();
+      if (e.target.id === 'rf_file_type') { v.file_type_manual = true; autoCourt = false; }
+    });
     // ผลการส่งที่ไม่ต้องมีภาพ → บอกผู้ใช้ (ไม่ต้องติ๊กยืนยันก็ได้)
     const npHint = () => {
       const h = wrap.querySelector('#rf_np_hint'); if (!h) return;

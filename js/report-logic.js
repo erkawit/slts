@@ -182,6 +182,25 @@
     ['court', 'เห็นควรเสนอศาลเพื่อมีคำสั่ง'],
   ];
 
+  /** ผลการส่งที่ต้องเสนอศาลมีคำสั่ง: "ส่งไม่ได้..." ทุกกรณี และ "อื่นๆ" */
+  function needsCourtOrder(code) {
+    const c = String(code || '');
+    if (!c) return false;
+    if (c === '009') return true;
+    return /^ส่งไม่ได้/.test(String(resultText(c) || '').replace(/\s+/g, ''));
+  }
+  /**
+   * ประเภทการส่งหมายที่ใช้จริง — หมายศาล/หมายประกาศ (ไม่ใช่หมาย ต.) ที่ส่งไม่ได้/อื่นๆ
+   * และผู้ใช้ยังไม่ได้เลือกเอง → "เห็นควรเสนอศาลเพื่อมีคำสั่ง"
+   */
+  function effectiveFileType(r) {
+    const ft = (r && r.file_type) || 'file';
+    if (!r || r.kind === 'T') return ft;
+    const manual = r.file_type_manual === true || r.file_type_manual === 'true';
+    if (!manual && ft === 'file' && needsCourtOrder(r.result_code)) return 'court';
+    return ft;
+  }
+
   /** บันทึกการปิดหมาย (หน้า 2) */
   const POSTING_CHOICES = [
     ['1', 'ไม่พบจำเลย พบบ้านปิดประตูใส่กุญแจ สอบถามบุคคลบ้านข้างเคียง... จึงทำการปิดหมายไว้ที่เปิดเผยมองเห็นได้ง่าย'],
@@ -716,7 +735,7 @@
     const doc = thaiDateParts(r.record_date || todayIso(), { arabic: A });
     const rc = thaiDateParts(r.money_type === 'free' ? '' : r.receipt_date, { arabic: A }); // หมายฟรีไม่มีวันที่รับเงิน
     const money = computeMoney(r);
-    const fileType = r.file_type || 'file';
+    const fileType = effectiveFileType(r);
     const posting = String(r.posting_choice || '2');
     const result = (r.result_text || resultText(r.result_code) || '') + (r.result_extra ? ' ' + r.result_extra : '');
     const acting = r.inspector_acting !== false && r.inspector_acting !== 'false' && r.inspector_acting !== 0;
@@ -748,7 +767,7 @@
       rcpt_d: rc.d, rcpt_m: rc.m, rcpt_y: rc.y,
       payer_name: r.payer_name || '', payer_position: r.payer_position || '',
       resend_to: fileType === 'sendto' ? (r.resend_to || '') : '',
-      court_note: fileType === 'court' ? (r.court_note || '') : '',
+      court_note: fileType === 'court' ? (r.court_note || r.resend_to || '') : '',
       inspector_name: r.inspector_name || '', inspector_position: r.inspector_position || '',
       inspector_acting: acting ? ' ปฏิบัติราชการแทน' : '',
       inspector_title: acting ? (r.inspector_title || 'ผู้อำนวยการสำนักอำนวยการประจำศาลจังหวัดอุดรธานี') : '',
@@ -1145,7 +1164,7 @@
 
   const api = {
     parsePhotoDateText,
-    otherFromResult, isSignedResult, page2Mode, thNorm, THAI_MONTHS, THAI_MONTHS_SHORT, RESULT_CODES, FILE_TYPES, POSTING_CHOICES, SEND_METHODS, UDON_POSTCODES, TEMPLATE_LABELS,
+    otherFromResult, isSignedResult, page2Mode, needsCourtOrder, effectiveFileType, thNorm, THAI_MONTHS, THAI_MONTHS_SHORT, RESULT_CODES, FILE_TYPES, POSTING_CHOICES, SEND_METHODS, UDON_POSTCODES, TEMPLATE_LABELS,
     toThaiDigits, toArabicDigits, ymd, toIso, todayIso, parseThaiTextDate, thaiDateLong, thaiDateParts, thaiDateText, thaiDateShort,
     bahtText, money2, moneyShort, parseMoney, resultText, resultCodeOf, isNoticeResult, cleanDistrict, cleanSubdistrict,
     districtKey, subKey, postcodeFor, caseKindOf, parseAddress, isTNo, receiptText, fiscalYearBE, isEfilingCase, normReceipt, receiptDocText, parseReceiptRef, nextReceiptNo,
