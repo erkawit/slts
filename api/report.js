@@ -489,23 +489,42 @@ actions.sr_issued_import = async (d, u) => {
    * นำเข้าเฉพาะรายการใหม่ตามลำดับในไฟล์
    */
   const out = await db.tx(async (c) => {
+    /*
+     * v2.10.17: หมายเดียวกัน = เลขคดี + ผู้รับ + บ้านเลขที่/หมู่ (คีย์เดิม) + "หมายอะไร" เดียวกัน + รอบการส่งที่ซ้อนกับไฟล์นี้
+     * — เดิมดูแค่คีย์เดิม ทำให้หมายใหม่ของคดี/ผู้รับเดิมในรอบใหม่ (เช่น หมายนัดครั้งถัดไป) ถูกตัดว่า "มีอยู่แล้ว"
+     * รายการใหม่ที่คีย์เดิมถูกใช้แล้ว → เก็บด้วยคีย์ "คีย์เดิม#รอบ#หมายอะไร"
+     */
     const keys = items.map(dedupeKey);
+    const stypeKey = (v) => norm(v).replace(/และสำเนา.*$/, '');
     const { rows: ex } = await c.query(
-      'SELECT id, dedupe_key, period_start, period_end, seq, t_no, black_no, recipient FROM sr_issued WHERE owner = $1 AND dedupe_key = ANY($2::text[])', [owner, keys]);
-    const have = new Map(ex.map((r) => [r.dedupe_key, r]));
+      `SELECT s.id, s.dedupe_key, s.period_start, s.period_end, s.seq, s.t_no, s.black_no, s.recipient, s.summon_type, k.base
+         FROM sr_issued s JOIN unnest($2::text[]) AS k(base)
+           ON s.dedupe_key = k.base OR s.dedupe_key LIKE replace(replace(replace(k.base, '\\', '\\\\'), '%', '\\%'), '_', '\\_') || '#%'
+        WHERE s.owner = $1`, [owner, Array.from(new Set(keys))]);
+    const byBase = new Map();
+    ex.forEach((r) => { if (!byBase.has(r.base)) byBase.set(r.base, []); byBase.get(r.base).push(r); });
+    const usedKeys = new Set(ex.map((r) => r.dedupe_key));
+    const overlaps = (r) => !ps || !pe || !r.period_start || !r.period_end || (r.period_start <= pe && r.period_end >= ps);
     const fresh = []; const skipped = []; const seenInFile = new Set();
     items.forEach((it, i) => {
-      const k = keys[i];
-      if (seenInFile.has(k)) { skipped.push({ seq: it.seq, case_no: it.t_no || it.black_no, recipient: it.recipient, reason: 'ซ้ำในไฟล์เดียวกัน' }); return; }
-      seenInFile.add(k);
-      const old = have.get(k);
+      const base = keys[i];
+      const st = stypeKey(it.summon_type);
+      const fk = base + '#' + st;
+      if (seenInFile.has(fk)) { skipped.push({ seq: it.seq, case_no: it.t_no || it.black_no, recipient: it.recipient, summon_type: it.summon_type, reason: 'ซ้ำในไฟล์เดียวกัน' }); return; }
+      seenInFile.add(fk);
+      const cands = byBase.get(base) || [];
+      const old = cands.find((r) => (!r.summon_type || !st || stypeKey(r.summon_type) === st) && overlaps(r));
       if (old) {
-        skipped.push({ id: Number(old.id), seq: it.seq, case_no: it.t_no || it.black_no, recipient: it.recipient,
+        skipped.push({ id: Number(old.id), seq: it.seq, case_no: it.t_no || it.black_no, recipient: it.recipient, summon_type: it.summon_type,
           reason: 'มีอยู่แล้ว', period_start: old.period_start, period_end: old.period_end, same_round: old.period_start === ps && old.period_end === pe });
         if (it.receipt_ref) fresh.push({ fill: old.id, it });
         return;
       }
-      fresh.push({ it, k });
+      let k = base;
+      if (usedKeys.has(k)) k = `${base}#${ps || ''}#${st}`;
+      for (let n = 2; usedKeys.has(k); n++) k = `${base}#${ps || ''}#${st}#${n}`;
+      usedKeys.add(k);
+      fresh.push({ it, k, again: cands.length > 0 });
     });
     const toInsert = fresh.filter((x) => !x.fill);
     let b = null;
@@ -521,7 +540,7 @@ actions.sr_issued_import = async (d, u) => {
         INSERT INTO sr_issued (owner, batch_id, dedupe_key, period_start, period_end, ${cols.join(', ')})
         VALUES ($1,$2,$3,$4,$5, ${cols.map((_, i) => '$' + (i + 6)).join(', ')})
         ON CONFLICT (owner, dedupe_key) DO NOTHING RETURNING id`, [owner, b.id, x.k, ps, pe, ...vals]);
-      if (r) { insertedIds.push(Number(r.id)); inserted.push({ id: Number(r.id), seq: x.it.seq, case_no: x.it.t_no || x.it.black_no, recipient: x.it.recipient }); }
+      if (r) { insertedIds.push(Number(r.id)); inserted.push({ id: Number(r.id), seq: x.it.seq, case_no: x.it.t_no || x.it.black_no, recipient: x.it.recipient, summon_type: x.it.summon_type, again: !!x.again }); }
     }
     let filled = 0;
     for (const x of fresh.filter((y) => y.fill)) {

@@ -7,8 +7,8 @@ android {
         applicationId "com.udoncourt.summonstracker"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 21016
-        versionName "2.10.16"
+        versionCode 21017
+        versionName "2.10.17"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
