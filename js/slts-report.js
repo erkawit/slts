@@ -1744,7 +1744,11 @@
   const WD = ['อาทิตย์', 'จันทร์', 'อังคาร', 'พุธ', 'พฤหัสบดี', 'ศุกร์', 'เสาร์'];
   const thDayLong = (d) => `${WD[d.getDay()]}ที่ ${d.getDate()} ${L.THAI_MONTHS[d.getMonth() + 1]} ${d.getFullYear() + 543}`;
 
-  /** รอบจ่ายหมายตามบัญชีจ่ายหมาย (Excel) = ช่วงวันที่ในหัวรายงาน → [{ key, start, end, items }] ล่าสุดก่อน */
+  /**
+   * รอบจ่ายหมายตามบัญชีจ่ายหมาย (Excel) = ช่วงวันที่ในหัวรายงาน → [{ key, start, end, items, parts }] ล่าสุดก่อน
+   * v2.10.18: ไฟล์ของรอบเดียวกันที่ส่งออกต่างวัน (เช่น 30 พ.ย.–1 ธ.ค. และ 30 พ.ย.–2 ธ.ค.) ช่วงวันที่ซ้อนกัน → รวมเป็นรอบเดียว
+   * (เดิมแยกเป็นคนละรอบ ทำให้หน้ารายงานหมายแสดงเฉพาะรายการของไฟล์ล่าสุด)
+   */
   function issuedPeriods() {
     const m = new Map();
     const me = myUser();
@@ -1755,7 +1759,25 @@
       if (!m.has(k)) m.set(k, { key: k, start: it.period_start || it.period_end, end: it.period_end || it.period_start, items: [] });
       m.get(k).items.push(it);
     });
-    return [...m.values()].sort((a, b) => (a.end < b.end ? 1 : a.end > b.end ? -1 : 0));
+    const raw = [...m.values()].sort((a, b) => (a.start < b.start ? -1 : a.start > b.start ? 1 : 0));
+    const merged = [];
+    raw.forEach((p) => {
+      const last = merged[merged.length - 1];
+      if (last && p.start <= last.end) {
+        last.items = last.items.concat(p.items); last.parts.push(p.key);
+        if (p.end > last.end) last.end = p.end;
+      } else merged.push({ start: p.start, end: p.end, items: p.items.slice(), parts: [p.key] });
+    });
+    merged.forEach((p) => { p.key = `${p.start}|${p.end}`; });
+    return merged.sort((a, b) => (a.end < b.end ? 1 : a.end > b.end ? -1 : 0));
+  }
+  /** หารอบจากคีย์ (คีย์รอบรวม / คีย์ของไฟล์ใดไฟล์หนึ่งในรอบ / ช่วงวันที่ที่ซ้อนกัน) */
+  function periodByKey(periods, key) {
+    if (!key) return null;
+    const hit = periods.find((p) => p.key === key || (p.parts || []).includes(key));
+    if (hit) return hit;
+    const [a, b] = String(key).split('|');
+    return (a && periods.find((p) => p.start <= (b || a) && p.end >= a)) || null;
   }
   function flowData() {
     const preset = activePreset();
@@ -1773,10 +1795,12 @@
     const recentIso = L.dIso(new Date(Date.now() - 21 * 864e5));
     let per = null;
     if (FL.periodKey === 'cal') per = null;
-    else if (FL.periodKey) per = periods.find((p) => p.key === FL.periodKey) || null;
+    else if (FL.periodKey) per = periodByKey(periods, FL.periodKey);
     else if (mine && roster && roster.period_start && FL.weekOffset === 0) {
       // v2.10.11: อยู่ในตารางผู้ส่ง → ยึดรอบปัจจุบันของตารางผู้ส่ง (เลื่อนโซนแล้ว = แสดงรอบ/โซนใหม่ทันที)
-      per = periods.find((p) => p.end >= roster.period_start && p.start <= roster.period_end) || null;
+      // v2.10.18: นำเข้าบัญชีจ่ายหมายของรอบถัดไปแล้ว (ยังไม่ได้ยืนยันเลื่อนโซน) → แสดงรอบใหม่ที่นำเข้า ไม่ค้างที่รอบเดิม
+      const newer = periods.find((p) => p.start > roster.period_end && p.start <= L.todayIso());
+      per = newer || periods.find((p) => p.end >= roster.period_start && p.start <= roster.period_end) || null;
     } else per = periods.find((p) => p.end >= cal.startIso && p.start <= cal.endIso) || (FL.weekOffset === 0 ? periods.find((p) => p.end >= recentIso) : null) || null;
     let win = cal;
     if (!per && !FL.periodKey && mine && roster && roster.period_start && roster.period_end && FL.weekOffset === 0) {
