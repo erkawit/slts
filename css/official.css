@@ -402,3 +402,29 @@ html.pc-sidebar #srTabs { display: none; } /* เมนูย่อยอยู�
 .sr-import-cta > div { flex: 1 1 320px; }
 .sr-import-cta b { display: block; color: #1e3a8a; font-size: 15px; }
 .sr-import-cta span { display: block; color: #475569; font-size: 13px; margin-top: 2px; }
+
+/* v2.11.0: บันทึกข้อความ — แท็บหมายฟรี / หมายเงิน */
+.sr-memo-tabs { display: flex; gap: 8px; border-bottom: 2px solid #e2e8f0; }
+.sr-memo-tab { display: flex; align-items: center; gap: 8px; padding: 10px 16px; border: 1px solid transparent; border-bottom: 0; border-radius: 10px 10px 0 0; background: #f8fafc; color: #475569; font-weight: 700; cursor: pointer; margin-bottom: -2px; }
+.sr-memo-tab small { font-weight: 400; color: #64748b; }
+.sr-memo-tab b { background: #e2e8f0; color: #334155; border-radius: 999px; padding: 0 8px; font-size: 12px; }
+.sr-memo-tab b:empty { display: none; }
+.sr-memo-tab.on { background: #fff; border-color: #e2e8f0; border-bottom: 2px solid #fff; color: #166534; }
+.sr-memo-tab.paid.on { color: #1d4ed8; }
+.sr-hs-row { cursor: pointer; }
+.sr-hs-row:hover td { background: #f1f5f9; }
+
+/* v2.11.0: หน้ารายงานหมาย 3 ขั้นตอน */
+.sr-stepper3 .sr-stepper-item { text-decoration: none; color: inherit; display: flex; align-items: center; gap: 8px; }
+.sr-stepper3 .sr-stepper-item small { display: block; font-weight: 400; font-size: 11px; color: #64748b; }
+.sr-stepper3 .sr-stepper-item.current { outline: 2px solid #2563eb; outline-offset: 2px; border-radius: 10px; }
+.sr-phase.current { box-shadow: 0 0 0 2px #2563eb inset, 0 6px 18px rgba(37, 99, 235, .08); }
+.sr-round-card .sr-step-no.done { background: #e0e7ff; color: #3730a3; }
+.sr-p3-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 12px; }
+.sr-p3 { border: 1px solid #e2e8f0; border-radius: 12px; padding: 12px 14px; background: #f8fafc; }
+.sr-p3.paid { border-left: 4px solid #2563eb; }
+.sr-p3.free { border-left: 4px solid #16a34a; }
+.sr-p3 h4 { margin: 0 0 6px; font-size: 15px; }
+.sr-p3-sum { margin-bottom: 8px; }
+.sr-p3-docs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
+.sr-prefill .sr-input.sm, .sr-prefill .sr-select.sm { padding: 4px 6px; font-size: 13px; }

@@ -1,6 +1,6 @@
 {
   "name": "slts",
-  "version": "2.10.18",
+  "version": "2.11.0",
   "description": "ระบบจัดเก็บข้อมูลพิกัดส่งหมาย (SLTS) — ศาลจังหวัดอุดรธานี",
   "private": true,
   "scripts": {

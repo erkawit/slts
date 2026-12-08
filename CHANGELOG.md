@@ -2,6 +2,15 @@
 
 สร้างอัตโนมัติจาก `version.json` ด้วย `npm run version:bump`
 
+## [2.11.0] - 2026-12-08
+### เพิ่ม
+- หน้ารายงานหมาย 3 ขั้นตอน (`roundMemoNeed`, `phase3Html`, `makeRoundMemo`, `prefillHtml`, `savePrefill`), `renderHistory` (ประวัติรายงานหมายตามรอบ), แท็บบันทึกข้อความหมายฟรี/หมายเงิน (`memoAction`), `askPayDate`
+- API `sr_issued_prefill` + คอลัมน์ `sr_issued.prefill`; `replaceOlderPhotos` ใน `upload_image`
+- เมนูหลัก `tabBtnZones` (ทุกคน), `tabBtnSrSettings` / `tabBtnRates` (ผู้ดูแลระบบ)
+### เปลี่ยน
+- `claimChoice`: ยังไม่เลือก = เบิกเต็มจำนวนตามเกณฑ์อัตโนมัติ (ตัดตัวเลือกเบิกครึ่งเอง)
+- วันที่ส่งหมายเทียบวันที่บนลายน้ำ (`photoServeIso`), ภาพในแบบรายงานตั้งต้นภาพเดียว
+
 ## [2.10.18] - 2026-12-02
 ### แก้ไข
 - `issuedPeriods`: รวมรอบที่ช่วงวันที่ซ้อนกัน (`parts`), `periodByKey`; โหมดตารางผู้ส่งเลือกรอบที่นำเข้าใหม่กว่ารอบในตาราง

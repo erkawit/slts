@@ -147,6 +147,7 @@ function issuedRow(r) {
     report_status: r.report_status, reported_at: r.reported_at, updated_at: r.updated_at,
     free_claim: (r.free_claim && typeof r.free_claim === 'object' ? r.free_claim : (() => { try { return JSON.parse(r.free_claim || '{}'); } catch (_) { return {}; } })()) || {},
     receipt_scan: r.receipt_scan && typeof r.receipt_scan === 'object' ? r.receipt_scan : (r.receipt_scan ? (() => { try { return JSON.parse(r.receipt_scan); } catch (_) { return null; } })() : null),
+    prefill: r.prefill && typeof r.prefill === 'object' ? r.prefill : (r.prefill ? (() => { try { return JSON.parse(r.prefill); } catch (_) { return null; } })() : null),
   };
 }
 
@@ -705,6 +706,38 @@ actions.sr_issued_receipt = async (d, u) => {
     saved += 1;
   }
   return { status: 'success', saved, skipped, message: `บันทึกใบเสร็จ ${saved} รายการ${skipped.length ? ` · ข้าม ${skipped.length}` : ''}` };
+};
+
+/**
+ * v2.11.0: ข้อมูลที่ระบุล่วงหน้าก่อนรายงานหมาย (หมาย ต.: เลขที่/วันที่หนังสือนำส่ง)
+ * เก็บที่ prefill และเติมในแบบรายงานที่บันทึกไว้แล้ว (ไม่เปลี่ยนสถานะรายงาน)
+ */
+actions.sr_issued_prefill = async (d, u) => {
+  const items = (Array.isArray(d.items) ? d.items : []).slice(0, 1000);
+  const ids = items.map((x) => Number(x && x.id) || 0).filter(Boolean);
+  if (!ids.length) throw new HttpError(422, 'ไม่มีรายการที่จะบันทึก');
+  const { rows } = await db.query('SELECT id, owner, report, prefill FROM sr_issued WHERE id = ANY($1::bigint[])', [ids]);
+  const byId = new Map(rows.map((r) => [Number(r.id), r]));
+  let saved = 0;
+  for (const x of items) {
+    const r = byId.get(Number(x.id));
+    if (!r || (r.owner !== u.username && !isAdmin(u))) continue;
+    const pf = Object.assign({}, r.prefill && typeof r.prefill === 'object' ? r.prefill : {});
+    if (x.letter_no !== undefined) pf.letter_no = s(x.letter_no, 120);
+    if (x.letter_date !== undefined) pf.letter_date = /^\d{4}-\d{2}-\d{2}$/.test(str(x.letter_date)) ? str(x.letter_date) : '';
+    pf.at = new Date().toISOString(); pf.by = u.username;
+    let report = r.report;
+    if (report && typeof report === 'string') { try { report = JSON.parse(report); } catch (_) { report = null; } }
+    if (report && typeof report === 'object') {
+      report = { ...report };
+      if (pf.letter_no) report.letter_no = pf.letter_no;
+      if (pf.letter_date) report.letter_date = pf.letter_date;
+    }
+    await db.query('UPDATE sr_issued SET prefill = $1::jsonb, report = COALESCE($2::jsonb, report), updated_at = NOW() WHERE id = $3',
+      [JSON.stringify(pf), report ? JSON.stringify(report) : null, r.id]);
+    saved += 1;
+  }
+  return { status: 'success', saved, message: `บันทึกข้อมูลล่วงหน้า ${saved} รายการ` };
 };
 
 actions.sr_report_save = async (d, u) => {

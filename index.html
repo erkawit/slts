@@ -150,13 +150,25 @@
           <span class="tab-label-text">รายงานหมาย</span>
           <span id="routeBatchBadgeCount" class="hidden px-1.5 py-0.2 bg-indigo-100 text-indigo-700 rounded-full text-[10px] font-bold">0</span>
         </button>
-        <button type="button" id="tabBtnReport" onclick="window.SltsReportUI ? SltsReportUI.openData() : switchTab('report')" class="tab-nav-btn hidden px-4 py-2 rounded-xl transition-all flex items-center gap-2" title="บัญชีจ่ายหมาย / บันทึกข้อความ / อัตราค่านำหมาย / ผู้ลงนาม">
+        <button type="button" id="tabBtnReport" onclick="window.SltsReportUI ? SltsReportUI.openData() : switchTab('report')" class="tab-nav-btn hidden px-4 py-2 rounded-xl transition-all flex items-center gap-2" title="ประวัติรายงานหมาย / บันทึกข้อความ / ใบสำคัญ">
           <i class="fa-solid fa-folder-open"></i>
           <span class="tab-label-text">ข้อมูลรายงานผลหมาย</span>
+        </button>
+        <button type="button" id="tabBtnZones" onclick="window.SltsReportUI && SltsReportUI.openSub('zones')" class="tab-nav-btn hidden px-4 py-2 rounded-xl transition-all flex items-center gap-2" title="โซนจ่ายหมาย — ตารางโซน/ผู้ส่งของศาล (ใช้ร่วมกันทุกคน)">
+          <i class="fa-solid fa-map-location-dot text-teal-600"></i>
+          <span class="tab-label-text">โซนจ่ายหมาย</span>
         </button>
         <button type="button" id="tabBtnUsers" onclick="switchTab('users')" class="tab-nav-btn hidden px-4 py-2 rounded-xl transition-all flex items-center gap-2" title="จัดการผู้ใช้งาน">
           <i class="fa-solid fa-users-gear text-purple-600"></i>
           <span class="tab-label-text">จัดการผู้ใช้งาน</span>
+        </button>
+        <button type="button" id="tabBtnSrSettings" onclick="window.SltsReportUI && SltsReportUI.openSub('settings')" class="tab-nav-btn hidden px-4 py-2 rounded-xl transition-all flex items-center gap-2" title="ผู้ลงนามและตั้งค่า (ผู้ดูแลระบบ)">
+          <i class="fa-solid fa-user-pen text-purple-600"></i>
+          <span class="tab-label-text">ผู้ลงนามและตั้งค่า</span>
+        </button>
+        <button type="button" id="tabBtnRates" onclick="window.SltsReportUI && SltsReportUI.openSub('rates')" class="tab-nav-btn hidden px-4 py-2 rounded-xl transition-all flex items-center gap-2" title="อัตราค่านำหมาย (ผู้ดูแลระบบ)">
+          <i class="fa-solid fa-table text-purple-600"></i>
+          <span class="tab-label-text">อัตราค่านำหมาย</span>
         </button>
       </nav>
 
@@ -192,9 +204,21 @@
             <i class="fa-solid fa-folder-open w-4 text-center"></i>
             <span>ข้อมูลรายงานผลหมาย</span>
           </button>
+          <button type="button" id="compactTabBtnZones" onclick="document.getElementById('desktopNavCompactMenu').classList.add('hidden'); window.SltsReportUI && SltsReportUI.openSub('zones')" class="hidden w-full text-left px-3 py-2 rounded-lg hover:bg-teal-50 text-xs font-bold text-gray-800 items-center gap-2 transition cursor-pointer">
+            <i class="fa-solid fa-map-location-dot text-teal-600 w-4 text-center"></i>
+            <span>โซนจ่ายหมาย</span>
+          </button>
           <button type="button" id="compactTabBtnUsers" onclick="switchTabCompact('users')" class="hidden w-full text-left px-3 py-2 rounded-lg hover:bg-purple-50 text-xs font-bold text-gray-800 items-center gap-2 transition cursor-pointer">
             <i class="fa-solid fa-users-gear text-purple-600 w-4 text-center"></i>
             <span>จัดการผู้ใช้งาน</span>
+          </button>
+          <button type="button" id="compactTabBtnSrSettings" onclick="document.getElementById('desktopNavCompactMenu').classList.add('hidden'); window.SltsReportUI && SltsReportUI.openSub('settings')" class="hidden w-full text-left px-3 py-2 rounded-lg hover:bg-purple-50 text-xs font-bold text-gray-800 items-center gap-2 transition cursor-pointer">
+            <i class="fa-solid fa-user-pen text-purple-600 w-4 text-center"></i>
+            <span>ผู้ลงนามและตั้งค่า</span>
+          </button>
+          <button type="button" id="compactTabBtnRates" onclick="document.getElementById('desktopNavCompactMenu').classList.add('hidden'); window.SltsReportUI && SltsReportUI.openSub('rates')" class="hidden w-full text-left px-3 py-2 rounded-lg hover:bg-purple-50 text-xs font-bold text-gray-800 items-center gap-2 transition cursor-pointer">
+            <i class="fa-solid fa-table text-purple-600 w-4 text-center"></i>
+            <span>อัตราค่านำหมาย</span>
           </button>
         </div>
       </div>

@@ -345,8 +345,11 @@
   const claimChoice = (it) => {
     const fc = it.free_claim || {};
     if (fc.mode) return fc;
-    if (it.report && it.report_status && it.report_status !== 'none' && it.report.claim !== false) return { mode: 'full', at: it.reported_at || '' };
-    return {};
+    if (it.report && it.report_status && it.report_status !== 'none' && it.report.claim === false) return { mode: 'none', at: '' };
+    // v2.11.0: ยังไม่ได้เลือก → "เบิกเต็มจำนวน" เป็นค่าพื้นฐาน แล้วให้กฎตัดสินเอง
+    // (บ้านเดียวกัน: หมายแรกตามลำดับในบัญชีจ่ายหมายได้สิทธิ์ ที่เหลือไม่เบิก · หมู่บ้านเดียวกัน ≥ 2 หมาย: เบิกครึ่งหนึ่ง)
+    // at = '~auto' เรียงหลังการเลือกจริง เพื่อไม่แย่งสิทธิ์บ้านเดียวกันจากหมายที่ผู้ใช้เลือกไว้
+    return { mode: 'full', at: '~auto', auto: true };
   };
   /** หมายฟรีในรอบเดียวกัน (ผู้ส่งคนเดียวกัน + ช่วงวันที่บัญชีจ่ายหมายเดียวกัน) */
   const claimScope = (it) => R.issued.filter((x) => x.money_type !== 'paid' && x.owner === it.owner && (x.period_start || '') === (it.period_start || '') && (x.period_end || '') === (it.period_end || ''));
@@ -538,7 +541,15 @@
     const cbtn = document.getElementById('compactTabBtnReport');
     if (btn) btn.classList.toggle('hidden', !show);
     if (cbtn) { cbtn.classList.toggle('hidden', !show); cbtn.classList.toggle('flex', show); }
+    // v2.11.0: โซนจ่ายหมาย = เมนูหลักของทุกคน · ผู้ลงนามและตั้งค่า / อัตราค่านำหมาย = ผู้ดูแลระบบเท่านั้น
+    const adm = show && isAdmin();
+    [['tabBtnZones', 'compactTabBtnZones', show], ['tabBtnSrSettings', 'compactTabBtnSrSettings', adm], ['tabBtnRates', 'compactTabBtnRates', adm]].forEach(([a, b, on]) => {
+      const x = document.getElementById(a); if (x) x.classList.toggle('hidden', !on);
+      const y = document.getElementById(b); if (y) { y.classList.toggle('hidden', !on); y.classList.toggle('flex', on); }
+    });
   }
+  const SUB_BTN = { zones: 'tabBtnZones', settings: 'tabBtnSrSettings', rates: 'tabBtnRates' };
+  const SUB_LABEL = { zones: 'โซนจ่ายหมาย', settings: 'ผู้ลงนามและตั้งค่า', rates: 'อัตราค่านำหมาย' };
   function hookNavigation() {
     const orig = window.switchTab;
     if (typeof orig !== 'function' || orig.__srHooked) return;
@@ -562,8 +573,8 @@
       $$('.tab-pane').forEach((p) => { p.classList.add('hidden'); p.classList.remove('active'); });
       if (typeof window.closeCameraModal === 'function') { try { window.closeCameraModal(); } catch (_) {} }
       if (typeof window.stopRouteBatchRealtimePoller === 'function') { try { window.stopRouteBatchRealtimePoller(); } catch (_) {} }
-      const b = document.getElementById(viaRouteBtn ? 'tabBtnRouteBatch' : 'tabBtnReport'); if (b) b.classList.add('active');
-      const lbl = document.getElementById('compactNavActiveLabel'); if (lbl) lbl.textContent = viaRouteBtn ? 'รายงานหมาย' : 'ข้อมูลรายงานผลหมาย';
+      const b = document.getElementById(viaRouteBtn ? 'tabBtnRouteBatch' : (SUB_BTN[R.sub] || 'tabBtnReport')); if (b) b.classList.add('active');
+      const lbl = document.getElementById('compactNavActiveLabel'); if (lbl) lbl.textContent = viaRouteBtn ? 'รายงานหมาย' : (SUB_LABEL[R.sub] || 'ข้อมูลรายงานผลหมาย');
       const ic = document.getElementById('compactNavActiveIcon'); if (ic) ic.innerHTML = '<i class="fa-solid fa-file-signature"></i>';
       if (pane) { pane.classList.remove('hidden'); pane.classList.add('active'); }
       openReportTab();
@@ -583,16 +594,16 @@
         <div class="sr-hero">
           <div><div class="sr-kicker">ศาลจังหวัดอุดรธานี · งานเจ้าพนักงานศาล</div>
             <h2 class="sr-title">ระบบรายงานผลการส่งหมาย</h2>
-            <div class="sr-sub">บัญชีจ่ายหมาย · แบบรายงานเจ้าหน้าที่/ใบสำคัญรับเงิน (Word) · บันทึกข้อความขออนุมัติเบิก · อัตราค่านำหมาย</div></div>
+            <div class="sr-sub">รายงานหมาย · ประวัติรายงานหมาย · บันทึกข้อความขออนุมัติเบิก / ใบสำคัญรับเงิน</div></div>
           <div class="sr-stats" id="srStats"></div>
         </div>
         <div class="sr-tabs" id="srTabs">
-          <button class="sr-tab" data-sub="flow"><i class="fa-solid fa-list-ol"></i> รายงานหมาย (ทีละขั้นตอน)</button>
-          <button class="sr-tab" data-sub="issued"><i class="fa-solid fa-list-check"></i> บัญชีจ่ายหมาย / รายงานผลหมาย</button>
+          <button class="sr-tab" data-sub="flow"><i class="fa-solid fa-list-ol"></i> รายงานหมาย</button>
+          <button class="sr-tab" data-sub="issued"><i class="fa-solid fa-clock-rotate-left"></i> ประวัติรายงานหมาย</button>
           <button class="sr-tab" data-sub="memos"><i class="fa-solid fa-file-invoice"></i> บันทึกข้อความ / ใบสำคัญรับเงิน</button>
-          <button class="sr-tab" data-sub="rates"><i class="fa-solid fa-table"></i> อัตราค่านำหมาย</button>
           <button class="sr-tab" data-sub="zones"><i class="fa-solid fa-map-location-dot"></i> โซนจ่ายหมาย</button>
-          <button class="sr-tab" data-sub="settings"><i class="fa-solid fa-user-pen"></i> ผู้ลงนามและตั้งค่า</button>
+          <button class="sr-tab" data-sub="settings" data-admin="1"><i class="fa-solid fa-user-pen"></i> ผู้ลงนามและตั้งค่า</button>
+          <button class="sr-tab" data-sub="rates" data-admin="1"><i class="fa-solid fa-table"></i> อัตราค่านำหมาย</button>
         </div>
         <div id="srBody"><div class="sr-empty"><i class="fa-solid fa-spinner fa-spin"></i> กำลังโหลดข้อมูล...</div></div>
       </div>`;
@@ -601,7 +612,7 @@
     }
     try {
       await ensureBoot(true);
-      if (!R.loadedIssued || R.sub === 'issued' || R.sub === 'flow') await loadIssued();
+      if (!R.loadedIssued || R.sub === 'issued' || R.sub === 'issued_table' || R.sub === 'flow') await loadIssued();
       renderSub();
       refreshStats();
       if (!sheetRows().length) ensureSheetRows().then(() => { if (R.sub === 'issued' && $('#srRows')) fillIssuedRows(); });
@@ -621,18 +632,23 @@
     } catch (_) { /* ไม่สำคัญ */ }
   }
   function renderSub() {
-    $$('#srTabs .sr-tab').forEach((t) => t.classList.toggle('active', t.dataset.sub === R.sub));
+    // v2.11.0: ผู้ลงนามและตั้งค่า / อัตราค่านำหมาย เฉพาะผู้ดูแลระบบ
+    if ((R.sub === 'settings' || R.sub === 'rates') && !isAdmin()) R.sub = 'flow';
+    $$('#srTabs .sr-tab').forEach((t) => { t.classList.toggle('active', t.dataset.sub === R.sub); if (t.dataset.admin) t.hidden = !isAdmin(); });
     const pane = document.getElementById('tabContentReport');
     if (pane) pane.classList.toggle('sr-flow-mode', R.sub === 'flow');
     if (pane && !pane.classList.contains('hidden')) {
       const rb = document.getElementById('tabBtnRouteBatch'); const rp = document.getElementById('tabBtnReport');
-      if (rb) rb.classList.toggle('active', R.sub === 'flow'); if (rp) rp.classList.toggle('active', R.sub !== 'flow');
+      if (rb) rb.classList.toggle('active', R.sub === 'flow'); if (rp) rp.classList.toggle('active', R.sub !== 'flow' && !SUB_BTN[R.sub]);
+      Object.entries(SUB_BTN).forEach(([k, id]) => { const x = document.getElementById(id); if (x) x.classList.toggle('active', R.sub === k); });
+      const lbl = document.getElementById('compactNavActiveLabel'); if (lbl) lbl.textContent = R.sub === 'flow' ? 'รายงานหมาย' : (SUB_LABEL[R.sub] || 'ข้อมูลรายงานผลหมาย');
     }
     if (window.SltsSidebar) window.SltsSidebar.sync();
     const body = $('#srBody'); if (!body) return;
     if (R.sub === 'flow') return renderFlow(body);
     if (R.sub === 'zones') return renderZones(body);
-    if (R.sub === 'issued') return renderIssued(body);
+    if (R.sub === 'issued') return renderHistory(body);
+    if (R.sub === 'issued_table') return renderIssued(body);
     if (R.sub === 'memos') return renderMemos(body);
     if (R.sub === 'rates') return renderRates(body);
     return renderSettings(body);
@@ -653,6 +669,78 @@
       return true;
     });
   }
+  // ------------------------------------------------------------------
+  // v2.11.0: ประวัติรายงานหมาย — รายการรอบการรายงานหมาย (ช่วงวันที่ตามบัญชีจ่ายหมาย)
+  //          กดดูแล้วแสดงรายงานหมายเรียงตามลำดับในบัญชีจ่ายหมาย (Excel) ที่นำเข้า
+  // ------------------------------------------------------------------
+  async function renderHistory(body) {
+    { try { R.memos = (await api('sr_memo_list', {})).memos; } catch (_) { R.memos = []; } }
+    const periods = issuedPeriods();
+    const sel = R.histKey ? periodByKey(periods, R.histKey) : null;
+    const groups = zoneGroups();
+    const zoneLabel = (items) => {
+      const cnt = new Map();
+      items.forEach((it) => { const z = L.zoneFor(groups, zoneInfoOf(it)); if (z) cnt.set(z.label, (cnt.get(z.label) || 0) + 1); });
+      return [...cnt.entries()].sort((a, b) => b[1] - a[1]).map(([k]) => k).slice(0, 2).join(' · ');
+    };
+    const memosOf = (p) => (R.memos || []).filter((m) => m.period_start && m.period_end && m.period_start <= p.end && m.period_end >= p.start);
+    const statOf = (p) => {
+      const n = p.items.length; const rep = p.items.filter((it) => it.report_status && it.report_status !== 'none').length;
+      const paid = p.items.filter((it) => it.money_type === 'paid'); const free = p.items.filter((it) => it.money_type !== 'paid');
+      const ms = memosOf(p);
+      return { n, rep, paid: paid.length, paidSum: paid.reduce((a, it) => a + (Number((it.report || {}).amount || it.price) || 0), 0), free: free.length,
+        memoPaid: ms.some((m) => m.report_type === 'paid'), memoFree: ms.some((m) => m.report_type !== 'paid') };
+    };
+    const head = `<div class="sr-toolbar"><h3 style="margin:0"><i class="fa-solid fa-clock-rotate-left"></i> ประวัติรายงานหมาย</h3><span class="grow"></span>
+      ${isAdmin() ? `<label class="sr-muted"><input type="checkbox" id="hsAll" ${FL.all ? 'checked' : ''}> รายการของผู้ใช้ทุกคน</label>` : ''}
+      <button class="sr-btn sm" data-hs="table" title="ตารางรายการจ่ายหมายทั้งหมด — เพิ่มหมายเอง / ลบ / ส่งออก Excel"><i class="fa-solid fa-table-list"></i> ตารางรายการทั้งหมด</button></div>
+      <div class="sr-muted" style="margin-top:4px">รอบการรายงานหมาย = ช่วงวันที่ในบัญชีจ่ายหมาย (Excel) ที่นำเข้า · รอบละ 2 สัปดาห์ และจัดทำรายงานได้ถึงสัปดาห์ที่ 3</div>`;
+    if (!sel) {
+      const rows = periods.map((p) => {
+        const st = statOf(p); const pct = st.n ? Math.round((st.rep / st.n) * 100) : 0;
+        return `<tr class="sr-hs-row" data-hs-key="${esc(p.key)}" tabindex="0">
+          <td><b>${esc(L.thaiDateText(p.start))}</b> – <b>${esc(L.thaiDateText(p.end))}</b><div class="sr-muted">${esc(zoneLabel(p.items) || '-')}</div></td>
+          <td class="num">${st.n}</td>
+          <td style="min-width:150px"><div class="sr-progress"><div style="width:${pct}%"></div></div><span class="sr-muted">${st.rep}/${st.n} รายงานแล้ว</span></td>
+          <td class="num">${st.paid}<div class="sr-muted">${L.money2(st.paidSum)} บาท</div></td><td class="num">${st.free}</td>
+          <td>${st.paid ? `<span class="sr-chip ${st.memoPaid ? 'ok' : ''}">หมายเงิน ${st.memoPaid ? '✓' : '—'}</span> ` : ''}${st.free ? `<span class="sr-chip ${st.memoFree ? 'ok' : ''}">หมายฟรี ${st.memoFree ? '✓' : '—'}</span>` : ''}</td>
+          <td class="ctr"><i class="fa-solid fa-chevron-right"></i></td></tr>`;
+      }).join('');
+      body.innerHTML = `<div class="sr-card">${head}
+        <div class="sr-scroll" style="margin-top:12px"><table class="sr-table sr-hs"><thead><tr><th>รอบการรายงานหมาย</th><th class="num">หมาย</th><th>รายงานแล้ว</th><th class="num">หมายเงิน</th><th class="num">หมายฟรี</th><th>บันทึกข้อความ</th><th></th></tr></thead>
+        <tbody>${rows || '<tr><td colspan="7"><div class="sr-empty">ยังไม่มีรอบการรายงานหมาย — นำเข้าบัญชีจ่ายหมาย (Excel) ในหน้ารายงานหมาย</div></td></tr>'}</tbody></table></div></div>`;
+    } else {
+      const items = sel.items.slice().sort((a, b) => (Number(a.batch_id) || 0) - (Number(b.batch_id) || 0) || (a.seq || 0) - (b.seq || 0));
+      const st = statOf(sel);
+      const rc = (it) => { const r = it.report || {}; return it.money_type === 'paid' ? (r.rcpt_book || r.rcpt_no ? `${esc(r.rcpt_book || '')}/${esc(r.rcpt_no || '')}` : '<span class="sr-chip warn">ยังไม่มี</span>') : ''; };
+      const tr = items.map((it, i) => { const r = it.report || {}; const rep = it.report_status && it.report_status !== 'none';
+        return `<tr><td>${esc(it.seq || i + 1)}</td><td><b>${esc(caseNoOf(it))}</b>${it.kind === 'T' ? ' <span class="sr-chip">หมาย ต.</span>' : ''}</td><td>${esc(it.summon_type)}</td><td>${esc(it.recipient)}</td>
+          <td>${esc(issuedAddr(it))}</td><td>${rep ? esc(L.resultText(r.result_code) || '') : '<span class="sr-chip">ยังไม่รายงาน</span>'}</td>
+          <td style="white-space:nowrap">${esc(r.serve_date ? L.thaiDateShort(r.serve_date) : '')}</td>
+          <td>${it.money_type === 'paid' ? `หมายเงิน ${L.money2(r.amount || it.price)}<div class="sr-muted">${rc(it)}</div>` : 'หมายฟรี'}</td>
+          <td class="ctr" style="white-space:nowrap"><button class="sr-btn sm sr-ico" data-hs-rep="${it.id}" title="${rep ? 'แก้ไขรายงาน' : 'รายงานหมาย'}"><i class="fa-solid ${rep ? 'fa-pen-to-square' : 'fa-file-pen'}"></i></button>${rep ? ` <button class="sr-btn sm sr-ico" data-hs-word="${it.id}" title="ดาวน์โหลด Word"><i class="fa-solid fa-file-word"></i></button>` : ''}</td></tr>`; }).join('');
+      body.innerHTML = `<div class="sr-card">${head}
+        <div class="sr-toolbar" style="margin-top:12px"><button class="sr-btn sm" data-hs="back"><i class="fa-solid fa-chevron-left"></i> รอบทั้งหมด</button>
+          <b>รอบ ${esc(L.thaiDateText(sel.start))} – ${esc(L.thaiDateText(sel.end))}</b><span class="sr-muted">· ${st.n} หมาย · รายงานแล้ว ${st.rep} · หมายเงิน ${st.paid} (${L.money2(st.paidSum)} บาท) · หมายฟรี ${st.free}</span><span class="grow"></span>
+          <button class="sr-btn primary sm" data-hs="open"><i class="fa-solid fa-list-ol"></i> เปิดในหน้ารายงานหมาย</button>
+          <button class="sr-btn sm" data-hs="memos"><i class="fa-solid fa-file-invoice"></i> บันทึกข้อความ</button></div>
+        <div class="sr-scroll" style="margin-top:10px"><table class="sr-table"><thead><tr><th>ที่</th><th>เลขคดี</th><th>หมาย</th><th>ผู้รับ</th><th>ที่อยู่</th><th>ผลการส่งหมาย</th><th>วันที่ส่ง</th><th>เงิน / ใบเสร็จ</th><th class="ctr"></th></tr></thead><tbody>${tr}</tbody></table></div></div>`;
+    }
+    const all = $('#hsAll', body); if (all) all.onchange = async () => { FL.all = all.checked; await loadIssued().catch(() => {}); renderHistory(body); };
+    body.onclick = async (e) => {
+      const row = e.target.closest('[data-hs-key]'); if (row) { R.histKey = row.dataset.hsKey; return renderHistory(body); }
+      const a = e.target.closest('[data-hs],[data-hs-rep],[data-hs-word]'); if (!a) return;
+      if (a.dataset.hsRep) return openReportForm(Number(a.dataset.hsRep));
+      if (a.dataset.hsWord) return quickWord(Number(a.dataset.hsWord));
+      const k = a.dataset.hs;
+      if (k === 'back') { R.histKey = ''; return renderHistory(body); }
+      if (k === 'table') { R.sub = 'issued_table'; return renderSub(); }
+      if (k === 'open') { FL.periodKey = sel.key; FL.viewZone = ''; R.sub = 'flow'; return window.switchTab('report'); }
+      if (k === 'memos') { R.sub = 'memos'; return renderSub(); }
+    };
+    body.onkeydown = (e) => { const row = e.target.closest && e.target.closest('[data-hs-key]'); if (row && e.key === 'Enter') { R.histKey = row.dataset.hsKey; renderHistory(body); } };
+  }
+
   function renderIssued(body) {
     const batches = R.batches.map((b) => `<option value="${b.id}" ${R.f.batch === String(b.id) ? 'selected' : ''}>${esc(L.thaiDateShort(b.period_start))} – ${esc(L.thaiDateShort(b.period_end))} (${b.item_count} รายการ)</option>`).join('');
     body.innerHTML = `
@@ -1029,14 +1117,18 @@
       postcode: L.postcodeFor(it.district), phone: '', appt_time: '', detail: '', house_desc: '',
       posting_choice: '2', absent_name: '', other_text: '', notice_place: it.recipient, notice_time: 'เวลากลางวัน', no_photo_ok: false,
       kind: it.kind, t_no: it.t_no, origin_court: it.payer_court || '', payer_court: it.payer_court || '',
-      letter_no: '', letter_date: L.todayIso(), ref_no: '',
+      letter_no: (it.prefill && it.prefill.letter_no) || '', letter_date: (it.prefill && it.prefill.letter_date) || L.todayIso(), ref_no: '',
       black_no: it.black_no, red_no: it.red_no, case_kind: L.caseKindOf(it.black_no),
       plaintiff: it.plaintiff, petitioner: '', defendant: it.defendant, summon_type: it.summon_type,
       photo_ids: (opt && opt.photoIds) || photos.slice(0, 1).map((p) => p.id),
     };
     // ค่าที่เคยบันทึกไว้ทับค่าเริ่มต้น (ยกเว้นกด "ล้าง")
     if (!(opt && opt.reset)) Object.keys(rep).forEach((k) => { if (rep[k] !== undefined && rep[k] !== null) d[k] = rep[k]; });
-    if (opt && opt.photoIds && opt.photoIds.length) d.photo_ids = Array.from(new Set([...(opt.photoIds), ...((!opt.reset && rep.photo_ids) || [])]));
+    // v2.11.0: ภาพในแบบรายงาน = ภาพที่เลือกไว้ (ที่ยังอยู่) — ไม่มี → ภาพล่าสุดภาพเดียว (กันแบบรายงานมีหลายภาพโดยไม่ได้ตั้งใจ)
+    if (opt && opt.photoIds && opt.photoIds.length) {
+      const kept = ((!opt.reset && rep.photo_ids) || []).filter((pid) => allPhotos().some((x) => x && x.id === pid));
+      d.photo_ids = kept.length ? kept : opt.photoIds.slice(0, 1);
+    }
     // ใบเสร็จ (หมายเงิน): ที่บันทึกไว้ → ใบเสร็จที่สแกน (PDF/ภาพ) → จากบัญชีใบเสร็จ Excel → เลขล่าสุดของผู้ใช้ +1
     const scn = it.receipt_scan && it.receipt_scan.book ? it.receipt_scan : null;
     if (!d.rcpt_book && !d.rcpt_no && scn) {
@@ -1202,7 +1294,7 @@
             ${inp('receipt_date', 'วันที่รับเงิน (ใบสำคัญรับเงิน)', { type: 'date' })}
             ${inp('money_type', 'หมายนำ / หมายศาล', { select: `<option value="paid" ${v.money_type === 'paid' ? 'selected' : ''}>หมายนำ (หมายเงิน)</option><option value="free" ${v.money_type !== 'paid' ? 'selected' : ''}>หมายศาล (หมายฟรี)</option>` })}
             <div class="sr-field sr-span2" id="rf_claim_box"><label>หมายฟรี: การเบิกค่าส่งหมาย</label>
-              <div class="sr-radio"><label><input type="radio" name="rf_claim" value="none" ${v.claim_mode === 'none' ? 'checked' : ''}> ไม่เบิก</label><label><input type="radio" name="rf_claim" value="full" ${v.claim_mode === 'full' ? 'checked' : ''} ${v.claim_blocked ? 'disabled' : ''}> เบิกเต็มจำนวน</label><label><input type="radio" name="rf_claim" value="half" ${v.claim_mode === 'half' ? 'checked' : ''} ${v.claim_blocked ? 'disabled' : ''}> เบิกครึ่งหนึ่ง</label></div>
+              <div class="sr-radio"><label><input type="radio" name="rf_claim" value="none" ${v.claim_mode === 'none' ? 'checked' : ''}> ไม่เบิก</label><label><input type="radio" name="rf_claim" value="full" ${v.claim_mode === 'full' || v.claim_mode === 'half' ? 'checked' : ''} ${v.claim_blocked ? 'disabled' : ''}> เบิก (ตามเกณฑ์อัตโนมัติ)</label></div>
               <div class="sr-muted" id="rf_claim_rule"></div></div>
             ${inp('claim_amount', 'อัตราหมายฟรี (บาท)', { type: 'number', cls: 'rf-free' })}
             ${inp('amount', 'ค่าบริการส่งครั้งนี้ (บาท)', { type: 'number', cls: 'rf-paid' })}
@@ -1271,7 +1363,23 @@
       sd.value = L.toIso(d);
       sd.title = why || '';
       sd.style.background = '#ecfeff'; setTimeout(() => { sd.style.background = ''; }, 1500);
+      serveCheck();
     };
+    // v2.11.0: เทียบวันที่ส่งหมายกับวันที่บนลายน้ำของภาพที่เลือก
+    const serveNote = document.createElement('div'); serveNote.className = 'sr-muted'; serveNote.id = 'rf_serve_note';
+    if (sd && sd.parentNode) sd.parentNode.appendChild(serveNote);
+    const serveCheck = () => {
+      if (!sd) return;
+      const ids = $$('input[data-photo]', wrap).filter((x) => x.checked).map((x) => x.dataset.photo);
+      const wm = photoServeIso({ photo_ids: ids }, ids.length ? null : it);
+      if (!wm) { serveNote.innerHTML = ''; return; }
+      if (sd.value === wm) { serveNote.innerHTML = '<span style="color:#166534"><i class="fa-solid fa-check"></i> ตรงกับวันที่บนภาพ</span>'; return; }
+      serveNote.innerHTML = `<span style="color:#b45309"><i class="fa-solid fa-triangle-exclamation"></i> วันที่บนภาพ ${esc(L.thaiDateShort(wm))}</span> <button type="button" class="sr-btn sm" id="rf_serve_fix">ใช้วันที่บนภาพ</button>`;
+      serveNote.querySelector('#rf_serve_fix').onclick = () => { sd.value = wm; touchedServe = true; serveCheck(); sd.dispatchEvent(new Event('change', { bubbles: true })); };
+    };
+    if (sd) sd.addEventListener('change', serveCheck);
+    wrap.addEventListener('change', (e) => { if (e.target.matches && e.target.matches('input[data-photo]')) setTimeout(serveCheck, 0); });
+    setTimeout(serveCheck, 0);
     wrap.addEventListener('change', async (e) => {
       const el = e.target;
       if (el.matches && el.matches('input[data-photo]') && el.checked) {
@@ -1544,6 +1652,16 @@
         if (ok.isConfirmed) { close(); openReportForm(id, { reset: true }); }
         return;
       }
+      // v2.11.0: วันที่ส่งหมายต้องตรงกับวันที่บนลายน้ำของภาพ (กันรายงานผิดวัน)
+      const wmIso = photoServeIso(r, it);
+      if (wmIso && r.serve_date && r.serve_date !== wmIso && !r.serve_date_ok) {
+        const q = await Swal.fire({ icon: 'warning', title: 'วันที่ส่งหมายไม่ตรงกับภาพ',
+          html: `วันที่ส่งหมายที่กรอก: <b>${esc(L.thaiDateText(r.serve_date))}</b><br>วันที่บนลายน้ำของภาพ: <b>${esc(L.thaiDateText(wmIso))}</b>`,
+          showDenyButton: true, showCancelButton: true, confirmButtonText: 'ใช้วันที่บนภาพ', denyButtonText: 'ยืนยันวันที่ที่กรอก', cancelButtonText: 'กลับไปแก้ไข' });
+        if (q.isDismissed) return;
+        if (q.isConfirmed) { r.serve_date = wmIso; const sdi = wrap.querySelector('#rf_serve_date'); if (sdi) sdi.value = wmIso; }
+        else r.serve_date_ok = true;
+      }
       const problems = validate(r);
       if (problems.length && act.dataset.act !== 'save') {
         const ok = await Swal.fire({ icon: 'warning', title: 'ข้อมูลยังไม่ครบ', html: problems.map(esc).join('<br>') + '<br><br>ต้องการพิมพ์ต่อหรือไม่?', showCancelButton: true, confirmButtonText: 'พิมพ์ต่อ', cancelButtonText: 'กลับไปแก้ไข' });
@@ -1588,6 +1706,13 @@
     delete o.kind;
     return o;
   }
+  /** v2.11.0: วันที่บนลายน้ำของภาพส่งหมายที่เลือก (ภาพแรกที่มีวันที่) → 'YYYY-MM-DD' หรือ '' */
+  function photoServeIso(r, it) {
+    const ids = (r && r.photo_ids) || [];
+    let p = ids.map((pid) => allPhotos().find((x) => x && x.id === pid)).find((x) => x && !x.noPhoto && x.time);
+    if (!p && it && !ids.length) p = photosForIssued(it).find((x) => !x.noPhoto && x.time);
+    return p ? L.toIso(new Date(p.time)) : '';
+  }
   function validate(r) {
     const p = [];
     if (!r.serve_date) p.push('• ยังไม่ได้ระบุวันที่ส่งหมาย');
@@ -1611,6 +1736,11 @@
     for (const pid of r.photo_ids || []) {
       if (!allPhotos().some((x) => x.id === pid)) continue; // ภาพถูกลบ/เอาออกไปแล้ว
       const im = await photoBytes(pid).catch(() => null); if (im) imgs.push(im);
+    }
+    // v2.11.0: ภาพที่เลือกไว้ถูกแทนด้วยภาพใหม่ (ถ่ายซ้ำ) → ใช้ภาพปัจจุบันของหมายนี้
+    if (!imgs.length && (r.photo_ids || []).length && !photoWaived(r)) {
+      const cur = photosForIssued(it).find((x) => !x.noPhoto);
+      const im = cur ? await photoBytes(cur.id).catch(() => null) : null; if (im) imgs.push(im);
     }
     for (const f of extraFiles || []) imgs.push(await normalizeImage(f));
     const data = L.buildDocData(Object.assign({}, it, r, { kind: it.kind }), { arabic: arabicDocs() });
@@ -1855,6 +1985,120 @@
     return { preset, roster, rs, mine, groups, cur, expected, breakdown, zone, win, cal, per, periods, detected, detectedCount, outside, uploads, issued, recentBatch, photoMap, orphan, withPhoto, noPhoto, noPhotoOk, reported };
   }
 
+  // ------------------------------------------------------------------
+  // v2.11.0: ขั้นที่ 3 — บันทึกข้อความ / ใบสำคัญรับเงินของรอบ (จัดทำให้อัตโนมัติเมื่อรายงานครบ)
+  // ------------------------------------------------------------------
+  const memoOverlaps = (m, start, end) => m.period_start && m.period_end && m.period_start <= end && m.period_end >= start;
+  /** ประเภทบันทึกข้อความที่รอบนี้ต้องมี → [{ type, label, list, n, sum, memo }] */
+  function roundMemoNeed(D) {
+    if (!D || !D.per) return [];
+    const { start, end } = D.per;
+    const items = D.per.items;
+    const out = [];
+    const paid = paidItemsFor(start, end).filter((it) => items.some((x) => x.id === it.id));
+    if (paid.length) {
+      out.push({ type: 'paid', label: 'หมายเงิน', list: paid, n: paid.length, sum: paid.reduce((a, it) => a + (Number((it.report && it.report.amount) || it.price) || 0), 0),
+        memo: (R.memos || []).find((m) => m.report_type === 'paid' && memoOverlaps(m, start, end)) || null });
+    }
+    const free = items.filter((it) => it.money_type !== 'paid').filter((it) => { const p = claimPlan(claimScope(it)).get(it.id); return p && p.mode !== 'none' && !p.blockedBy; });
+    if (free.length) {
+      out.push({ type: 'free', label: 'หมายฟรี', list: free, n: free.length, sum: free.reduce((a, it) => a + ((claimPlan(claimScope(it)).get(it.id) || {}).amount || 0), 0),
+        memo: (R.memos || []).find((m) => m.report_type !== 'paid' && memoOverlaps(m, start, end)) || null });
+    }
+    return out;
+  }
+  function phase3Html(D, c) {
+    const head = stepHead(3, 'บันทึกข้อความ / ใบสำคัญรับเงิน', c.p3state, 'ระบบจัดทำให้อัตโนมัติเมื่อรายงานหมายครบทุกรายการ — หมายเงินและหมายฟรีแยกกัน · บัญชีเบิกหมายเงินจะถามวันที่จ่ายหมายก่อนพิมพ์');
+    let inner;
+    if (!c.nIss || !D.per) inner = '<div class="sr-muted">นำเข้ารายการจ่ายหมายและรายงานหมายในขั้นที่ 1–2 ก่อน</div>';
+    else if (!c.memoNeed.length) inner = '<div class="sr-muted">รอบนี้ไม่มีหมายเงิน หรือหมายฟรีที่เบิกได้ — ไม่ต้องทำบันทึกข้อความ</div>';
+    else {
+      inner = `<div class="sr-p3-grid">${c.memoNeed.map((t) => {
+        const m = t.memo;
+        const docs = m ? `<div class="sr-p3-docs">
+            <button class="sr-btn sm" data-mword="${m.id}"><i class="fa-solid fa-file-word"></i> บันทึกข้อความ Word</button>
+            <button class="sr-btn sm" data-mpdf="${m.id}"><i class="fa-solid fa-file-pdf"></i> PDF</button>
+            ${t.type === 'paid' ? `<button class="sr-btn sm primary" data-apdf="${m.id}" title="ระบุวันที่จ่ายหมายก่อนพิมพ์"><i class="fa-solid fa-file-pdf"></i> บัญชีเบิก (แบบ 25.)</button><button class="sr-btn sm" data-axlsx="${m.id}"><i class="fa-solid fa-file-excel"></i> บัญชีเบิก Excel</button>`
+              : `<button class="sr-btn sm primary" data-rpdf="${m.id}"><i class="fa-solid fa-file-pdf"></i> ใบสำคัญรับเงิน</button><button class="sr-btn sm" data-rxlsx="${m.id}"><i class="fa-solid fa-file-excel"></i> ใบสำคัญ Excel</button>`}
+            <button class="sr-btn sm" data-medit="${m.id}" title="แก้ไขเลขที่/วันที่/ผู้ลงนาม"><i class="fa-solid fa-pen"></i> แก้ไข</button></div>
+            <div class="sr-muted"><span class="sr-chip ok">จัดทำแล้ว</span> ${m.doc_no ? 'ที่ ' + esc(m.doc_no) + ' · ' : ''}${esc(L.thaiDateText(m.doc_date))} · ${m.item_count} เรื่อง ${L.money2(m.total_amount)} บาท${(Number(m.item_count) !== t.n || Math.abs(Number(m.total_amount) - t.sum) > 0.005) ? ` <span class="sr-chip warn">ยอดในรอบเปลี่ยนเป็น ${t.n} เรื่อง ${L.money2(t.sum)} บาท — กดแก้ไข</span>` : ''}</div>`
+          : c.repDone ? `<button class="sr-btn primary" data-p3-make="${t.type}"><i class="fa-solid fa-wand-magic-sparkles"></i> จัดทำบันทึกข้อความ${t.label}</button>`
+            : `<div class="sr-muted">รอรายงานหมายให้ครบ (${D.reported.length}/${c.nIss}) แล้วระบบจะจัดทำให้อัตโนมัติ</div><button class="sr-btn sm" data-p3-make="${t.type}" style="margin-top:6px">จัดทำตอนนี้</button>`;
+        return `<div class="sr-p3 ${t.type}"><h4><i class="fa-solid ${t.type === 'paid' ? 'fa-coins' : 'fa-hand-holding-dollar'}"></i> ${t.label}</h4>
+          <div class="sr-p3-sum"><b>${t.n}</b> เรื่อง · รวม <b>${L.money2(t.sum)}</b> บาท <span class="sr-muted">(${esc(L.bahtText(t.sum))})</span></div>${docs}</div>`;
+      }).join('')}</div>`;
+    }
+    return `<div class="sr-card sr-step sr-phase ${c.curPhase === 3 ? 'current' : ''}" id="flPhase3">${head}${inner}</div>`;
+  }
+  /** จัดทำบันทึกข้อความของรอบ (ค่าตั้งต้นจากผู้ลงนามและตั้งค่า) */
+  async function makeRoundMemo(type, D) {
+    const t = roundMemoNeed(D).find((x) => x.type === type); if (!t || !D.per) return null;
+    const { start, end } = D.per;
+    const off = defaultSigner('officer') || {}; const dir = defaultSigner('director') || {}; const pay = defaultPayer(type) || {};
+    const prof = profile(); const mi = meInfo();
+    const data = {
+      id: 0, report_type: type, round_label: `รอบ ${thDay(L.parseIso(start))} – ${thDay(L.parseIso(end))}`, doc_no: '', doc_date: L.todayIso(), receipt_date: '',
+      period_start: start, period_end: end,
+      reporter_name: mi.full || prof.name || myName(), reporter_position: mi.position || prof.position || '', reporter_address: settings().reporter_address || '',
+      officer_name: off.full_name || '', officer_position: off.position || '', director_name: dir.full_name || '', director_acting: dir.acting ? (dir.acting_title || 'รักษาราชการแทน') : '',
+      payer_name: pay.full_name || '', payer_position: pay.position || '', note: '',
+    };
+    if (type === 'paid') { data.item_count = t.n; data.total_amount = Math.round(t.sum * 100) / 100; data.amount_text = L.bahtText(data.total_amount); }
+    else { const items = t.list.map(freeMemoItemOf); data.items = items; data.amount_text = L.bahtText(L.evaluateFreeSummonItems(items).total_amount); }
+    const r = await api('sr_memo_save', data);
+    R.memos = (await api('sr_memo_list', {})).memos;
+    return r;
+  }
+  async function loadMemosFresh(maxAgeMs) {
+    if (R.memos && R.memosAt && Date.now() - R.memosAt < (maxAgeMs || 60000)) return;
+    try { R.memos = (await api('sr_memo_list', {})).memos; R.memosAt = Date.now(); } catch (_) { R.memos = R.memos || []; }
+  }
+
+  // ------------------------------------------------------------------
+  // v2.11.0: ระบุเลขใบเสร็จ (หมายเงิน) / เลขหนังสือนำส่ง (หมาย ต.) ล่วงหน้า ในขั้นที่ 1
+  // ------------------------------------------------------------------
+  function prefillVals(it) {
+    const r = it.report || {}; const sc = it.receipt_scan || {}; const ref = L.parseReceiptRef(it.receipt_ref || '') || {};
+    const type = r.rcpt_type || sc.type || ref.type || (L.isEfilingCase(it) ? 'efiling' : 'pink');
+    const raw = (v) => String(v || '').replace(/^D/, '').replace(/^ค\s*/, '');
+    return { type, book: raw(r.rcpt_book || sc.book || ref.book), no: raw(r.rcpt_no || sc.no || ref.no),
+      letter_no: r.letter_no || (it.prefill && it.prefill.letter_no) || '', letter_date: (it.prefill && it.prefill.letter_date) || r.letter_date || '' };
+  }
+  function prefillHtml(D) {
+    const list = D.issued.filter((it) => it.money_type === 'paid' || it.kind === 'T');
+    if (!list.length) return '';
+    const missing = list.filter((it) => { const v = prefillVals(it); return (it.money_type === 'paid' && (!v.book || !v.no)) || (it.kind === 'T' && !v.letter_no); });
+    const rows = list.map((it) => { const v = prefillVals(it); const paid = it.money_type === 'paid'; const T = it.kind === 'T';
+      return `<tr data-pf="${it.id}"><td>${esc(it.seq || '')}</td><td><b>${esc(caseNoOf(it))}</b>${T ? ' <span class="sr-chip">หมาย ต.</span>' : ''}</td><td>${esc(it.recipient)}</td>
+        <td>${paid ? `<select class="sr-select sm" data-pf-k="type"><option value="pink" ${v.type !== 'efiling' ? 'selected' : ''}>ชมพู</option><option value="efiling" ${v.type === 'efiling' ? 'selected' : ''}>e-Filing</option></select>` : '<span class="sr-muted">หมายฟรี</span>'}</td>
+        <td>${paid ? `<input class="sr-input sm" data-pf-k="book" value="${esc(v.book)}" placeholder="เล่มที่" style="width:90px"> / <input class="sr-input sm" data-pf-k="no" value="${esc(v.no)}" placeholder="เลขที่" style="width:90px">` : ''}</td>
+        <td>${T ? `<span class="sr-muted">ศย304.019/</span><input class="sr-input sm" data-pf-k="letter_no" value="${esc(v.letter_no)}" placeholder="เลขที่หนังสือ" style="width:110px"> <input type="date" class="sr-input sm" data-pf-k="letter_date" value="${esc(v.letter_date)}">` : ''}</td></tr>`; }).join('');
+    return `<details class="sr-gap sr-prefill" ${FL.open === 'prefill' || (missing.length && FL.open !== 'x') ? 'open' : ''}><summary><i class="fa-solid fa-receipt"></i> ระบุเลขใบเสร็จ (หมายเงิน) / เลขหนังสือนำส่ง (หมาย ต.) ไว้ก่อน — ${missing.length ? `<b style="color:#b45309">ยังไม่ครบ ${missing.length}</b> จาก ${list.length} รายการ` : `ครบ ${list.length} รายการ`}</summary>
+      <div class="sr-muted" style="margin:6px 0">กรอกไว้ตอนนี้ ระบบจะเติมในแบบรายงานหมายให้ตอนรายงาน (หรืออัปเดตรายงานที่บันทึกแล้ว) · นำเข้าใบเสร็จจาก PDF/ภาพ ได้ที่ปุ่มในขั้นที่ 2</div>
+      <div class="sr-scroll" style="max-height:340px"><table class="sr-table"><thead><tr><th>ที่</th><th>เลขคดี</th><th>ผู้รับ</th><th>ใบเสร็จ</th><th>เล่มที่ / เลขที่</th><th>หนังสือนำส่ง (หมาย ต.)</th></tr></thead><tbody>${rows}</tbody></table></div>
+      <div class="sr-toolbar" style="margin-top:8px"><span class="grow"></span><button class="sr-btn primary" data-fl-pf-save><i class="fa-solid fa-floppy-disk"></i> บันทึกข้อมูลที่ระบุไว้</button></div></details>`;
+  }
+  async function savePrefill(body) {
+    const rc = []; const pf = [];
+    $$('tr[data-pf]', body).forEach((tr) => {
+      const it = R.issued.find((x) => x.id === Number(tr.dataset.pf)); if (!it) return;
+      const v0 = prefillVals(it); const val = (k) => { const el = tr.querySelector(`[data-pf-k="${k}"]`); return el ? el.value.trim() : undefined; };
+      const book = val('book'); const no = val('no'); const type = val('type');
+      if (book !== undefined && book && no && (book !== v0.book || no !== v0.no || type !== v0.type)) rc.push({ id: it.id, type, book, no, src: 'ระบุล่วงหน้า' });
+      const ln = val('letter_no'); const ld = val('letter_date');
+      if (ln !== undefined && (ln !== v0.letter_no || (ld || '') !== (v0.letter_date || ''))) pf.push({ id: it.id, letter_no: ln, letter_date: ld });
+    });
+    if (!rc.length && !pf.length) return toast('info', 'ไม่มีข้อมูลที่เปลี่ยน');
+    try {
+      if (rc.length) await api('sr_issued_receipt', { items: rc });
+      if (pf.length) await api('sr_issued_prefill', { items: pf });
+      toast('success', `บันทึกแล้ว${rc.length ? ` · ใบเสร็จ ${rc.length}` : ''}${pf.length ? ` · หนังสือนำส่ง ${pf.length}` : ''} รายการ`);
+      FL.open = 'prefill';
+      await loadIssued().catch(() => {});
+      renderFlow(body);
+    } catch (e) { fail(e); }
+  }
+
   function stepHead(n, title, state, sub) {
     const ic = state === 'done' ? '<i class="fa-solid fa-check"></i>' : state === 'lock' ? '<i class="fa-solid fa-lock"></i>' : n;
     return `<div class="sr-step-head"><span class="sr-step-no ${state}">${ic}</span><div><div class="sr-step-title">${title}</div>${sub ? `<div class="sr-muted">${sub}</div>` : ''}</div></div>`;
@@ -1867,17 +2111,29 @@
     if (R.sub !== 'flow') return;
     // ถึงรอบเลื่อนผู้ส่ง (สัปดาห์ที่ 3) → ถามก่อนเลื่อน วันละครั้ง
     if (!FL.prompting && !FL.promptedOnce) { FL.promptedOnce = true; FL.prompting = true; try { await maybePromptShift(); } catch (_) {} finally { FL.prompting = false; } if (R.sub !== 'flow') return; }
+    await loadMemosFresh(60000);
+    if (R.sub !== 'flow') return;
     const D = flowData();
     const { zone, cur, win } = D;
     const blockNote = !cur ? '' : cur.roster
       ? `${cur.role === 'backup' ? 'คุณเป็นผู้ส่งสำรอง/แทนในโซนนี้' : 'คุณเป็นผู้ส่งประจำโซนนี้'} · รอบผู้ส่ง ${thDay(L.parseIso(D.roster.period_start))} – ${thDay(L.parseIso(D.roster.period_end))}`
       : `ใช้โซนนี้ตั้งแต่วันจันทร์ที่ ${thDay(cur.blockStart)} · เปลี่ยนเป็น <b>${esc(cur.nextZone.label)}</b> อัตโนมัติวันจันทร์ที่ ${thDay(cur.nextChange)}`;
     const s1done = Boolean(zone);
-    const s2state = !s1done ? 'lock' : D.uploads.length ? 'done' : 'todo';
-    const s3state = s2state !== 'done' ? 'lock' : (D.per && D.issued.length) ? 'done' : 'todo';
-    const s4state = s3state === 'lock' || !D.issued.length ? 'lock' : D.reported.length >= D.issued.length ? 'done' : 'todo';
-    const stepper = [['โซนและช่วงเวลา', s1done ? 'done' : 'todo'], ['ภาพส่งหมายในโซน', s2state], ['ตรวจกับบัญชีจ่ายหมาย', s3state], ['สร้างแบบรายงานหมาย', s4state]]
-      .map(([t, st], i) => `<div class="sr-stepper-item ${st}"><span>${st === 'done' ? '<i class="fa-solid fa-check"></i>' : i + 1}</span>${t}</div>`).join('<i class="fa-solid fa-chevron-right sr-stepper-sep"></i>');
+    // v2.11.0: 3 ขั้นตอนชัดเจน — ① รายการจ่ายหมาย + ภาพส่งหมาย ② รายงานหมาย ③ บันทึกข้อความ/ใบสำคัญ (ไม่ล็อกขั้นใด)
+    const nIss = D.issued.length;
+    const photoDone = nIss > 0 && D.noPhoto.length === 0;
+    const repDone = nIss > 0 && D.reported.length >= nIss;
+    const memoNeed = roundMemoNeed(D);
+    const memoDone = repDone && memoNeed.every((t) => t.memo);
+    const p1state = photoDone ? 'done' : 'todo';
+    const p2state = !nIss ? 'lock' : repDone ? 'done' : 'todo';
+    const p3state = !nIss ? 'lock' : memoDone ? 'done' : 'todo';
+    const curPhase = !photoDone ? 1 : !repDone ? 2 : 3;
+    const s2state = 'todo'; const s3state = 'todo'; const s4state = p2state; // (ชื่อเดิมที่ใช้ด้านล่าง)
+    const stepper = [['นำเข้ารายการจ่ายหมาย + ภาพส่งหมาย', p1state, photoDone ? `ภาพครบ ${nIss}/${nIss}` : nIss ? `ภาพ ${nIss - D.noPhoto.length}/${nIss}` : 'ยังไม่นำเข้า'],
+      ['รายงานหมาย', p2state, nIss ? `${D.reported.length}/${nIss}` : ''],
+      ['บันทึกข้อความ / ใบสำคัญ', p3state, memoNeed.length ? memoNeed.map((t) => `${t.label} ${t.memo ? '✓' : '—'}`).join(' · ') : '']]
+      .map(([t, st, sub], i) => `<a href="#flPhase${i + 1}" class="sr-stepper-item ${st} ${curPhase === i + 1 ? 'current' : ''}"><span>${st === 'done' ? '<i class="fa-solid fa-check"></i>' : i + 1}</span><div>${t}${sub ? `<small>${sub}</small>` : ''}</div></a>`).join('<i class="fa-solid fa-chevron-right sr-stepper-sep"></i>');
 
     // ① โซน + ช่วงเวลา (Pre-set ของศาล + ตารางผู้ส่งประจำโซน)
     const preset = D.preset;
@@ -1932,7 +2188,7 @@
           ${isAdmin() ? `<label class="sr-muted" style="margin-left:auto"><input type="checkbox" id="flAll" ${FL.all ? 'checked' : ''}> แสดงภาพของผู้ใช้ทุกคน</label>` : ''}
         </div>${prevHint}`;
     }
-    const s1 = `<div class="sr-card sr-step">${stepHead(1, 'โซนจ่ายหมายและช่วงเวลารายงาน', s1done ? 'done' : 'todo', 'โซนตามตารางโซน/ผู้ส่งของศาล (ผู้ส่งเลื่อนลง 1 โซนทุก 2 สัปดาห์ เมื่อยืนยัน) · ช่วงวันที่และโซนยืนยันจากบัญชีจ่ายหมาย (Excel) เป็นหลัก')}${s1body}</div>`;
+    const s1 = `<div class="sr-card sr-step sr-round-card"><div class="sr-step-head"><span class="sr-step-no done"><i class="fa-solid fa-calendar-week"></i></span><div><div class="sr-step-title">รอบรายงานหมาย</div><div class="sr-muted">รอบละ 2 สัปดาห์ตามบัญชีจ่ายหมาย (Excel) และจัดทำรายงานได้ถึงสัปดาห์ที่ 3 · โซนตามตารางโซน/ผู้ส่งของศาล</div></div></div>${s1body}</div>`;
 
     // ② ภาพส่งหมาย
     const upRows = D.uploads.map((p, i) => {
@@ -1942,18 +2198,14 @@
         <td>${!D.issued.length ? '<span class="sr-muted">รอตรวจกับบัญชี</span>' : m.length ? m.map((it) => `<span class="sr-chip ok">${esc(it.kind === 'T' ? it.t_no : it.black_no)}</span>`).join(' ') : '<span class="sr-chip warn">ไม่พบในบัญชีจ่ายหมาย</span>'}</td>
         <td class="ctr"><button class="sr-btn sm" data-fl-dl="${esc(p.id)}" title="ดาวน์โหลดภาพ"><i class="fa-solid fa-download"></i></button></td></tr>`;
     }).join('');
-    const s2 = `<div class="sr-card sr-step ${s2state === 'lock' ? 'locked' : ''}">${stepHead(2, 'ภาพส่งหมายในโซนนี้', s2state, 'ภาพที่ถ่ายจากแอปบนมือถือ และภาพที่อัปโหลดเองจากมือถือ แท็บเล็ต หรือ PC ภายในช่วงเวลารายงาน')}
-      ${s2state === 'lock' ? '' : D.uploads.length ? `<div class="sr-toolbar"><span class="sr-chip ok">${D.uploads.length} ภาพ</span><span class="grow"></span>
-          <button class="sr-btn" data-fl="refresh"><i class="fa-solid fa-rotate-right"></i> รีเฟรช</button>
-          <button class="sr-btn" data-fl="upload"><i class="fa-solid fa-cloud-arrow-up"></i> อัปโหลดภาพเพิ่ม</button>
-          <button class="sr-btn" data-fl="zip"><i class="fa-solid fa-file-zipper"></i> ดาวน์โหลดภาพทั้งหมด (.zip)</button></div>
-        <div class="sr-scroll" style="margin-top:10px;max-height:380px"><table class="sr-table"><thead><tr><th>#</th><th>ภาพ</th><th>เลขคดี</th><th>สถานที่ส่งหมาย</th><th>วันที่/เวลา</th><th>บัญชีจ่ายหมาย</th><th class="ctr"></th></tr></thead><tbody>${upRows}</tbody></table></div>`
-      : `<div class="sr-empty" style="padding:26px 10px"><i class="fa-regular fa-images" style="font-size:30px;color:#94a3b8"></i>
-          <div style="font-size:16px;font-weight:700;color:var(--c-primary);margin-top:8px">ยังไม่มีภาพส่งหมายใน${esc(zone.label)} ช่วง ${thDay(win.start)} – ${thDay(win.end)}</div>
-          <div class="sr-muted" style="margin:4px 0 14px">ภาพที่ถ่ายด้วยแอปบนมือถือจะขึ้นที่นี่อัตโนมัติ หรืออัปโหลดภาพเองได้จากหน้าบันทึกส่งหมาย</div>
-          <button class="sr-btn primary lg" data-fl="upload"><i class="fa-solid fa-cloud-arrow-up"></i> ไปหน้าอัปโหลดภาพส่งหมาย</button>
-          <button class="sr-btn lg" data-fl="refresh"><i class="fa-solid fa-rotate-right"></i> ตรวจสอบอีกครั้ง</button></div>`}
-    </div>`;
+    const s2 = `<details class="sr-gap sr-photos" ${FL.open === 'photos' ? 'open' : ''}><summary><i class="fa-regular fa-images"></i> ภาพส่งหมายในช่วงนี้ ${D.uploads.length} ภาพ <span class="sr-muted">(ถ่ายจากแอปบนมือถือ / แนบภาพ / อัปโหลดจากมือถือ แท็บเล็ต PC)</span></summary>
+      <div class="sr-toolbar" style="margin-top:8px"><span class="grow"></span>
+        <button class="sr-btn sm" data-fl="refresh"><i class="fa-solid fa-rotate-right"></i> รีเฟรช</button>
+        <button class="sr-btn sm" data-fl="upload"><i class="fa-solid fa-cloud-arrow-up"></i> อัปโหลดภาพ</button>
+        ${D.uploads.length ? '<button class="sr-btn sm" data-fl="zip"><i class="fa-solid fa-file-zipper"></i> ดาวน์โหลดภาพทั้งหมด (.zip)</button>' : ''}</div>
+      ${D.uploads.length ? `<div class="sr-scroll" style="margin-top:8px;max-height:380px"><table class="sr-table"><thead><tr><th>#</th><th>ภาพ</th><th>เลขคดี</th><th>สถานที่ส่งหมาย</th><th>วันที่/เวลา</th><th>บัญชีจ่ายหมาย</th><th class="ctr"></th></tr></thead><tbody>${upRows}</tbody></table></div>`
+        : `<div class="sr-empty" style="padding:14px 10px">ยังไม่มีภาพส่งหมายใน${esc(zone.label)} ช่วง ${thDay(win.start)} – ${thDay(win.end)} — ภาพที่ถ่ายด้วยแอปบนมือถือจะขึ้นที่นี่อัตโนมัติ</div>`}
+    </details>`;
 
     // ③ นำเข้าบัญชีจ่ายหมาย + ตรวจความครบถ้วน
     const chk = (label, n, cls, key) => `<div class="sr-flow-stat ${cls}" ${key ? `data-fl-show="${key}"` : ''}><b>${n}</b><span>${label}</span></div>`;
@@ -1961,15 +2213,17 @@
       ? `<tr><td><b>${esc(x.kind === 'T' ? x.t_no : x.black_no)}</b>${x.kind === 'T' ? ' <span class="sr-chip">หมาย ต.</span>' : ''}</td><td>${esc(x.summon_type)}</td><td>${esc(x.recipient)}</td><td>${esc(x.address_raw)} ต.${esc(x.subdistrict)} อ.${esc(x.district)}</td>
         <td class="ctr" style="white-space:nowrap"><button class="sr-btn sm sr-ico" data-fl-attach="${x.id}" title="แนบภาพส่งหมาย (บันทึกเข้าตารางประวัติ)" aria-label="แนบภาพส่งหมาย"><i class="fa-solid fa-camera"></i></button> <button class="sr-btn sm sr-ico" data-fl-nophoto="${x.id}" title="บันทึกโดยไม่มีภาพ (ผู้รับเซ็นรับหมายเอง)" aria-label="บันทึกโดยไม่มีภาพ"><i class="fa-solid fa-signature"></i></button></td></tr>`
       : `<tr><td><b>${esc(x.caseNo || '-')}</b></td><td colspan="2">${esc(x.loc)}</td><td>${esc(x.at)}</td></tr>`).join('');
-    const s3 = `<div class="sr-card sr-step ${s3state === 'lock' ? 'locked' : ''}">${stepHead(3, 'นำเข้าบัญชีจ่ายหมาย (Excel) เพื่อตรวจความถูกต้องครบถ้วน', s3state, 'ไฟล์ "บัญชีจ่ายหมาย พนักงานศาลนี้ส่ง" จากระบบงานศาล (เลือกบัญชีใบเสร็จมาพร้อมกันได้) — นำเข้าทุกครั้งก่อนรายงาน')}
-      ${`${s3state === 'lock' ? '<div class="sr-muted" style="margin-bottom:6px">นำเข้าบัญชีจ่ายหมายได้ทันที — การตรวจความครบถ้วนจะแสดงเมื่อมีภาพส่งหมายในโซนนี้</div>' : ''}<div class="sr-toolbar">
+    const s3 = `<div class="sr-card sr-step sr-phase ${curPhase === 1 ? 'current' : ''}" id="flPhase1">${stepHead(1, 'นำเข้ารายการจ่ายหมาย (Excel) และภาพส่งหมาย', p1state, 'นำเข้าไฟล์ "บัญชีจ่ายหมาย พนักงานศาลนี้ส่ง" ได้ทุกเมื่อ กี่ครั้งก็ได้ (ระบบตรวจรายการซ้ำให้) · ภาพที่ถ่ายจากแอปหรือแนบภาพจะจับคู่กับรายการให้อัตโนมัติ · ภาพครบแล้วไปขั้นที่ 2')}
+      ${`<div class="sr-toolbar">
           <button class="sr-btn primary" data-fl="import"><i class="fa-solid fa-file-excel"></i> ${D.recentBatch ? 'นำเข้าบัญชีจ่ายหมายอีกครั้ง' : 'นำเข้าบัญชีจ่ายหมาย (Excel)'}</button>
           <span class="sr-muted">${D.recentBatch ? `นำเข้าล่าสุด: ${esc(D.recentBatch.source_file || '-')} (${esc(new Date(D.recentBatch.created_at).toLocaleString('th-TH'))})` : 'ยังไม่ได้นำเข้าบัญชีจ่ายหมายในช่วงนี้'}</span></div>
-        ${D.issued.length ? `<div class="sr-flow-stats">${chk('หมายในบัญชี (โซนนี้)', D.issued.length, '')}${chk('มีภาพส่งหมายแล้ว', D.withPhoto.length, 'ok')}${D.noPhotoOk.length ? chk('ไม่ต้องมีภาพ (รายงานแล้ว)', D.noPhotoOk.length, 'ok') : ''}${chk('ยังไม่มีภาพ', D.noPhoto.length, D.noPhoto.length ? 'warn' : 'ok', 'nophoto')}${chk('ภาพที่ไม่พบในบัญชี', D.orphan.length, D.orphan.length ? 'bad' : 'ok', 'orphan')}</div>
+        ${D.issued.length ? `<div class="sr-flow-stats">${chk('หมายในบัญชีรอบนี้', D.issued.length, '')}${chk('มีภาพส่งหมายแล้ว', D.withPhoto.length, 'ok')}${D.noPhotoOk.length ? chk('ไม่ต้องมีภาพ (รายงานแล้ว)', D.noPhotoOk.length, 'ok') : ''}${chk('ยังไม่มีภาพ', D.noPhoto.length, D.noPhoto.length ? 'warn' : 'ok', 'nophoto')}${chk('ภาพที่ไม่พบในบัญชี', D.orphan.length, D.orphan.length ? 'bad' : 'ok', 'orphan')}</div>
           ${D.noPhoto.length ? `<details class="sr-gap" ${FL.open === 'nophoto' ? 'open' : ''}><summary>หมายในบัญชีที่ยังไม่มีภาพส่งหมาย (${D.noPhoto.length})</summary><div class="sr-scroll" style="max-height:260px"><table class="sr-table"><thead><tr><th>เลขคดี</th><th>หมาย</th><th>ผู้รับ</th><th>ที่อยู่</th><th class="ctr"></th></tr></thead><tbody>${gapRows(D.noPhoto, 'nophoto')}</tbody></table></div>
             <div class="sr-muted" style="margin-top:6px">ถ้าส่งแล้วแต่ยังไม่อัปโหลดภาพ <a href="#" data-fl="upload">ไปหน้าอัปโหลดภาพ</a> — ถ้าไม่มีภาพถ่าย (เช่น ผู้รับเซ็นรับหมายเอง) กด <b>บันทึกโดยไม่มีภาพ</b></div></details>` : ''}
           ${D.orphan.length ? `<details class="sr-gap bad" ${FL.open === 'orphan' ? 'open' : ''}><summary>ภาพที่ไม่พบในบัญชีจ่ายหมาย (${D.orphan.length}) — ตรวจเลขคดีที่บันทึกตอนถ่ายภาพ</summary><div class="sr-scroll" style="max-height:220px"><table class="sr-table"><thead><tr><th>เลขคดี (จากภาพ)</th><th colspan="2">สถานที่</th><th>วันที่</th></tr></thead><tbody>${gapRows(D.orphan, 'orphan')}</tbody></table></div></details>` : ''}`
         : (D.recentBatch ? `<div class="sr-note warn" style="margin-top:10px"><i class="fa-solid fa-triangle-exclamation"></i> บัญชีจ่ายหมายที่นำเข้าไม่มีหมายของ${esc(zone.label)} ในช่วงนี้ — ตรวจว่าเลือกไฟล์ถูกช่วงวันที่/ถูกโซน</div>` : '')}`}
+          ${s2}
+      ${prefillHtml(D)}
     </div>`;
 
     // ④ สร้างแบบรายงานหมาย
@@ -1980,27 +2234,26 @@
     const claimCell = (it) => {
       if (it.money_type === 'paid') return `หมายเงิน<div><b>${L.money2(it.price)}</b> บาท</div>`;
       const p = planOf(it); if (!p) return 'หมายฟรี';
-      const decided = Boolean(claimChoice(it).mode);
       const h = p.blockedBy ? R.issued.find((x) => x.id === p.blockedBy) : null;
       const stale = it.report_status === 'printed' && it.report && it.report.claim !== false && p.mode !== 'none' && Number(it.report.claim_amount || 0) !== p.amount;
       return `<div style="white-space:nowrap">หมายฟรี</div>
-        <select class="sr-select sr-claim-sel" data-fl-claim="${it.id}" ${h && p.mode === 'none' ? 'title="บ้านเดียวกันเบิกได้หมายเดียว"' : ''}>
-          <option value="" ${!decided ? 'selected' : ''} disabled>— เลือกการเบิก —</option>
-          <option value="none" ${decided && p.mode === 'none' ? 'selected' : ''}>ไม่เบิก</option>
-          <option value="full" ${p.mode === 'full' ? 'selected' : ''} ${h ? 'disabled' : ''}>${p.mode === 'full' && p.eff === 'half' ? 'เบิก (ปรับเป็นครึ่งตามกฎหมู่บ้าน)' : 'เบิกเต็ม'}</option>
-          <option value="half" ${p.mode === 'half' ? 'selected' : ''} ${h ? 'disabled' : ''}>เบิกครึ่งหนึ่ง</option></select>
+        <select class="sr-select sr-claim-sel" data-fl-claim="${it.id}" ${h ? 'disabled title="บ้านเลขที่เดียวกันเบิกได้หมายแรกเท่านั้น — ไม่เบิกอัตโนมัติ"' : 'title="ระบบเลือกตามเกณฑ์: เบิกเต็มจำนวน · หมู่บ้านเดียวกันปรับเป็นครึ่งหนึ่ง · บ้านเดียวกันเบิกได้หมายแรก"'}>
+          ${h ? '<option value="none" selected>ไม่เบิก (บ้านเดียวกัน)</option>' : `<option value="full" ${p.mode !== 'none' ? 'selected' : ''}>${p.eff === 'half' ? 'เบิกครึ่งหนึ่ง (หมู่บ้านเดียวกัน)' : 'เบิกเต็มจำนวน'}</option>
+          <option value="none" ${p.mode === 'none' ? 'selected' : ''}>ไม่เบิก</option>`}</select>
         ${p.mode !== 'none' ? `<div class="sr-muted"><b style="color:#166534">${L.money2(p.amount)}</b>${p.eff === 'half' ? ` <span class="sr-chip warn" title="อัตราเต็ม ${L.money2(p.base)}">ครึ่ง${p.villageCount >= 2 ? ` · หมู่บ้านเดียวกัน ${p.villageCount}` : ''}</span>` : ''}${!p.base ? ' <span class="sr-chip red">ไม่พบอัตรา</span>' : ''}</div>` : ''}
         ${h ? `<div class="sr-muted" style="color:#b45309">บ้านเดียวกับที่ ${esc(h.seq || '-')} (เบิกแล้ว)</div>` : ''}
         ${stale ? '<div class="sr-chip red">ยอดเบิกเปลี่ยน — พิมพ์ใหม่</div>' : ''}`;
     };
     const repRow = (it, hl) => {
       const ph = D.photoMap.get(it.id) || [];
-      const st = it.report_status === 'printed' ? '<span class="sr-chip ok">พิมพ์แล้ว</span>' : it.report_status === 'saved' ? '<span class="sr-chip ok">บันทึกแล้ว</span>' : '<span class="sr-chip">ยังไม่รายงาน</span>';
+      let st = it.report_status === 'printed' ? '<span class="sr-chip ok">พิมพ์แล้ว</span>' : it.report_status === 'saved' ? '<span class="sr-chip ok">บันทึกแล้ว</span>' : '<span class="sr-chip">ยังไม่รายงาน</span>';
+      const wmIso = it.report && it.report.serve_date && !it.report.serve_date_ok ? photoServeIso(it.report, it) : '';
+      if (wmIso && wmIso !== it.report.serve_date) st += `<div><span class="sr-chip warn" title="วันที่ส่งหมายในรายงาน ${esc(L.thaiDateShort(it.report.serve_date))} ไม่ตรงกับวันที่บนภาพ ${esc(L.thaiDateShort(wmIso))}">วันที่ส่งไม่ตรงภาพ</span></div>`;
       return `<tr><td>${esc(it.seq || '')}${FL.newIds.has(it.id) ? '<div><span class="sr-chip ok">ใหม่</span></div>' : ''}</td><td><b>${hl(it.kind === 'T' ? it.t_no : it.black_no)}</b>${it.kind === 'T' ? `<div class="sr-muted">หมาย ต.${it.black_no ? ' · ' + hl(it.black_no) : ''}</div>` : (it.red_no ? `<div class="sr-muted">แดง ${hl(it.red_no)}</div>` : '')}</td><td>${hl(it.summon_type)}</td><td>${hl(it.recipient)}</td>
         <td style="min-width:220px;max-width:340px">${locCell(it, ph)}</td>
         <td>${claimCell(it)}</td>
         <td class="sr-rc-cell">${rcptCell(it, hl)}</td>
-        <td><div style="display:flex;align-items:center;gap:6px;white-space:nowrap">${ph.length ? `<img class="sr-thumb" src="${esc(ph[0].thumb)}" data-view="${esc(ph[0].id)}" referrerpolicy="no-referrer" loading="lazy" alt="">${ph.length > 1 ? ` <span class="sr-muted">+${ph.length - 1}</span>` : ''} ` : (photoNotNeeded(it) ? '<span class="sr-chip ok" title="รายงานแล้วว่าไม่มีภาพประกอบ (เช่น รับหมายด้วยตนเอง / ส่งไม่ได้) — ไม่ต้องตรวจภาพ">ไม่ต้องมีภาพ</span> ' : '')}<button class="sr-btn sm sr-ico" data-fl-attach="${it.id}" title="${ph.length ? 'แนบภาพส่งหมายเพิ่ม' : 'แนบภาพส่งหมาย / บันทึกหมายเซ็นรับ'} (บันทึกเข้าตารางประวัติ)" aria-label="แนบรูป"><i class="fa-solid ${ph.length ? 'fa-camera-rotate' : 'fa-camera'}"></i></button></div></td>
+        <td><div style="display:flex;align-items:center;gap:6px;white-space:nowrap">${ph.length ? `<img class="sr-thumb" src="${esc(ph[0].thumb)}" data-view="${esc(ph[0].id)}" referrerpolicy="no-referrer" loading="lazy" alt="">${ph.length > 1 ? ` <span class="sr-muted">+${ph.length - 1}</span>` : ''} ` : (photoNotNeeded(it) ? '<span class="sr-chip ok" title="รายงานแล้วว่าไม่มีภาพประกอบ (เช่น รับหมายด้วยตนเอง / ส่งไม่ได้) — ไม่ต้องตรวจภาพ">ไม่ต้องมีภาพ</span> ' : '')}<button class="sr-btn sm sr-ico" data-fl-attach="${it.id}" title="${ph.length ? 'แนบภาพใหม่ (แทนภาพเดิม)' : 'แนบภาพส่งหมาย / บันทึกหมายเซ็นรับ'} (บันทึกเข้าตารางประวัติ)" aria-label="แนบรูป"><i class="fa-solid ${ph.length ? 'fa-camera-rotate' : 'fa-camera'}"></i></button></div></td>
         <td>${st}</td>
         <td class="ctr" style="white-space:nowrap">${it.report_status && it.report_status !== 'none'
           ? `<button class="sr-btn sm sr-ico" data-fl-rep="${it.id}" title="แก้ไขรายงานหมาย" aria-label="แก้ไขรายงานหมาย"><i class="fa-solid fa-pen-to-square"></i></button>`
@@ -2011,18 +2264,45 @@
     const pct = D.issued.length ? Math.round((D.reported.length / D.issued.length) * 100) : 0;
     D.issued.forEach((it) => { if (it.money_type === 'paid') return; const p = planOf(it); if (p && p.mode !== 'none') { claimTotal += p.amount; claimN += 1; } });
     FL.dtCtx = { D, repRow };
-    const s4 = `<div class="sr-card sr-step ${s4state === 'lock' ? 'locked' : ''}">${stepHead(4, 'สร้างแบบรายงานหมาย (Word)', s4state, '<i class="fa-solid fa-camera"></i> แนบภาพ (บันทึกเข้าตารางประวัติให้) · <i class="fa-solid fa-file-pen"></i> รายงานหมาย · <i class="fa-solid fa-pen-to-square"></i> แก้ไขรายงาน · <i class="fa-solid fa-file-word"></i> ดาวน์โหลด Word')}
-      ${s4state === 'lock' ? '<div class="sr-muted">นำเข้าบัญชีจ่ายหมายที่มีหมายของโซนนี้ก่อน</div>' : `<div class="sr-toolbar"><div class="sr-progress"><div style="width:${pct}%"></div></div><span><b>${D.reported.length}</b> / ${D.issued.length} รายการรายงานแล้ว</span><span class="sr-muted">· เบิกหมายฟรี <b>${claimN}</b> หมาย รวม <b>${L.money2(claimTotal)}</b> บาท</span><span class="grow"></span>
+    const s4 = `<div class="sr-card sr-step sr-phase ${curPhase === 2 ? 'current' : ''}" id="flPhase2">${stepHead(2, 'รายงานหมาย (แบบรายงาน Word)', p2state, '<i class="fa-solid fa-file-pen"></i> รายงานหมาย · <i class="fa-solid fa-pen-to-square"></i> แก้ไขรายงาน · <i class="fa-solid fa-file-word"></i> ดาวน์โหลด Word · วันที่ส่งหมายตั้งต้นตามวันที่บนลายน้ำของภาพ · หมายฟรีเลือกการเบิกตามเกณฑ์ให้อัตโนมัติ')}
+      ${s4state === 'lock' ? '<div class="sr-muted">นำเข้ารายการจ่ายหมาย (Excel) ในขั้นที่ 1 ก่อน</div>' : `${!photoDone ? `<div class="sr-note" style="margin-bottom:8px"><i class="fa-solid fa-circle-info"></i> ภาพส่งหมายยังไม่ครบ (${nIss - D.noPhoto.length}/${nIss}) — รายงานหมายที่มีภาพแล้วได้เลย</div>` : ''}<div class="sr-toolbar"><div class="sr-progress"><div style="width:${pct}%"></div></div><span><b>${D.reported.length}</b> / ${D.issued.length} รายการรายงานแล้ว</span><span class="sr-muted">· เบิกหมายฟรี <b>${claimN}</b> หมาย รวม <b>${L.money2(claimTotal)}</b> บาท</span><span class="grow"></span>
           <button class="sr-btn primary" data-fl="receipts" title="อัปโหลดไฟล์ PDF รวมใบเสร็จ หรือภาพใบเสร็จรายคดี — ระบบอ่านเล่มที่/เลขที่/เลขคดี/วันที่ แล้วบันทึกในรายงานหมายให้"><i class="fa-solid fa-receipt"></i> นำเข้าใบเสร็จ (PDF/ภาพ)</button>
-          <button class="sr-btn" data-fl="wordall" ${D.reported.length ? '' : 'disabled'}><i class="fa-solid fa-file-zipper"></i> ดาวน์โหลด Word ที่รายงานแล้ว (แยกไฟล์ / รวมไฟล์เดียว)</button>
-          <button class="sr-btn" data-fl="memo"><i class="fa-solid fa-file-invoice"></i> ทำบันทึกข้อความขออนุมัติเบิก</button></div>
+          <button class="sr-btn" data-fl="wordall" ${D.reported.length ? '' : 'disabled'}><i class="fa-solid fa-file-zipper"></i> ดาวน์โหลด Word ที่รายงานแล้ว (แยกไฟล์ / รวมไฟล์เดียว)</button></div>
         <div id="flDt" class="sr-dt">${dtShell()}</div>`}
     </div>`;
 
-    body.innerHTML = `<div class="sr-stepper">${stepper}</div>${s1}${s2}${s3}${s4}
+    const s5 = phase3Html(D, { repDone, nIss, curPhase, p3state, memoNeed });
+    body.innerHTML = `<div class="sr-stepper sr-stepper3">${stepper}</div>${s1}${s3}${s4}${s5}
       <div class="sr-muted" style="text-align:right;margin-top:4px"><a href="#" data-fl="legacy"><i class="fa-solid fa-route"></i> ดูรายการเส้นทางส่งหมายจากมือถือ (หน้าเดิม)</a></div>`;
     bindFlow(body, D);
+    // v2.11.0: ปุ่มขั้นที่ 1 (ระบุล่วงหน้า) / ขั้นที่ 3 (บันทึกข้อความ) — ก่อนตัวจัดการเดิม
+    const prevClick = body.onclick;
+    body.onclick = async (e) => {
+      if (e.target.closest('[data-fl-pf-save]')) return savePrefill(body);
+      const mk = e.target.closest('[data-p3-make]');
+      if (mk) {
+        mk.disabled = true;
+        try { await makeRoundMemo(mk.dataset.p3Make, D); toast('success', 'จัดทำบันทึกข้อความแล้ว'); } catch (er) { fail(er); }
+        return renderFlow(body);
+      }
+      const mb = e.target.closest('#flPhase3 [data-mword],#flPhase3 [data-mpdf],#flPhase3 [data-axlsx],#flPhase3 [data-apdf],#flPhase3 [data-rxlsx],#flPhase3 [data-rpdf],#flPhase3 [data-medit]');
+      if (mb) return memoAction(mb, () => renderFlow(body));
+      if (prevClick) return prevClick.call(body, e);
+    };
     dtRender(body);
+    // รายงานครบแล้ว → จัดทำบันทึกข้อความของรอบให้อัตโนมัติ (ครั้งเดียวต่อรอบ/ประเภท)
+    if (repDone && D.per && !(FL.all && isAdmin()) && D.per.end >= isoAdd(L.todayIso(), -35)) {
+      FL.autoMade = FL.autoMade || {};
+      const todo = memoNeed.filter((t) => !t.memo && !FL.autoMade[`${D.per.key}|${t.type}`]);
+      if (todo.length) {
+        todo.forEach((t) => { FL.autoMade[`${D.per.key}|${t.type}`] = 1; });
+        (async () => {
+          const done = [];
+          for (const t of todo) { try { await makeRoundMemo(t.type, D); done.push(t.label); } catch (er) { console.warn('auto memo', er); } }
+          if (done.length) { toast('success', `รายงานหมายครบแล้ว — จัดทำบันทึกข้อความ${done.join(' / ')}ให้แล้ว (ขั้นที่ 3)`); if (R.sub === 'flow') renderFlow(body); }
+        })();
+      }
+    }
   }
 
   // ------------------------------------------------------------------
@@ -2854,32 +3134,46 @@
 
   // ---------------- 2) บันทึกข้อความ / ใบสำคัญรับเงิน ----------------
   async function renderMemos(body) {
-    body.innerHTML = `<div class="sr-card"><div class="sr-toolbar">
-        <button class="sr-btn primary" data-new="free"><i class="fa-solid fa-plus"></i> สร้างรายงานหมายฟรี (ขออนุมัติเบิก + ใบสำคัญรับเงิน)</button>
-        <button class="sr-btn primary" data-new="paid"><i class="fa-solid fa-plus"></i> สร้างรายงานหมายเงิน</button>
+    // v2.11.0: แยกหมายเงิน / หมายฟรี เป็นคนละแท็บ — ประวัติแยกกันชัดเจน
+    const T = R.memoTab === 'paid' ? 'paid' : 'free';
+    const TL = { free: 'หมายฟรี', paid: 'หมายเงิน' };
+    body.innerHTML = `<div class="sr-card">
+      <div class="sr-memo-tabs" role="tablist">
+        <button type="button" role="tab" class="sr-memo-tab ${T === 'free' ? 'on' : ''}" data-mtab="free"><i class="fa-solid fa-hand-holding-dollar"></i> หมายฟรี <small>ขออนุมัติเบิก + ใบสำคัญรับเงิน</small><b id="srMemoN_free"></b></button>
+        <button type="button" role="tab" class="sr-memo-tab paid ${T === 'paid' ? 'on' : ''}" data-mtab="paid"><i class="fa-solid fa-coins"></i> หมายเงิน <small>บันทึกข้อความ + บัญชีเบิก (แบบ 25.)</small><b id="srMemoN_paid"></b></button>
+      </div>
+      <div class="sr-toolbar" style="margin-top:12px">
+        <button class="sr-btn primary" data-new="${T}"><i class="fa-solid fa-plus"></i> สร้างรายงาน${TL[T]}${T === 'free' ? ' (ขออนุมัติเบิก + ใบสำคัญรับเงิน)' : ''}</button>
         <span class="grow"></span><span class="sr-muted">คำสั่งศาลฉบับล่าสุด: ${esc(((R.boot.orders || [])[0] || {}).order_text || '-')}</span></div>
-      <div class="sr-scroll" style="margin-top:12px"><table class="sr-table"><thead><tr><th>ประเภท</th><th>รอบ</th><th>เลขที่ / วันที่</th><th class="num">จำนวนเรื่อง</th><th class="num">จำนวนเงิน</th><th>ผู้รายงาน</th><th class="ctr">เอกสาร</th><th class="ctr">จัดการ</th></tr></thead><tbody id="srMemoRows"><tr><td colspan="8"><div class="sr-empty"><i class="fa-solid fa-spinner fa-spin"></i></div></td></tr></tbody></table></div></div>`;
+      <div class="sr-scroll" style="margin-top:12px"><table class="sr-table"><thead><tr><th>รอบ</th><th>เลขที่ / วันที่</th><th class="num">จำนวนเรื่อง</th><th class="num">จำนวนเงิน</th><th>ผู้รายงาน</th><th class="ctr">เอกสาร</th><th class="ctr">จัดการ</th></tr></thead><tbody id="srMemoRows"><tr><td colspan="7"><div class="sr-empty"><i class="fa-solid fa-spinner fa-spin"></i></div></td></tr></tbody></table></div></div>`;
     body.querySelectorAll('[data-new]').forEach((b) => { b.onclick = () => openMemoForm(b.dataset.new, null); });
+    body.querySelectorAll('[data-mtab]').forEach((b) => { b.onclick = () => { R.memoTab = b.dataset.mtab; renderMemos(body); }; });
     try { R.memos = (await api('sr_memo_list', {})).memos; } catch (e) { return fail(e); }
+    ['free', 'paid'].forEach((k) => { const el = $('#srMemoN_' + k); if (el) el.textContent = R.memos.filter((m) => (m.report_type === 'paid' ? 'paid' : 'free') === k).length || ''; });
     const tb = $('#srMemoRows');
-    tb.innerHTML = R.memos.map((m) => `<tr>
-      <td><span class="sr-chip ${m.report_type === 'paid' ? 'paid' : ''}">${m.report_type === 'paid' ? 'หมายเงิน' : 'หมายฟรี'}</span></td>
+    const list = R.memos.filter((m) => (m.report_type === 'paid' ? 'paid' : 'free') === T);
+    tb.innerHTML = list.map((m) => `<tr>
       <td>${esc(m.round_label || '-')}${m.period_start ? `<div class="sr-muted">${esc(L.thaiDateShort(m.period_start))} – ${esc(L.thaiDateShort(m.period_end))}</div>` : ''}</td>
       <td>${esc(m.doc_no || '-')}<div class="sr-muted">${esc(L.thaiDateText(m.doc_date))}</div></td>
       <td class="num">${m.item_count}</td><td class="num">${L.money2(m.total_amount)}</td><td>${esc(m.reporter_name)}</td>
       <td class="ctr" style="white-space:nowrap"><button class="sr-btn sm" data-mword="${m.id}" title="บันทึกข้อความ Word"><i class="fa-solid fa-file-word"></i> Word</button>
         <button class="sr-btn sm" data-mpdf="${m.id}" title="บันทึกข้อความ PDF"><i class="fa-solid fa-file-pdf"></i> PDF</button>
         ${m.report_type === 'paid' ? `<button class="sr-btn sm" data-axlsx="${m.id}" title="แบบ 25. บัญชีขอเบิกจ่ายเงิน (Excel)"><i class="fa-solid fa-file-excel"></i> บัญชีเบิก</button><button class="sr-btn sm" data-apdf="${m.id}" title="แบบ 25. บัญชีขอเบิกจ่ายเงิน (PDF)"><i class="fa-solid fa-file-pdf"></i> บัญชีเบิก PDF</button>` : ''}
-        ${m.report_type === 'free' ? `<button class="sr-btn sm" data-rxlsx="${m.id}" title="ใบสำคัญรับเงิน Excel"><i class="fa-solid fa-file-excel"></i> ใบสำคัญ</button><button class="sr-btn sm" data-rpdf="${m.id}" title="ใบสำคัญรับเงิน PDF"><i class="fa-solid fa-file-pdf"></i> ใบสำคัญ PDF</button>` : ''}</td>
+        ${m.report_type !== 'paid' ? `<button class="sr-btn sm" data-rxlsx="${m.id}" title="ใบสำคัญรับเงิน Excel"><i class="fa-solid fa-file-excel"></i> ใบสำคัญ</button><button class="sr-btn sm" data-rpdf="${m.id}" title="ใบสำคัญรับเงิน PDF"><i class="fa-solid fa-file-pdf"></i> ใบสำคัญ PDF</button>` : ''}</td>
       <td class="ctr" style="white-space:nowrap"><button class="sr-btn sm" data-medit="${m.id}"><i class="fa-solid fa-pen"></i></button><button class="sr-btn sm danger" data-mdel="${m.id}"><i class="fa-solid fa-trash"></i></button></td></tr>`).join('')
-      || '<tr><td colspan="8"><div class="sr-empty">ยังไม่มีรายงาน — สร้างรายงานหมายฟรี/หมายเงินจากปุ่มด้านบน</div></td></tr>';
+      || `<tr><td colspan="7"><div class="sr-empty">ยังไม่มีรายงาน${TL[T]} — สร้างจากปุ่มด้านบน หรือจากขั้นที่ 3 ของหน้ารายงานหมาย</div></td></tr>`;
     tb.onclick = async (e) => {
       const b = e.target.closest('button'); if (!b) return;
+      await memoAction(b, () => renderSub());
+    };
+  }
+  /** ปุ่มเอกสารของบันทึกข้อความ (data-mword / mpdf / axlsx / apdf / rxlsx / rpdf / medit / mdel) */
+  async function memoAction(b, after) {
       const id = Number(b.dataset.mword || b.dataset.mpdf || b.dataset.rxlsx || b.dataset.rpdf || b.dataset.axlsx || b.dataset.apdf || b.dataset.medit || b.dataset.mdel);
       try {
         if (b.dataset.mdel) {
           const ok = await Swal.fire({ icon: 'warning', title: 'ลบรายงานนี้?', showCancelButton: true, confirmButtonText: 'ลบ', cancelButtonText: 'ยกเลิก', confirmButtonColor: '#b91c1c' });
-          if (ok.isConfirmed) { await api('sr_memo_delete', { id }); renderSub(); }
+          if (ok.isConfirmed) { await api('sr_memo_delete', { id }); R.memosAt = 0; (after || renderSub)(); }
           return;
         }
         const { memo, items } = await api('sr_memo_get', { id });
@@ -2893,7 +3187,6 @@
         else if (b.dataset.apdf) await accExpense(memo, 'pdf');
         else if (b.dataset.rpdf) await openPdf(E.receiptPrintHtml(memo, items, baseUrl()), `ใบสำคัญรับเงิน-หมายฟรี-${memo.round_label || id}`);
       } catch (er) { fail(er); }
-    };
   }
 
   const roleOf = (rec) => ((String(rec || '').match(/(จำเลย|โจทก์|ผู้ร้องสอด|ผู้ร้อง|ผู้คัดค้าน|ผู้เสียหาย|ผู้ประกัน|นายประกัน|บุคคลภายนอก)(ร่วม)?(ที่\s*\d+)?/) || [''])[0] || 'ผู้รับ').replace(/ที่\s+(\d)/, 'ที่ $1');
@@ -3060,10 +3353,41 @@
     const list = paidItemsFor(memo.period_start, memo.period_end);
     if (!list.length) return Swal.fire({ icon: 'info', title: 'ไม่พบหมายเงินในช่วงวันที่ของรายงานนี้', text: `${L.thaiDateText(memo.period_start) || '-'} ถึง ${L.thaiDateText(memo.period_end) || '-'}` });
     const rows = accRowsOf(list);
-    const meta = { court: 'ศาลจังหวัดอุดรธานี', period_start: memo.period_start, period_end: memo.period_end };
+    // v2.11.0: บังคับระบุ "วันที่จ่ายหมาย" ของบัญชีเบิก — ค่าตั้งต้นต้องก่อนวันที่ส่งหมายเสมอ
+    const pd = await askPayDate(list, memo);
+    if (!pd) return;
+    rows.forEach((x) => { x.entry_date = pd; });
+    const meta = { court: 'ศาลจังหวัดอุดรธานี', period_start: memo.period_start, period_end: memo.period_end, pay_date: pd };
     const name = `บัญชีขอเบิกจ่ายเงิน-หมายเงิน-${String(memo.round_label || memo.id).replace(/[\\/:*?"<>|]/g, '-')}`;
     if (kind === 'xlsx') { const { wb } = E.accExpenseWorkbook(meta, rows); downloadBlob(await wb.toBlob(), name + '.xlsx'); return; }
     await openPdf(E.accExpensePrintHtml(meta, rows, baseUrl()), name, { pageNumbers: true });
+  }
+
+  /** วันที่ส่งหมายเร็วที่สุดของรายการ (รายงาน → วันที่บนภาพ) */
+  function earliestServe(list) {
+    return list.map((it) => (it.report && it.report.serve_date) || photoServeIso(null, it)).filter(Boolean).sort()[0] || '';
+  }
+  const isoAdd = (iso, n) => { const d = L.parseIso(iso); d.setDate(d.getDate() + n); return L.dIso(d); };
+  /** ถามวันที่จ่ายหมาย (บัญชีเบิก) — ค่าตั้งต้น: วันแรกของรอบ หรือวันก่อนวันที่ส่งหมายเร็วที่สุด (ที่น้อยกว่า) */
+  async function askPayDate(list, memo) {
+    const first = earliestServe(list);
+    const start = (memo && memo.period_start) || list.map((it) => it.period_start).filter(Boolean).sort()[0] || '';
+    let def = start || (first ? isoAdd(first, -1) : L.todayIso());
+    if (first && def >= first) def = isoAdd(first, -1);
+    const r = await Swal.fire({
+      title: 'วันที่จ่ายหมาย (บัญชีเบิก)', icon: 'question',
+      html: `<div style="text-align:left">ระบุวันที่จ่ายหมายที่จะพิมพ์ในบัญชีขอเบิกจ่ายเงิน (แบบ 25.)
+        <input type="date" id="sr_paydate" class="swal2-input" style="width:auto;display:block;margin:10px 0" value="${esc(def)}" ${first ? `max="${esc(isoAdd(first, -1))}"` : ''}>
+        <div class="sr-muted">${first ? `วันที่ส่งหมายเร็วที่สุดในบัญชีนี้: <b>${esc(L.thaiDateText(first))}</b> — วันที่จ่ายหมายต้องก่อนวันนี้` : 'ยังไม่มีวันที่ส่งหมาย'}</div></div>`,
+      showCancelButton: true, confirmButtonText: 'สร้างบัญชีเบิก', cancelButtonText: 'ยกเลิก',
+      preConfirm: () => {
+        const v = document.getElementById('sr_paydate').value;
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) { Swal.showValidationMessage('กรุณาระบุวันที่จ่ายหมาย'); return false; }
+        if (first && v >= first) { Swal.showValidationMessage(`วันที่จ่ายหมายต้องก่อนวันที่ส่งหมาย (${L.thaiDateShort(first)})`); return false; }
+        return v;
+      },
+    });
+    return r.isConfirmed ? r.value : '';
   }
 
   /** ฟอร์มรายงานรอบ (บันทึกข้อความ) */
@@ -3159,7 +3483,7 @@
         };
         if (type === 'paid') { data.item_count = g('item_count').value; data.total_amount = g('total_amount').value; data.amount_text = L.bahtText(Number(data.total_amount) || 0); }
         else { data.items = items; data.amount_text = L.bahtText(L.evaluateFreeSummonItems(items).total_amount); }
-        try { const r = await api('sr_memo_save', data); close(); toast('success', r.message); R.sub = 'memos'; renderSub(); } catch (er) {
+        try { const r = await api('sr_memo_save', data); close(); toast('success', r.message); R.memosAt = 0; if (R.sub !== 'flow') { R.sub = 'memos'; R.memoTab = type === 'paid' ? 'paid' : 'free'; } renderSub(); } catch (er) {
           if (er.data && er.data.duplicate_indices) { dup = er.data.duplicate_indices; renderItems(); }
           fail(er);
         }
@@ -3668,5 +3992,5 @@
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => { init(); startLiveSync(); }); else { init(); startLiveSync(); }
   // ให้ทดสอบ/เรียกจากที่อื่นได้
-  window.SltsReportUI = { open: () => window.switchTab('report'), openSub: (sub) => { R.sub = sub; window.switchTab('report'); }, openFlow: () => { R.sub = 'flow'; window.switchTab('report'); }, openData: () => { if (R.sub === 'flow') R.sub = 'issued'; window.switchTab('report'); }, FL, openReportForm, refreshUploadsCard, openPdf, htmlToPdfBlob, accRowsOf, R, photosForIssued, paidItemsFor, importExcel: importExcelFlow };
+  window.SltsReportUI = { open: () => window.switchTab('report'), openSub: (sub) => { R.sub = sub; window.switchTab('report'); }, openFlow: () => { R.sub = 'flow'; window.switchTab('report'); }, openData: () => { if (R.sub === 'flow' || SUB_BTN[R.sub]) R.sub = 'issued'; window.switchTab('report'); }, FL, openReportForm, refreshUploadsCard, openPdf, htmlToPdfBlob, accRowsOf, R, photosForIssued, paidItemsFor, importExcel: importExcelFlow };
 })();

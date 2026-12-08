@@ -785,13 +785,49 @@ actions.upload_image = async (data, ctx) => {
       }
     }
   }
+  // v2.11.0: ถ่าย/แนบภาพซ้ำของหมายเดียวกัน → ภาพใหม่แทนภาพเดิม (ไม่เก็บภาพเก่า กันแบบรายงานหมายมีหลายภาพ)
+  let replaced = 0;
+  if (!target && row && (row.drive_file_id || row.no_photo_reason) && data.keepOld !== true) {
+    try { replaced = await replaceOlderPhotos(row); } catch (e) { console.warn('[upload] replace older photos failed', e.message); }
+  }
   return {
     status: 'success',
-    message: target ? 'แทนที่ข้อมูลเดิมเรียบร้อยแล้ว' : 'บันทึกรูปภาพและข้อมูลสำเร็จ',
+    message: target ? 'แทนที่ข้อมูลเดิมเรียบร้อยแล้ว' : replaced ? `บันทึกภาพใหม่แทนภาพเดิม ${replaced} ภาพแล้ว` : 'บันทึกรูปภาพและข้อมูลสำเร็จ',
     fileUrl: row.drive_url, fileId: row.drive_file_id, recordId: String(row.id),
-    caseNumber: row.case_number, isOverwrite: Boolean(data.overwrite),
+    caseNumber: row.case_number, isOverwrite: Boolean(data.overwrite), replaced,
   };
 };
+
+/**
+ * ภาพของหมายเดียวกันที่บันทึกก่อนหน้า → ลบ (soft delete + ทิ้งไฟล์ถ้าไม่มีรายการอื่นใช้)
+ * หมายเดียวกัน = ผูกกับรายการจ่ายหมายเดียวกัน (issued_id) หรือ (ไม่ได้ผูก) เลขคดี + ผู้รับ + ผู้บันทึกเดียวกัน ภายใน 21 วัน
+ */
+async function replaceOlderPhotos(row) {
+  let old = [];
+  if (Number(row.issued_id) > 0) {
+    ({ rows: old } = await db.query('SELECT id, drive_file_id FROM summons WHERE issued_id = $1 AND id <> $2 AND deleted_at IS NULL', [row.issued_id, row.id]));
+  }
+  // ภาพที่ยังไม่ได้ผูก: นับเฉพาะในรอบจ่ายหมายเดียวกัน (ไม่ลบภาพของหมายรอบก่อนที่คดี/ผู้รับซ้ำกัน)
+  let since = null;
+  if (Number(row.issued_id) > 0) {
+    try { const { rows: [ir] } = await db.query('SELECT period_start FROM sr_issued WHERE id = $1', [row.issued_id]); if (ir && ir.period_start) since = ir.period_start; } catch (_) { /* ไม่มีตาราง */ }
+  }
+  if (row.case_number && str(row.recipient).trim() && row.uploader) {
+    const { rows: more } = await db.query(`SELECT id, drive_file_id FROM summons
+      WHERE id <> $1 AND deleted_at IS NULL AND uploader = $2 AND COALESCE(issued_id, 0) = 0
+        AND regexp_replace(case_number, '\\s+', '', 'g') = regexp_replace($3, '\\s+', '', 'g')
+        AND regexp_replace(recipient, '\\s+', '', 'g') = regexp_replace($4, '\\s+', '', 'g')
+        AND recorded_at > GREATEST(COALESCE($5::timestamptz, NOW()) - INTERVAL '21 days', COALESCE(NULLIF($6::text, '')::date::timestamptz, '-infinity'::timestamptz))`, [row.id, row.uploader, row.case_number, row.recipient, row.recorded_at, since]);
+    const seen = new Set(old.map((o) => String(o.id)));
+    more.forEach((o) => { if (!seen.has(String(o.id))) old.push(o); });
+  }
+  for (const o of old) {
+    await db.query('UPDATE summons SET deleted_at = NOW(), updated_at = NOW() WHERE id = $1', [o.id]);
+    if (o.drive_file_id && o.drive_file_id !== row.drive_file_id) await trashIfUnused(o.drive_file_id, o.id).catch(() => false);
+  }
+  if (old.length) await logActivity(row.uploader, '', 'PHOTO_REPLACED', `ภาพใหม่แทนภาพเดิม ${row.case_number} (#${row.id}) ${old.length} ภาพ`, { id: row.id, replaced: old.map((o) => o.id) }).catch(() => {});
+  return old.length;
+}
 
 actions.edit_record = async (data, ctx) => {
   const me = requireUser(ctx);
