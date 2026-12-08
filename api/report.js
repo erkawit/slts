@@ -800,7 +800,7 @@ actions.sr_memo_save = async (d, u) => {
     items.forEach((it, i) => {
       const k = [it.district, it.subdistrict, it.moo, it.house_no].map((x) => norm(x)).join('|');
       if (!norm(it.house_no)) return;
-      if (seen.has(k)) dup.push(seen.get(k), i); else seen.set(k, i);
+      if (seen.has(k)) dup.push(i); else seen.set(k, i); // บ้านเดียวกัน: เก็บรายการแรก แจ้งเฉพาะรายการที่ซ้ำ
     });
     if (dup.length) throw Object.assign(new HttpError(422, 'พบรายการที่อยู่ซ้ำ (บ้านเลขที่ หมู่ ตำบล อำเภอ เดียวกัน) เบิกได้เพียงหมายเดียว กรุณาตรวจสอบแถวที่ขึ้นสีแดง'), { extra: { duplicate_indices: Array.from(new Set(dup)) } });
     count = items.length; total = Math.round(items.reduce((a, it) => a + num(it.claim_rate), 0) * 100) / 100;

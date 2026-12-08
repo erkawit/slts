@@ -2,6 +2,10 @@
 
 สร้างอัตโนมัติจาก `version.json` ด้วย `npm run version:bump`
 
+## [2.11.1] - 2026-12-08
+### แก้ไข
+- `evaluateFreeSummonItems`: บ้านเดียวกันเก็บรายการแรก, ครึ่งหนึ่งนับจำนวนรายการในหมู่ (ไม่ใช่จำนวนบ้านเลขที่) — ตรงกับ `freeClaimPlan`; `sr_memo_save` แจ้งเฉพาะรายการที่ซ้ำ
+
 ## [2.11.0] - 2026-12-08
 ### เพิ่ม
 - หน้ารายงานหมาย 3 ขั้นตอน (`roundMemoNeed`, `phase3Html`, `makeRoundMemo`, `prefillHtml`, `savePrefill`), `renderHistory` (ประวัติรายงานหมายตามรอบ), แท็บบันทึกข้อความหมายฟรี/หมายเงิน (`memoAction`), `askPayDate`

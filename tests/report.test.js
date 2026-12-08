@@ -101,6 +101,8 @@ test('หมายฟรีหลายรายการ: ซ้ำบ้าน
   assert.strictEqual(r.total_amount, 1600);
   const d = L.evaluateFreeSummonItems([{ house_no: '1', moo: '2', subdistrict: 'ก', district: 'ข', base_rate: 800 }, { house_no: '1', moo: '2', subdistrict: 'ก', district: 'ข', base_rate: 800 }]);
   assert.strictEqual(d.has_duplicates, true);
+  assert.deepStrictEqual(d.duplicate_indices, [1]);
+  assert.deepStrictEqual(d.items.map((x) => x.calc_rule), ['full', 'duplicate']);
 });
 
 // เติมแม่แบบ Word จริง (ต้องมี jszip — ข้ามถ้าไม่มีในเครื่อง)
@@ -250,5 +252,28 @@ test('v2.7.6: อัตรายกเว้นรายหมู่เขีย
   const v = L.evaluateFreeSummonItems([{ house_no: '5', moo: '3', subdistrict: 'ปะโค', district: 'กุดจับ', base_rate: 950 }, { house_no: '9', moo: 'ม.3', subdistrict: 'ต.ปะโค', district: 'อ.กุดจับ', base_rate: 950 }]);
   assert.deepEqual(v.items.map((x) => x.calc_rule), ['half', 'half']);
   const d = L.evaluateFreeSummonItems([{ house_no: '5', moo: '3', subdistrict: 'ปะโค', district: 'กุดจับ', base_rate: 950 }, { house_no: 'บ้านเลขที่ ๕', moo: 'หมู่ 3', subdistrict: 'ปะโค', district: 'กุดจับ', base_rate: 950 }]);
-  assert.deepEqual(d.items.map((x) => x.calc_rule), ['duplicate', 'duplicate']);
+  assert.deepEqual(d.items.map((x) => x.calc_rule), ['full', 'duplicate']);
+});
+
+test('เกณฑ์เบิกหมายฟรี v2.11.1: คนละหมู่เต็ม / หมู่เดียวกันครึ่ง / บ้านเดียวกันเบิกรายการเดียว (เต็มหรือครึ่งตามหมู่)', () => {
+  const base = { subdistrict: 'ก', district: 'ข', base_rate: 800 };
+  const ev = (rows) => L.evaluateFreeSummonItems(rows.map(([h, m]) => Object.assign({ house_no: h, moo: m }, base)));
+  // 1) คนละหมู่ → เต็มทั้งคู่
+  assert.deepStrictEqual(ev([['1', '1'], ['2', '2']]).items.map((x) => x.calc_rule), ['full', 'full']);
+  // 2) หมู่เดียวกันคนละบ้าน → ครึ่งทุกรายการ
+  assert.deepStrictEqual(ev([['1', '1'], ['2', '1']]).items.map((x) => x.calc_rule), ['half', 'half']);
+  // 3) บ้านเดียวกัน หมู่เดียวกัน ไม่มีบ้านอื่นในหมู่ → รายการแรกเต็ม ที่เหลือไม่เบิก
+  const a = ev([['5', '3'], ['5', '3'], ['5', '3']]);
+  assert.deepStrictEqual(a.items.map((x) => x.calc_rule), ['full', 'duplicate', 'duplicate']);
+  assert.strictEqual(a.total_amount, 800);
+  // 3) บ้านเดียวกัน + มีบ้านอื่นในหมู่เดียวกัน → รายการแรกของบ้านนั้นครึ่ง, บ้านอื่นครึ่ง, ที่ซ้ำไม่เบิก
+  const b = ev([['5', '3'], ['5', '3'], ['7', '3'], ['9', '4']]);
+  assert.deepStrictEqual(b.items.map((x) => x.calc_rule), ['half', 'duplicate', 'half', 'full']);
+  assert.strictEqual(b.total_amount, 1600);
+  // ตารางรายงานหมาย (freeClaimPlan) ให้ผลเดียวกัน
+  const items = [['5', '3'], ['5', '3'], ['7', '3'], ['9', '4']].map(([h, m], i) => ({ id: i + 1, seq: i + 1, house_no: h, moo: m, subdistrict: 'ก', district: 'ข', free_claim: { mode: 'full', at: '~auto' } }));
+  const plan = L.freeClaimPlan(items, () => 800);
+  assert.deepStrictEqual(items.map((x) => { const p = plan.get(x.id); return p.mode === 'none' ? 'none' : p.eff; }), ['half', 'none', 'half', 'full']);
+  const plan2 = L.freeClaimPlan(items.slice(0, 2), () => 800);
+  assert.deepStrictEqual([1, 2].map((id) => { const p = plan2.get(id); return p.mode === 'none' ? 'none' : p.eff; }), ['full', 'none']);
 });

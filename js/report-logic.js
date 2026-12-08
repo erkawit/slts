@@ -528,19 +528,28 @@
 
   /** การคิดเงินหมายฟรีหลายรายการ (พอร์ตจาก summon-report): ซ้ำบ้านเดียวกัน=ห้ามเบิก, หมู่เดียวกันคนละบ้าน=50% */
   function evaluateFreeSummonItems(items) {
-    // v2.7.6: ใช้การเทียบเดียวกับตารางรายงาน (freeClaimPlan) — หมู่ "3" = "ม.3" = "หมู่ที่ ๓", บ้าน "5" = "๕" = "บ้านเลขที่ 5"
-    const exact = new Map(); const mooMap = new Map();
+    /*
+     * v2.11.1 เกณฑ์การเบิกหมายฟรี (เหมือนตารางรายงานหมาย — freeClaimPlan):
+     * 1) คนละหมู่ → เบิกเต็มจำนวน
+     * 2) หมู่เดียวกัน (หมู่ + ตำบล + อำเภอ) มีตั้งแต่ 2 รายการขึ้นไป → เบิกครึ่งหนึ่งทุกรายการ
+     * 3) บ้านเลขที่ + หมู่เดียวกัน → เบิกได้รายการเดียว (รายการแรก) — เต็มหรือครึ่งตามข้อ 1–2 (นับบ้านนี้เป็น 1 รายการ)
+     * เทียบแบบเดียวกัน: หมู่ "3" = "ม.3" = "หมู่ที่ ๓", บ้าน "5" = "๕" = "บ้านเลขที่ 5"
+     */
+    const first = new Map(); const dup = new Set(); const mooCount = new Map(); const mooOf = [];
     items.forEach((it, idx) => {
       const d = districtKey(cleanDistrict(it.district || '')); const s = subKey(it.subdistrict || '');
       const moo = claimMoo(it.moo); const house = claimHouse(it.house_no);
       if (!d || !s) return;
-      if (house) { const k = `${d}|${s}|${moo}|${house}`; exact.set(k, (exact.get(k) || []).concat(idx)); }
-      if (moo && moo !== '-') { const k = `${d}|${s}|${moo}`; mooMap.set(k, (mooMap.get(k) || []).concat({ idx, house })); }
+      if (house) {
+        const k = `${d}|${s}|${moo}|${house}`;
+        if (first.has(k)) { dup.add(idx); return; } // บ้านเดียวกัน — เบิกได้รายการแรกเท่านั้น
+        first.set(k, idx);
+      }
+      if (moo) { const k = `${d}|${s}|${moo}`; mooOf[idx] = k; mooCount.set(k, (mooCount.get(k) || 0) + 1); }
     });
-    const dup = new Set(); exact.forEach((l) => { if (l.length > 1) l.forEach((i) => dup.add(i)); });
     const half = new Set();
-    mooMap.forEach((l) => { if (l.length > 1 && new Set(l.map((x) => x.house)).size > 1) l.forEach((x) => half.add(x.idx)); });
-    items.forEach((it, idx) => { if (it.claim_mode === 'half' || it.claim_eff === 'half') half.add(idx); }); // เลือกเบิกครึ่งไว้ที่หน้ารายงานหมาย
+    items.forEach((it, idx) => { if (!dup.has(idx) && mooOf[idx] && mooCount.get(mooOf[idx]) >= 2) half.add(idx); });
+    items.forEach((it, idx) => { if (!dup.has(idx) && (it.claim_mode === 'half' || it.claim_eff === 'half')) half.add(idx); }); // เลือกเบิกครึ่งไว้ที่หน้ารายงานหมาย
     let total = 0;
     const out = items.map((it, idx) => {
       const base = Math.round((Number(it.base_rate) || 0) * 100) / 100;
