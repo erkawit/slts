@@ -11,8 +11,8 @@
   const KEY = 'slts_sidebar_collapsed';
   const GROUPS = [
     { label: 'งานส่งหมาย', ids: ['tabBtnForm', 'tabBtnTable', 'tabBtnMap'] },
-    { label: 'งานรายงานผลหมาย', ids: ['tabBtnRouteBatch', 'tabBtnReport', 'tabBtnZones'], sub: true },
-    { label: 'ผู้ดูแลระบบ', ids: ['tabBtnUsers', 'tabBtnSrSettings', 'tabBtnRates'] },
+    { label: 'งานรายงานผลหมาย', ids: ['tabBtnRouteBatch', 'tabBtnReport', 'tabBtnZones', 'tabBtnRates'], sub: true },
+    { label: 'ผู้ดูแลระบบ', ids: ['tabBtnUsers', 'tabBtnSrSettings'] },
   ];
   // v2.11.0: โซนจ่ายหมาย (ทุกคน) / ผู้ลงนามและตั้งค่า + อัตราค่านำหมาย (ผู้ดูแลระบบ) แยกเป็นเมนูหลัก
   const REPORT_SUBS = [

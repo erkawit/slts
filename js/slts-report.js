@@ -578,9 +578,9 @@
     const cbtn = document.getElementById('compactTabBtnReport');
     if (btn) btn.classList.toggle('hidden', !show);
     if (cbtn) { cbtn.classList.toggle('hidden', !show); cbtn.classList.toggle('flex', show); }
-    // v2.11.0: โซนจ่ายหมาย = เมนูหลักของทุกคน · ผู้ลงนามและตั้งค่า / อัตราค่านำหมาย = ผู้ดูแลระบบเท่านั้น
+    // v2.11.6: โซนจ่ายหมาย / อัตราค่านำหมาย = ทุกคน (แก้ไข/นำเข้าอัตรา เฉพาะผู้ดูแลระบบ) · ผู้ลงนามและตั้งค่า = ผู้ดูแลระบบเท่านั้น
     const adm = show && isAdmin();
-    [['tabBtnZones', 'compactTabBtnZones', show], ['tabBtnSrSettings', 'compactTabBtnSrSettings', adm], ['tabBtnRates', 'compactTabBtnRates', adm]].forEach(([a, b, on]) => {
+    [['tabBtnZones', 'compactTabBtnZones', show], ['tabBtnSrSettings', 'compactTabBtnSrSettings', adm], ['tabBtnRates', 'compactTabBtnRates', show]].forEach(([a, b, on]) => {
       const x = document.getElementById(a); if (x) x.classList.toggle('hidden', !on);
       const y = document.getElementById(b); if (y) { y.classList.toggle('hidden', !on); y.classList.toggle('flex', on); }
     });
@@ -640,7 +640,7 @@
           <button class="sr-tab" data-sub="memos"><i class="fa-solid fa-file-invoice"></i> บันทึกข้อความ / ใบสำคัญรับเงิน</button>
           <button class="sr-tab" data-sub="zones"><i class="fa-solid fa-map-location-dot"></i> โซนจ่ายหมาย</button>
           <button class="sr-tab" data-sub="settings" data-admin="1"><i class="fa-solid fa-user-pen"></i> ผู้ลงนามและตั้งค่า</button>
-          <button class="sr-tab" data-sub="rates" data-admin="1"><i class="fa-solid fa-table"></i> อัตราค่านำหมาย</button>
+          <button class="sr-tab" data-sub="rates"><i class="fa-solid fa-table"></i> อัตราค่านำหมาย</button>
         </div>
         <div id="srBody"><div class="sr-empty"><i class="fa-solid fa-spinner fa-spin"></i> กำลังโหลดข้อมูล...</div></div>
       </div>`;
@@ -670,7 +670,7 @@
   }
   function renderSub() {
     // v2.11.0: ผู้ลงนามและตั้งค่า / อัตราค่านำหมาย เฉพาะผู้ดูแลระบบ
-    if ((R.sub === 'settings' || R.sub === 'rates') && !isAdmin()) R.sub = 'flow';
+    if (R.sub === 'settings' && !isAdmin()) R.sub = 'flow';
     $$('#srTabs .sr-tab').forEach((t) => { t.classList.toggle('active', t.dataset.sub === R.sub); if (t.dataset.admin) t.hidden = !isAdmin(); });
     const pane = document.getElementById('tabContentReport');
     if (pane) pane.classList.toggle('sr-flow-mode', R.sub === 'flow');
