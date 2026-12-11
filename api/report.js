@@ -138,7 +138,7 @@ const dedupeKey = (o) => [mainCase(o), norm(o.recipient).replace(/(จำเล�
 
 function issuedRow(r) {
   return {
-    id: Number(r.id), owner: r.owner, batch_id: r.batch_id ? Number(r.batch_id) : null, seq: r.seq, kind: r.kind,
+    id: Number(r.id), owner: r.owner, batch_id: r.batch_id ? Number(r.batch_id) : null, seq: r.seq, ord: r.ord == null ? null : Number(r.ord), kind: r.kind,
     t_no: r.t_no, black_no: r.black_no, red_no: r.red_no, plaintiff: r.plaintiff, defendant: r.defendant,
     summon_type: r.summon_type, recipient: r.recipient, address_raw: r.address_raw, house_no: r.house_no, moo: r.moo,
     soi: r.soi, road: r.road, subdistrict: r.subdistrict, district: r.district, price: Number(r.price), money_type: r.money_type,
@@ -516,7 +516,7 @@ actions.sr_issued_import = async (d, u) => {
       const cands = byBase.get(base) || [];
       const old = cands.find((r) => (!r.summon_type || !st || stypeKey(r.summon_type) === st) && overlaps(r));
       if (old) {
-        skipped.push({ id: Number(old.id), seq: it.seq, case_no: it.t_no || it.black_no, recipient: it.recipient, summon_type: it.summon_type,
+        skipped.push({ id: Number(old.id), _it: it, seq: it.seq, case_no: it.t_no || it.black_no, recipient: it.recipient, summon_type: it.summon_type,
           reason: 'มีอยู่แล้ว', period_start: old.period_start, period_end: old.period_end, same_round: old.period_start === ps && old.period_end === pe });
         if (it.receipt_ref) fresh.push({ fill: old.id, it });
         return;
@@ -535,12 +535,19 @@ actions.sr_issued_import = async (d, u) => {
     }
     const cols = ISSUED_FIELDS;
     const insertedIds = []; const inserted = [];
+    // v2.11.2: ลำดับ = ลำดับในไฟล์ที่นำเข้าล่าสุด (รายการที่มีอยู่แล้วในไฟล์นี้ก็เรียงตามไฟล์นี้)
+    const ordBase = (Date.now() - 1577836800000) * 10000; // ไม่เกิน 2^53
+    const ordOf = (it, i) => ordBase + Math.min(9999, Math.max(0, Number(it.seq) || i + 1));
+    const idxOf = new Map(items.map((it, i) => [it, i]));
+    for (const x of skipped) if (x.id && x.reason === 'มีอยู่แล้ว' && x._it) {
+      await c.query('UPDATE sr_issued SET ord = $1, seq = $2 WHERE id = $3', [ordOf(x._it, idxOf.get(x._it) || 0), Number(x._it.seq) || 0, x.id]);
+    }
     for (const x of toInsert) {
       const vals = cols.map((f) => x.it[f]);
       const { rows: [r] } = await c.query(`
-        INSERT INTO sr_issued (owner, batch_id, dedupe_key, period_start, period_end, ${cols.join(', ')})
-        VALUES ($1,$2,$3,$4,$5, ${cols.map((_, i) => '$' + (i + 6)).join(', ')})
-        ON CONFLICT (owner, dedupe_key) DO NOTHING RETURNING id`, [owner, b.id, x.k, ps, pe, ...vals]);
+        INSERT INTO sr_issued (owner, batch_id, dedupe_key, period_start, period_end, ord, ${cols.join(', ')})
+        VALUES ($1,$2,$3,$4,$5,$6, ${cols.map((_, i) => '$' + (i + 7)).join(', ')})
+        ON CONFLICT (owner, dedupe_key) DO NOTHING RETURNING id`, [owner, b.id, x.k, ps, pe, ordOf(x.it, idxOf.get(x.it) || 0), ...vals]);
       if (r) { insertedIds.push(Number(r.id)); inserted.push({ id: Number(r.id), seq: x.it.seq, case_no: x.it.t_no || x.it.black_no, recipient: x.it.recipient, summon_type: x.it.summon_type, again: !!x.again }); }
     }
     let filled = 0;
@@ -549,7 +556,7 @@ actions.sr_issued_import = async (d, u) => {
         WHERE id = $3 AND coalesce(receipt_ref, '') = ''`, [x.it.receipt_ref, x.it.entry_date || '', x.fill]);
       filled += rowCount;
     }
-    return { batch_id: b ? Number(b.id) : null, inserted: insertedIds.length, skipped: skipped.length, filled, insertedList: inserted, skippedList: skipped.slice(0, 500) };
+    return { batch_id: b ? Number(b.id) : null, inserted: insertedIds.length, skipped: skipped.length, filled, insertedList: inserted, skippedList: skipped.slice(0, 500).map(({ _it, ...x }) => x) };
   });
   return { status: 'success', ...out, updated: 0, period: { start: ps, end: pe },
     message: `บัญชีจ่ายหมาย ${items.length} รายการ — เพิ่มใหม่ ${out.inserted} · มีอยู่แล้ว ${out.skipped} (ไม่นำเข้าซ้ำ)${out.filled ? ` · เติมเลขใบเสร็จ ${out.filled}` : ''}` };
@@ -592,7 +599,7 @@ actions.sr_issued_list = async (d, u) => {
   if (d.to) { params.push(s(d.to, 10)); where.push(`(period_start = '' OR period_start <= $${params.length})`); }
   if (d.status && ['none', 'saved', 'printed'].includes(d.status)) { params.push(d.status); where.push(`report_status = $${params.length}`); }
   const { rows } = await db.query(`SELECT * FROM sr_issued ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
-    ORDER BY period_end DESC, batch_id DESC NULLS LAST, seq ASC, id ASC LIMIT 3000`, params);
+    ORDER BY period_end DESC, ord ASC NULLS LAST, seq ASC, id ASC LIMIT 3000`, params);
   const { rows: batches } = await db.query(`SELECT id, owner, source_file, period_start, period_end, item_count, created_at FROM sr_batches
     ${owner ? 'WHERE owner = $1' : ''} ORDER BY id DESC LIMIT 50`, owner ? [owner] : []);
   return { status: 'success', items: rows.map(issuedRow), batches };
@@ -625,6 +632,13 @@ actions.sr_issued_upsert = async (d, u) => {
     if (old.owner !== u.username && !isAdmin(u)) throw new HttpError(403, 'ไม่มีสิทธิ์แก้ไขรายการนี้');
     const sets = ISSUED_FIELDS.map((f, i) => `${f} = $${i + 1}`).join(', ');
     await db.query(`UPDATE sr_issued SET ${sets}, updated_at = NOW() WHERE id = $${ISSUED_FIELDS.length + 1}`, [...ISSUED_FIELDS.map((f) => it[f]), id]);
+    // v2.11.2: แก้เลขคดีแล้ว → แบบรายงานที่บันทึกไว้ใช้เลขใหม่ด้วย (คีย์กันซ้ำคงเดิม — นำเข้าไฟล์เดิมซ้ำไม่สร้างรายการเลขผิดกลับมา)
+    const rc = d.report_case && typeof d.report_case === 'object' ? d.report_case : null;
+    if (rc) {
+      const patch = { black_no: it.black_no, red_no: it.red_no, t_no: it.t_no };
+      if (rc.case_kind) patch.case_kind = s(rc.case_kind, 20);
+      await db.query(`UPDATE sr_issued SET report = report || $1::jsonb WHERE id = $2 AND report IS NOT NULL AND jsonb_typeof(report) = 'object'`, [JSON.stringify(patch), id]);
+    }
     return { status: 'success', id, message: 'แก้ไขข้อมูลหมายเรียบร้อยแล้ว' };
   }
   const owner = ownerFor(u, d.owner);

@@ -710,7 +710,7 @@
         <div class="sr-scroll" style="margin-top:12px"><table class="sr-table sr-hs"><thead><tr><th>รอบการรายงานหมาย</th><th class="num">หมาย</th><th>รายงานแล้ว</th><th class="num">หมายเงิน</th><th class="num">หมายฟรี</th><th>บันทึกข้อความ</th><th></th></tr></thead>
         <tbody>${rows || '<tr><td colspan="7"><div class="sr-empty">ยังไม่มีรอบการรายงานหมาย — นำเข้าบัญชีจ่ายหมาย (Excel) ในหน้ารายงานหมาย</div></td></tr>'}</tbody></table></div></div>`;
     } else {
-      const items = sel.items.slice().sort((a, b) => (Number(a.batch_id) || 0) - (Number(b.batch_id) || 0) || (a.seq || 0) - (b.seq || 0));
+      const items = sel.items.slice().sort(issuedOrder);
       const st = statOf(sel);
       const rc = (it) => { const r = it.report || {}; return it.money_type === 'paid' ? (r.rcpt_book || r.rcpt_no ? `${esc(r.rcpt_book || '')}/${esc(r.rcpt_no || '')}` : '<span class="sr-chip warn">ยังไม่มี</span>') : ''; };
       const tr = items.map((it, i) => { const r = it.report || {}; const rep = it.report_status && it.report_status !== 'none';
@@ -718,7 +718,7 @@
           <td>${esc(issuedAddr(it))}</td><td>${rep ? esc(L.resultText(r.result_code) || '') : '<span class="sr-chip">ยังไม่รายงาน</span>'}</td>
           <td style="white-space:nowrap">${esc(r.serve_date ? L.thaiDateShort(r.serve_date) : '')}</td>
           <td>${it.money_type === 'paid' ? `หมายเงิน ${L.money2(r.amount || it.price)}<div class="sr-muted">${rc(it)}</div>` : 'หมายฟรี'}</td>
-          <td class="ctr" style="white-space:nowrap"><button class="sr-btn sm sr-ico" data-hs-rep="${it.id}" title="${rep ? 'แก้ไขรายงาน' : 'รายงานหมาย'}"><i class="fa-solid ${rep ? 'fa-pen-to-square' : 'fa-file-pen'}"></i></button>${rep ? ` <button class="sr-btn sm sr-ico" data-hs-word="${it.id}" title="ดาวน์โหลด Word"><i class="fa-solid fa-file-word"></i></button>` : ''}</td></tr>`; }).join('');
+          <td class="ctr" style="white-space:nowrap"><button class="sr-btn sm sr-ico" data-hs-iedit="${it.id}" title="แก้ไขข้อมูลหมาย (เลขคดี / ผู้รับ / ที่อยู่)"><i class="fa-solid fa-pencil"></i></button> <button class="sr-btn sm sr-ico" data-hs-rep="${it.id}" title="${rep ? 'แก้ไขรายงาน' : 'รายงานหมาย'}"><i class="fa-solid ${rep ? 'fa-pen-to-square' : 'fa-file-pen'}"></i></button>${rep ? ` <button class="sr-btn sm sr-ico" data-hs-word="${it.id}" title="ดาวน์โหลด Word"><i class="fa-solid fa-file-word"></i></button>` : ''}</td></tr>`; }).join('');
       body.innerHTML = `<div class="sr-card">${head}
         <div class="sr-toolbar" style="margin-top:12px"><button class="sr-btn sm" data-hs="back"><i class="fa-solid fa-chevron-left"></i> รอบทั้งหมด</button>
           <b>รอบ ${esc(L.thaiDateText(sel.start))} – ${esc(L.thaiDateText(sel.end))}</b><span class="sr-muted">· ${st.n} หมาย · รายงานแล้ว ${st.rep} · หมายเงิน ${st.paid} (${L.money2(st.paidSum)} บาท) · หมายฟรี ${st.free}</span><span class="grow"></span>
@@ -729,7 +729,8 @@
     const all = $('#hsAll', body); if (all) all.onchange = async () => { FL.all = all.checked; await loadIssued().catch(() => {}); renderHistory(body); };
     body.onclick = async (e) => {
       const row = e.target.closest('[data-hs-key]'); if (row) { R.histKey = row.dataset.hsKey; return renderHistory(body); }
-      const a = e.target.closest('[data-hs],[data-hs-rep],[data-hs-word]'); if (!a) return;
+      const a = e.target.closest('[data-hs],[data-hs-rep],[data-hs-word],[data-hs-iedit]'); if (!a) return;
+      if (a.dataset.hsIedit) { const it = R.issued.find((x) => x.id === Number(a.dataset.hsIedit)); return it ? openIssuedEditor(it) : null; }
       if (a.dataset.hsRep) return openReportForm(Number(a.dataset.hsRep));
       if (a.dataset.hsWord) return quickWord(Number(a.dataset.hsWord));
       const k = a.dataset.hs;
@@ -1042,7 +1043,7 @@
       await loadIssued();
       R.f.batch = '';
       // แสดงรายการของรอบที่นำเข้า (ทั้งรายการเดิมและรายการใหม่) — ไม่ปนกับรอบอื่น
-      if (lastPeriod) { FL.periodKey = lastPeriod; FL.viewZone = ''; FL.dt = Object.assign(FL.dt || {}, { page: 0, q: '' }); }
+      if (lastPeriod) { FL.periodKey = lastPeriod; FL.viewZone = ''; FL.dt = Object.assign(FL.dt || {}, { page: 0, q: '', sort: 'seq', dir: 1 }); }
       done();
       renderSub(); refreshStats();
       const IR = window.SLTS && SLTS.issuedRoute; if (IR && IR.invalidate) IR.invalidate();
@@ -1063,7 +1064,8 @@
     it = it || { kind: 'LOCAL', money_type: 'free' };
     const f = (k, label, w) => `<div class="sr-field ${w || ''}"><label>${label}</label><input class="sr-input" id="ie_${k}" value="${esc(it[k] == null ? '' : it[k])}"></div>`;
     const r = await Swal.fire({
-      title: it.id ? 'แก้ไขข้อมูลหมาย' : 'เพิ่มหมาย (ไม่มีในบัญชีจ่ายหมาย)', width: 900, showCancelButton: true, confirmButtonText: 'บันทึก', cancelButtonText: 'ยกเลิก',
+      title: it.id ? 'แก้ไขข้อมูลหมาย' : 'เพิ่มหมาย (ไม่มีในบัญชีจ่ายหมาย)', width: 900,
+      footer: it.id ? '<span class="sr-muted">แก้เลขคดี/ข้อมูลที่นำเข้าจาก Excel ผิด — แบบรายงานที่บันทึกแล้วจะใช้เลขคดีใหม่ด้วย · นำเข้าไฟล์เดิมซ้ำจะไม่สร้างรายการเลขผิดกลับมา</span>' : undefined, showCancelButton: true, confirmButtonText: 'บันทึก', cancelButtonText: 'ยกเลิก',
       html: `<div class="sr-grid sr-g3" style="text-align:left">
         <div class="sr-field"><label>ประเภทหมาย</label><select class="sr-select" id="ie_kind"><option value="LOCAL" ${it.kind !== 'T' ? 'selected' : ''}>หมายศาล</option><option value="T" ${it.kind === 'T' ? 'selected' : ''}>หมายต่างจังหวัด (ต.)</option></select></div>
         <div class="sr-field"><label>หมายนำ/หมายศาล</label><select class="sr-select" id="ie_money_type"><option value="paid" ${it.money_type === 'paid' ? 'selected' : ''}>หมายนำ (หมายเงิน)</option><option value="free" ${it.money_type !== 'paid' ? 'selected' : ''}>หมายศาล (หมายฟรี)</option></select></div>
@@ -1083,7 +1085,11 @@
       },
     });
     if (!r.isConfirmed) return;
-    try { const out = await api('sr_issued_upsert', { id: it.id || 0, item: r.value }); await loadIssued(); renderSub(); toast('success', out.message); } catch (e) { fail(e); }
+    const v = r.value;
+    const caseChanged = it.id && it.report && ['black_no', 'red_no', 't_no'].some((k) => String(it[k] || '') !== String(v[k] || ''));
+    const payload = { id: it.id || 0, item: v };
+    if (caseChanged) payload.report_case = { case_kind: L.caseKindOf(v.black_no) };
+    try { const out = await api('sr_issued_upsert', payload); await loadIssued(); renderSub(); toast('success', out.message + (caseChanged ? ' · อัปเดตเลขคดีในแบบรายงานแล้ว' : '')); } catch (e) { fail(e); }
   }
 
   // ---------------- แบบฟอร์มรายงานผลหมาย (ภาพที่ 1–2) ----------------
@@ -1875,6 +1881,16 @@
   const thDayLong = (d) => `${WD[d.getDay()]}ที่ ${d.getDate()} ${L.THAI_MONTHS[d.getMonth() + 1]} ${d.getFullYear() + 543}`;
 
   /**
+   * v2.11.2: ลำดับรายการ = ลำดับในไฟล์ Excel ที่นำเข้า (ไฟล์ล่าสุดของรอบ) — ใช้ทุกตาราง ไม่เรียงใหม่เอง
+   * (เดิมบางตารางเรียงแค่ "ที่" ในไฟล์ ทำให้รายการจากหลายไฟล์สลับกัน)
+   */
+  function ordOf(it) {
+    if (it.ord != null && it.ord !== '') return Number(it.ord);
+    return 8e15 + (Number(it.batch_id) || 0) * 10000 + (Number(it.seq) || 0); // รายการที่เพิ่มเอง/ยังไม่มีลำดับ → ท้ายสุด
+  }
+  function issuedOrder(a, b) { return ordOf(a) - ordOf(b) || (Number(a.seq) || 0) - (Number(b.seq) || 0) || a.id - b.id; }
+
+  /**
    * รอบจ่ายหมายตามบัญชีจ่ายหมาย (Excel) = ช่วงวันที่ในหัวรายงาน → [{ key, start, end, items, parts }] ล่าสุดก่อน
    * v2.10.18: ไฟล์ของรอบเดียวกันที่ส่งออกต่างวัน (เช่น 30 พ.ย.–1 ธ.ค. และ 30 พ.ย.–2 ธ.ค.) ช่วงวันที่ซ้อนกัน → รวมเป็นรอบเดียว
    * (เดิมแยกเป็นคนละรอบ ทำให้หน้ารายงานหมายแสดงเฉพาะรายการของไฟล์ล่าสุด)
@@ -1969,7 +1985,7 @@
       .sort((a, b) => a.time - b.time);
     const overlap = (it) => (!it.period_end || it.period_end >= win.startIso) && (!it.period_start || it.period_start <= win.endIso);
     const issued = !zone ? [] : (per && !FL.viewZone ? per.items : (per ? per.items : R.issued.filter(overlap)).filter((it) => inScope(L.zoneFor(groups, zoneInfoOf(it)))))
-      .sort((a, b) => (a.seq || 0) - (b.seq || 0));
+      .slice().sort(issuedOrder);
     const recentBatch = per ? (R.batches || []).find((b) => b.period_start === per.start && b.period_end === per.end) || (R.batches || [])[0] : (R.batches || []).find((b) => new Date(b.created_at).getTime() >= cal.from);
     // จับคู่ภาพ ↔ บัญชีจ่ายหมาย
     const photoMap = new Map();
@@ -2259,7 +2275,8 @@
           ? `<button class="sr-btn sm sr-ico" data-fl-rep="${it.id}" title="แก้ไขรายงานหมาย" aria-label="แก้ไขรายงานหมาย"><i class="fa-solid fa-pen-to-square"></i></button>`
           : `<button class="sr-btn sm primary sr-ico" data-fl-rep="${it.id}" title="รายงานหมาย (กรอกผลการส่ง)" aria-label="รายงานหมาย"><i class="fa-solid fa-file-pen"></i></button>`}
           ${it.money_type === 'paid' ? `<button class="sr-btn sm sr-ico" data-fl-rcpt="${it.id}" title="อัปโหลดรูปใบเสร็จของคดีนี้ (อ่านเลขใบเสร็จ + วันที่จ่ายหมาย)" aria-label="อัปโหลดรูปใบเสร็จ"><i class="fa-solid fa-receipt"></i></button>` : ''}
-          ${it.report ? `<button class="sr-btn sm sr-ico" data-fl-word="${it.id}" title="ดาวน์โหลด Word" aria-label="ดาวน์โหลด Word"><i class="fa-solid fa-file-word"></i></button>` : ''}</td></tr>`;
+          ${it.report ? `<button class="sr-btn sm sr-ico" data-fl-word="${it.id}" title="ดาวน์โหลด Word" aria-label="ดาวน์โหลด Word"><i class="fa-solid fa-file-word"></i></button>` : ''}
+          <button class="sr-btn sm sr-ico" data-fl-iedit="${it.id}" title="แก้ไขข้อมูลหมาย (เลขคดี / ผู้รับ / ที่อยู่ ที่นำเข้าจาก Excel)" aria-label="แก้ไขข้อมูลหมาย"><i class="fa-solid fa-pencil"></i></button></td></tr>`;
     };
     const pct = D.issued.length ? Math.round((D.reported.length / D.issued.length) * 100) : 0;
     D.issued.forEach((it) => { if (it.money_type === 'paid') return; const p = planOf(it); if (p && p.mode !== 'none') { claimTotal += p.amount; claimN += 1; } });
@@ -2279,6 +2296,8 @@
     const prevClick = body.onclick;
     body.onclick = async (e) => {
       if (e.target.closest('[data-fl-pf-save]')) return savePrefill(body);
+      const ie = e.target.closest('[data-fl-iedit]');
+      if (ie) { const it = R.issued.find((x) => x.id === Number(ie.dataset.flIedit)); return it ? openIssuedEditor(it) : null; }
       const mk = e.target.closest('[data-p3-make]');
       if (mk) {
         mk.disabled = true;
@@ -2350,7 +2369,7 @@
       default: return true;
     }
   }
-  const dtOrder = (a, b) => String(a.period_start || '').localeCompare(String(b.period_start || '')) || (Number(a.batch_id) || 0) - (Number(b.batch_id) || 0) || (Number(a.seq) || 0) - (Number(b.seq) || 0) || a.id - b.id;
+  const dtOrder = (a, b) => issuedOrder(a, b);
   /** ใบเสร็จของหมาย: ที่บันทึกในรายงาน → ที่สแกน → จากบัญชีใบเสร็จ Excel */
   function rcptOf(it) {
     if (it.money_type !== 'paid') return null;
@@ -3219,7 +3238,7 @@
         const sd = (it.report && it.report.serve_date) || '';
         return overlap || (sd && (!from || sd >= from) && (!to || sd <= to));
       })
-      .sort((a, b) => (a.period_start || '').localeCompare(b.period_start || '') || (a.seq || 0) - (b.seq || 0));
+      .sort((a, b) => (a.period_start || '').localeCompare(b.period_start || '') || issuedOrder(a, b));
   }
 
   /** ที่อยู่ส่งหมายเต็มตามบัญชีจ่ายหมาย */
@@ -3321,7 +3340,7 @@
       return d && (!from || d >= from) && (!to || d <= to);
     });
     return inRound.concat(noRound)
-      .sort((a, b) => String(ps(a)).localeCompare(String(ps(b))) || (Number(a.batch_id) || 0) - (Number(b.batch_id) || 0) || (Number(a.seq) || 0) - (Number(b.seq) || 0));
+      .sort((a, b) => String(ps(a)).localeCompare(String(ps(b))) || issuedOrder(a, b));
   }
   /** ใบเสร็จแบบบัญชีเบิก: "97335/110(900)" — e-Filing ตัด D/ค/เลข 0 นำหน้า → "2570/544(850)" */
   function accReceipt(it) {
