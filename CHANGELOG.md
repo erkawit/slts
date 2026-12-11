@@ -2,6 +2,10 @@
 
 สร้างอัตโนมัติจาก `version.json` ด้วย `npm run version:bump`
 
+## [2.11.4] - 2026-12-11
+### เพิ่ม
+- ลบรายการจ่ายหมายแบบเก็บประวัติ: `sr_issued.deleted_at/deleted_by/delete_reason`, `sr_issued_delete` (soft), `sr_issued_restore`, `sr_issued_list {deleted}`; การนำเข้าซ้ำเห็นรายการที่ลบ (เหตุผล `ถูกลบไว้`)
+
 ## [2.11.3] - 2026-12-11
 ### เพิ่ม
 - ระบุวันที่จ่ายหมาย (`payDateOf`, คอลัมน์ในส่วนระบุไว้ก่อน + ใส่ทีเดียว), `sr_issued_prefill` รับ `entry_date` (อัปเดต `report.issue_date`), บัญชีเบิกเลือกใช้วันที่รายรายการ, ตรวจวันที่จ่ายหมายไม่หลังวันที่ส่ง

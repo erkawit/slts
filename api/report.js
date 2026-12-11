@@ -147,6 +147,7 @@ function issuedRow(r) {
     report_status: r.report_status, reported_at: r.reported_at, updated_at: r.updated_at,
     free_claim: (r.free_claim && typeof r.free_claim === 'object' ? r.free_claim : (() => { try { return JSON.parse(r.free_claim || '{}'); } catch (_) { return {}; } })()) || {},
     receipt_scan: r.receipt_scan && typeof r.receipt_scan === 'object' ? r.receipt_scan : (r.receipt_scan ? (() => { try { return JSON.parse(r.receipt_scan); } catch (_) { return null; } })() : null),
+    deleted_at: r.deleted_at || null, deleted_by: r.deleted_by || '', delete_reason: r.delete_reason || '',
     prefill: r.prefill && typeof r.prefill === 'object' ? r.prefill : (r.prefill ? (() => { try { return JSON.parse(r.prefill); } catch (_) { return null; } })() : null),
   };
 }
@@ -498,7 +499,7 @@ actions.sr_issued_import = async (d, u) => {
     const keys = items.map(dedupeKey);
     const stypeKey = (v) => norm(v).replace(/และสำเนา.*$/, '');
     const { rows: ex } = await c.query(
-      `SELECT s.id, s.dedupe_key, s.period_start, s.period_end, s.seq, s.t_no, s.black_no, s.recipient, s.summon_type, k.base
+      `SELECT s.id, s.dedupe_key, s.period_start, s.period_end, s.seq, s.t_no, s.black_no, s.recipient, s.summon_type, s.deleted_at, k.base
          FROM sr_issued s JOIN unnest($2::text[]) AS k(base)
            ON s.dedupe_key = k.base OR s.dedupe_key LIKE replace(replace(replace(k.base, '\\', '\\\\'), '%', '\\%'), '_', '\\_') || '#%'
         WHERE s.owner = $1`, [owner, Array.from(new Set(keys))]);
@@ -517,8 +518,8 @@ actions.sr_issued_import = async (d, u) => {
       const old = cands.find((r) => (!r.summon_type || !st || stypeKey(r.summon_type) === st) && overlaps(r));
       if (old) {
         skipped.push({ id: Number(old.id), _it: it, seq: it.seq, case_no: it.t_no || it.black_no, recipient: it.recipient, summon_type: it.summon_type,
-          reason: 'มีอยู่แล้ว', period_start: old.period_start, period_end: old.period_end, same_round: old.period_start === ps && old.period_end === pe });
-        if (it.receipt_ref) fresh.push({ fill: old.id, it });
+          reason: old.deleted_at ? 'ถูกลบไว้' : 'มีอยู่แล้ว', period_start: old.period_start, period_end: old.period_end, same_round: old.period_start === ps && old.period_end === pe });
+        if (it.receipt_ref && !old.deleted_at) fresh.push({ fill: old.id, it });
         return;
       }
       let k = base;
@@ -559,14 +560,14 @@ actions.sr_issued_import = async (d, u) => {
     return { batch_id: b ? Number(b.id) : null, inserted: insertedIds.length, skipped: skipped.length, filled, insertedList: inserted, skippedList: skipped.slice(0, 500).map(({ _it, ...x }) => x) };
   });
   return { status: 'success', ...out, updated: 0, period: { start: ps, end: pe },
-    message: `บัญชีจ่ายหมาย ${items.length} รายการ — เพิ่มใหม่ ${out.inserted} · มีอยู่แล้ว ${out.skipped} (ไม่นำเข้าซ้ำ)${out.filled ? ` · เติมเลขใบเสร็จ ${out.filled}` : ''}` };
+    message: `บัญชีจ่ายหมาย ${items.length} รายการ — เพิ่มใหม่ ${out.inserted} · มีอยู่แล้ว ${out.skipped} (ไม่นำเข้าซ้ำ)${(out.skippedList || []).some((x) => x.reason === 'ถูกลบไว้') ? ` · ในนั้นเป็นรายการที่ลบไว้ ${(out.skippedList || []).filter((x) => x.reason === 'ถูกลบไว้').length}` : ''}${out.filled ? ` · เติมเลขใบเสร็จ ${out.filled}` : ''}` };
 };
 
 /** นำเข้าบัญชีใบเสร็จ (accexpense): จับคู่กับหมายที่มีอยู่แล้วด้วยเลข ต./เลขคดี + ผู้รับ */
 actions.sr_receipts_import = async (d, u) => {
   const owner = ownerFor(u, d.owner);
   const list = (Array.isArray(d.receipts) ? d.receipts : []).slice(0, 3000);
-  const { rows } = await db.query('SELECT id, t_no, black_no, recipient, subdistrict FROM sr_issued WHERE owner = $1', [owner]);
+  const { rows } = await db.query('SELECT id, t_no, black_no, recipient, subdistrict FROM sr_issued WHERE owner = $1 AND deleted_at IS NULL', [owner]);
   const nameKey = (v) => norm(v).replace(/(จำเลย|โจทก์|ผู้ร้อง|ผู้คัดค้าน|ผู้เสียหาย).*$/, '');
   let matched = 0; const unmatched = [];
   const used = new Set();
@@ -598,6 +599,7 @@ actions.sr_issued_list = async (d, u) => {
   if (d.from) { params.push(s(d.from, 10)); where.push(`(period_end = '' OR period_end >= $${params.length})`); }
   if (d.to) { params.push(s(d.to, 10)); where.push(`(period_start = '' OR period_start <= $${params.length})`); }
   if (d.status && ['none', 'saved', 'printed'].includes(d.status)) { params.push(d.status); where.push(`report_status = $${params.length}`); }
+  where.push(d.deleted ? 'deleted_at IS NOT NULL' : 'deleted_at IS NULL'); // v2.11.4: รายการที่ลบแยกออก
   const { rows } = await db.query(`SELECT * FROM sr_issued ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
     ORDER BY period_end DESC, ord ASC NULLS LAST, seq ASC, id ASC LIMIT 3000`, params);
   const { rows: batches } = await db.query(`SELECT id, owner, source_file, period_start, period_end, item_count, created_at FROM sr_batches
@@ -650,12 +652,26 @@ actions.sr_issued_upsert = async (d, u) => {
 };
 
 actions.sr_issued_delete = async (d, u) => {
+  /*
+   * v2.11.4: ลบแบบเก็บประวัติ — แยกออกจากรายการที่จะส่งหมาย/รายงานหมาย แต่ไม่ลบถาวร
+   * กู้คืนได้ (sr_issued_restore) และการนำเข้า Excel ซ้ำจะไม่สร้างรายการนี้กลับมา (คีย์กันซ้ำยังอยู่)
+   */
   const ids = (Array.isArray(d.ids) ? d.ids : [d.id]).map(Number).filter(Boolean).slice(0, 3000);
   if (!ids.length) throw new HttpError(422, 'ไม่ได้เลือกรายการ');
-  const r = isAdmin(u)
-    ? await db.query('DELETE FROM sr_issued WHERE id = ANY($1::bigint[])', [ids])
-    : await db.query('DELETE FROM sr_issued WHERE id = ANY($1::bigint[]) AND owner = $2', [ids, u.username]);
-  return { status: 'success', deleted: r.rowCount, message: `ลบ ${r.rowCount} รายการแล้ว` };
+  const reason = s(d.reason, 300);
+  const p = [ids, u.username, reason];
+  const r = await db.query(`UPDATE sr_issued SET deleted_at = NOW(), deleted_by = $2, delete_reason = $3, updated_at = NOW()
+    WHERE id = ANY($1::bigint[]) AND deleted_at IS NULL ${isAdmin(u) ? '' : 'AND owner = $2'}`, p);
+  return { status: 'success', deleted: r.rowCount, message: `ลบ ${r.rowCount} รายการออกจากรายการจ่ายหมายแล้ว (เก็บประวัติไว้ กู้คืนได้)` };
+};
+
+/** v2.11.4: กู้คืนรายการจ่ายหมายที่ลบ */
+actions.sr_issued_restore = async (d, u) => {
+  const ids = (Array.isArray(d.ids) ? d.ids : [d.id]).map(Number).filter(Boolean).slice(0, 3000);
+  if (!ids.length) throw new HttpError(422, 'ไม่ได้เลือกรายการ');
+  const r = await db.query(`UPDATE sr_issued SET deleted_at = NULL, deleted_by = NULL, delete_reason = NULL, updated_at = NOW()
+    WHERE id = ANY($1::bigint[]) AND deleted_at IS NOT NULL ${isAdmin(u) ? '' : 'AND owner = $2'}`, isAdmin(u) ? [ids] : [ids, u.username]);
+  return { status: 'success', restored: r.rowCount, message: `กู้คืน ${r.rowCount} รายการแล้ว` };
 };
 
 /** บันทึกข้อมูลแบบฟอร์มรายงานผลหมาย (ภาพที่ 1-2) */
@@ -903,7 +919,7 @@ actions.sr_dashboard = async (d, u) => {
       COUNT(*) FILTER (WHERE money_type = 'free')::int AS free,
       COALESCE(SUM(price) FILTER (WHERE money_type = 'paid'),0)::float AS paid_amount,
       COUNT(*) FILTER (WHERE kind = 'T')::int AS t_count
-    FROM sr_issued ${w}`, p);
+    FROM sr_issued ${w ? w + ' AND' : 'WHERE'} deleted_at IS NULL`, p);
   const { rows: [m] } = await db.query(`SELECT COUNT(*)::int AS memos, COALESCE(SUM(total_amount),0)::float AS memo_amount
     FROM sr_memos ${own ? 'WHERE created_by = $1' : ''}`, p);
   return { status: 'success', summary: { ...a, ...m } };

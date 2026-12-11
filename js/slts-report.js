@@ -325,9 +325,46 @@
     await sheetLoading;
   }
   async function loadIssued() {
-    const r = await api('sr_issued_list', {});
+    const [r, del] = await Promise.all([api('sr_issued_list', {}), api('sr_issued_list', { deleted: true }).catch(() => ({ items: [] }))]);
     R.issued = r.items; R.batches = r.batches; R.loadedIssued = true;
+    R.issuedDeleted = del.items || []; // v2.11.4: รายการที่ลบ (เก็บประวัติ กู้คืนได้)
     return R.issued;
+  }
+  /** v2.11.4: ลบรายการจ่ายหมาย (เก็บประวัติ — แยกออกจากรายการที่จะส่งหมาย กู้คืนได้ และกันการนำเข้าซ้ำ) */
+  async function deleteIssuedItems(list, after) {
+    if (!list.length) return;
+    const rep = list.filter((it) => it.report_status && it.report_status !== 'none').length;
+    const one = list.length === 1 ? list[0] : null;
+    const r = await Swal.fire({
+      icon: 'warning', title: one ? `ลบหมาย ${esc(caseNoOf(one))}?` : `ลบ ${list.length} รายการ?`,
+      html: `<div style="text-align:left">${one ? `<div><b>${esc(one.summon_type || '')}</b> · ${esc(one.recipient || '')}</div><div class="sr-muted">${esc(issuedAddr(one))}</div>` : ''}
+        <div style="margin:8px 0">รายการจะถูกแยกออกจากรายการที่จะส่งหมาย / รายงานหมาย / แผนที่บนมือถือ แต่<b>ไม่ลบถาวร</b> — กู้คืนได้จาก "รายการที่ลบ" และนำเข้า Excel ซ้ำจะไม่สร้างรายการนี้กลับมา</div>
+        ${rep ? `<div class="sr-note" style="color:#b45309"><i class="fa-solid fa-triangle-exclamation"></i> ${rep} รายการรายงานหมายไว้แล้ว — ข้อมูลรายงานยังเก็บไว้ กู้คืนแล้วใช้ต่อได้</div>` : ''}
+        <label style="display:block;margin-top:8px">เหตุผลที่ลบ (ไม่บังคับ)<input id="sr_del_reason" class="swal2-input" style="margin:6px 0 0;width:100%" placeholder="เช่น เลขคดีผิด / ไม่ใช่หมายของโซนนี้ / ศาลยกเลิกหมาย"></label></div>`,
+      showCancelButton: true, confirmButtonText: 'ลบออกจากรายการ', cancelButtonText: 'ยกเลิก', confirmButtonColor: '#dc2626',
+      preConfirm: () => (document.getElementById('sr_del_reason').value || '').trim(),
+    });
+    if (!r.isConfirmed) return;
+    try {
+      const out = await api('sr_issued_delete', { ids: list.map((it) => it.id), reason: r.value });
+      await loadIssued(); toast('success', out.message); (after || renderSub)();
+    } catch (e) { fail(e); }
+  }
+  async function restoreIssuedItems(ids, after) {
+    try { const out = await api('sr_issued_restore', { ids }); await loadIssued(); toast('success', out.message); (after || renderSub)(); } catch (e) { fail(e); }
+  }
+  /** รายการที่ลบในช่วงรอบ (ช่วงวันที่ซ้อนกัน) */
+  function deletedInRound(start, end) {
+    return (R.issuedDeleted || []).filter((it) => (!start || !it.period_end || it.period_end >= start) && (!end || !it.period_start || it.period_start <= end)).sort(issuedOrder);
+  }
+  function deletedHtml(list) {
+    if (!list.length) return '';
+    return `<details class="sr-gap sr-deleted"><summary><i class="fa-solid fa-trash-can-arrow-up"></i> รายการที่ลบออกจากรอบนี้ ${list.length} รายการ <span class="sr-muted">(เก็บประวัติไว้ — กู้คืนได้ · ใช้กันการนำเข้า Excel ซ้ำ)</span></summary>
+      <div class="sr-scroll" style="max-height:320px;margin-top:6px"><table class="sr-table"><thead><tr><th>ที่</th><th>เลขคดี</th><th>หมาย</th><th>ผู้รับ</th><th>ลบเมื่อ / โดย</th><th>เหตุผล</th><th class="ctr"></th></tr></thead><tbody>
+      ${list.map((it) => `<tr><td>${esc(it.seq || '')}</td><td><b>${esc(caseNoOf(it))}</b></td><td>${esc(it.summon_type || '')}</td><td>${esc(it.recipient || '')}</td>
+        <td style="white-space:nowrap">${it.deleted_at ? esc(L.thaiDateShort(L.toIso(new Date(it.deleted_at)))) : ''}<div class="sr-muted">${esc(it.deleted_by || '')}</div></td><td>${esc(it.delete_reason || '-')}</td>
+        <td class="ctr"><button class="sr-btn sm" data-irestore="${it.id}" title="กู้คืนกลับเข้ารายการจ่ายหมาย"><i class="fa-solid fa-rotate-left"></i> กู้คืน</button></td></tr>`).join('')}
+      </tbody></table></div></details>`;
   }
   const signers = (kind) => ((R.boot && R.boot.signers) || []).filter((s) => s.kind === kind);
   const defaultSigner = (kind) => { const l = signers(kind); return l.find((s) => s.is_default) || l[0] || null; };
@@ -718,18 +755,21 @@
           <td>${esc(issuedAddr(it))}</td><td>${rep ? esc(L.resultText(r.result_code) || '') : '<span class="sr-chip">ยังไม่รายงาน</span>'}</td>
           <td style="white-space:nowrap">${esc(r.serve_date ? L.thaiDateShort(r.serve_date) : '')}</td>
           <td>${it.money_type === 'paid' ? `หมายเงิน ${L.money2(r.amount || it.price)}<div class="sr-muted">${rc(it)}</div>` : 'หมายฟรี'}</td>
-          <td class="ctr" style="white-space:nowrap"><button class="sr-btn sm sr-ico" data-hs-iedit="${it.id}" title="แก้ไขข้อมูลหมาย (เลขคดี / ผู้รับ / ที่อยู่)"><i class="fa-solid fa-pencil"></i></button> <button class="sr-btn sm sr-ico" data-hs-rep="${it.id}" title="${rep ? 'แก้ไขรายงาน' : 'รายงานหมาย'}"><i class="fa-solid ${rep ? 'fa-pen-to-square' : 'fa-file-pen'}"></i></button>${rep ? ` <button class="sr-btn sm sr-ico" data-hs-word="${it.id}" title="ดาวน์โหลด Word"><i class="fa-solid fa-file-word"></i></button>` : ''}</td></tr>`; }).join('');
+          <td class="ctr" style="white-space:nowrap"><button class="sr-btn sm sr-ico" data-hs-iedit="${it.id}" title="แก้ไขข้อมูลหมาย (เลขคดี / ผู้รับ / ที่อยู่)"><i class="fa-solid fa-pencil"></i></button> <button class="sr-btn sm sr-ico danger" data-hs-idel="${it.id}" title="ลบออกจากรายการจ่ายหมาย (เก็บประวัติ กู้คืนได้)"><i class="fa-solid fa-trash"></i></button> <button class="sr-btn sm sr-ico" data-hs-rep="${it.id}" title="${rep ? 'แก้ไขรายงาน' : 'รายงานหมาย'}"><i class="fa-solid ${rep ? 'fa-pen-to-square' : 'fa-file-pen'}"></i></button>${rep ? ` <button class="sr-btn sm sr-ico" data-hs-word="${it.id}" title="ดาวน์โหลด Word"><i class="fa-solid fa-file-word"></i></button>` : ''}</td></tr>`; }).join('');
       body.innerHTML = `<div class="sr-card">${head}
         <div class="sr-toolbar" style="margin-top:12px"><button class="sr-btn sm" data-hs="back"><i class="fa-solid fa-chevron-left"></i> รอบทั้งหมด</button>
           <b>รอบ ${esc(L.thaiDateText(sel.start))} – ${esc(L.thaiDateText(sel.end))}</b><span class="sr-muted">· ${st.n} หมาย · รายงานแล้ว ${st.rep} · หมายเงิน ${st.paid} (${L.money2(st.paidSum)} บาท) · หมายฟรี ${st.free}</span><span class="grow"></span>
           <button class="sr-btn primary sm" data-hs="open"><i class="fa-solid fa-list-ol"></i> เปิดในหน้ารายงานหมาย</button>
           <button class="sr-btn sm" data-hs="memos"><i class="fa-solid fa-file-invoice"></i> บันทึกข้อความ</button></div>
-        <div class="sr-scroll" style="margin-top:10px"><table class="sr-table"><thead><tr><th>ที่</th><th>เลขคดี</th><th>หมาย</th><th>ผู้รับ</th><th>ที่อยู่</th><th>ผลการส่งหมาย</th><th>วันที่ส่ง</th><th>เงิน / ใบเสร็จ</th><th class="ctr"></th></tr></thead><tbody>${tr}</tbody></table></div></div>`;
+        <div class="sr-scroll" style="margin-top:10px"><table class="sr-table"><thead><tr><th>ที่</th><th>เลขคดี</th><th>หมาย</th><th>ผู้รับ</th><th>ที่อยู่</th><th>ผลการส่งหมาย</th><th>วันที่ส่ง</th><th>เงิน / ใบเสร็จ</th><th class="ctr"></th></tr></thead><tbody>${tr}</tbody></table></div>
+        ${deletedHtml(deletedInRound(sel.start, sel.end))}</div>`;
     }
     const all = $('#hsAll', body); if (all) all.onchange = async () => { FL.all = all.checked; await loadIssued().catch(() => {}); renderHistory(body); };
     body.onclick = async (e) => {
       const row = e.target.closest('[data-hs-key]'); if (row) { R.histKey = row.dataset.hsKey; return renderHistory(body); }
-      const a = e.target.closest('[data-hs],[data-hs-rep],[data-hs-word],[data-hs-iedit]'); if (!a) return;
+      const a = e.target.closest('[data-hs],[data-hs-rep],[data-hs-word],[data-hs-iedit],[data-hs-idel],[data-irestore]'); if (!a) return;
+      if (a.dataset.hsIdel) { const it = R.issued.find((x) => x.id === Number(a.dataset.hsIdel)); return it ? deleteIssuedItems([it], () => renderHistory(body)) : null; }
+      if (a.dataset.irestore) return restoreIssuedItems([Number(a.dataset.irestore)], () => renderHistory(body));
       if (a.dataset.hsIedit) { const it = R.issued.find((x) => x.id === Number(a.dataset.hsIedit)); return it ? openIssuedEditor(it) : null; }
       if (a.dataset.hsRep) return openReportForm(Number(a.dataset.hsRep));
       if (a.dataset.hsWord) return quickWord(Number(a.dataset.hsWord));
@@ -1034,7 +1074,7 @@
         const rd = (x) => x.period_start ? `${esc(thDay(L.parseIso(x.period_start)))} – ${esc(thDay(L.parseIso(x.period_end)))}${x.same_round ? '' : ' <span class="sr-chip warn">รอบอื่น</span>'}` : '-';
         msgs.push(`<div style="text-align:left"><b>${esc(p.file)}</b><div>${esc(r.message)}</div>
           ${(r.insertedList || []).length ? `<details open><summary>เพิ่มใหม่ ${r.insertedList.length} รายการ</summary>${tbl(r.insertedList, [['ที่', (x) => esc(x.seq || '')], ['เลขคดี', (x) => `<b>${esc(x.case_no)}</b>`], ['ผู้รับหมาย', (x) => esc(x.recipient)], ['หมายอะไร', (x) => `${esc(x.summon_type || '')}${x.again ? ' <span class="sr-chip">หมายใหม่ของคดี/ผู้รับเดิม</span>' : ''}`]])}</details>` : ''}
-          ${(r.skippedList || []).length ? `<details><summary>ไม่นำเข้าซ้ำ ${r.skippedList.length} รายการ (หมายเดียวกันมีอยู่แล้วในรอบที่ซ้อนกัน — คงรอบการส่งเดิม)</summary>${tbl(r.skippedList, [['ที่', (x) => esc(x.seq || '')], ['เลขคดี', (x) => `<b>${esc(x.case_no)}</b>`], ['ผู้รับหมาย', (x) => esc(x.recipient)], ['หมายอะไร', (x) => esc(x.summon_type || '')], ['อยู่ในรอบ', (x) => x.reason === 'ซ้ำในไฟล์เดียวกัน' ? 'ซ้ำในไฟล์เดียวกัน' : rd(x)]])}</details>` : ''}</div>`);
+          ${(r.skippedList || []).length ? `<details><summary>ไม่นำเข้าซ้ำ ${r.skippedList.length} รายการ (หมายเดียวกันมีอยู่แล้วในรอบที่ซ้อนกัน — คงรอบการส่งเดิม)</summary>${tbl(r.skippedList, [['ที่', (x) => esc(x.seq || '')], ['เลขคดี', (x) => `<b>${esc(x.case_no)}</b>`], ['ผู้รับหมาย', (x) => esc(x.recipient)], ['หมายอะไร', (x) => esc(x.summon_type || '')], ['อยู่ในรอบ', (x) => x.reason === 'ซ้ำในไฟล์เดียวกัน' ? 'ซ้ำในไฟล์เดียวกัน' : x.reason === 'ถูกลบไว้' ? `<span class="sr-chip warn">ถูกลบไว้</span> ${rd(x)}` : rd(x)]])}</details>` : ''}</div>`);
       }
       for (const a of acc) {
         const r = await api('sr_receipts_import', { receipts: a.items });
@@ -1053,10 +1093,8 @@
   }
 
   async function deleteSelected() {
-    const ids = Array.from(R.sel);
-    const ok = await Swal.fire({ icon: 'warning', title: `ลบ ${ids.length} รายการ?`, text: 'ข้อมูลรายงานผลหมายที่กรอกไว้ของรายการเหล่านี้จะถูกลบด้วย', showCancelButton: true, confirmButtonText: 'ลบ', cancelButtonText: 'ยกเลิก', confirmButtonColor: '#b91c1c' });
-    if (!ok.isConfirmed) return;
-    try { const r = await api('sr_issued_delete', { ids }); R.sel.clear(); await loadIssued(); renderSub(); refreshStats(); toast('success', r.message); } catch (e) { fail(e); }
+    const list = Array.from(R.sel).map((id) => R.issued.find((x) => x.id === id)).filter(Boolean);
+    await deleteIssuedItems(list, () => { R.sel.clear(); renderSub(); refreshStats(); });
   }
 
   /** เพิ่ม/แก้ไขข้อมูลหมาย (กรณีไม่มีในไฟล์ หรือข้อมูลในไฟล์ไม่ครบ) */
@@ -2274,6 +2312,7 @@
         : (D.recentBatch ? `<div class="sr-note warn" style="margin-top:10px"><i class="fa-solid fa-triangle-exclamation"></i> บัญชีจ่ายหมายที่นำเข้าไม่มีหมายของ${esc(zone.label)} ในช่วงนี้ — ตรวจว่าเลือกไฟล์ถูกช่วงวันที่/ถูกโซน</div>` : '')}`}
           ${s2}
       ${prefillHtml(D)}
+      ${deletedHtml(D.per ? deletedInRound(D.per.start, D.per.end) : deletedInRound(win.startIso || '', win.endIso || ''))}
     </div>`;
 
     // ④ สร้างแบบรายงานหมาย
@@ -2310,7 +2349,8 @@
           : `<button class="sr-btn sm primary sr-ico" data-fl-rep="${it.id}" title="รายงานหมาย (กรอกผลการส่ง)" aria-label="รายงานหมาย"><i class="fa-solid fa-file-pen"></i></button>`}
           ${it.money_type === 'paid' ? `<button class="sr-btn sm sr-ico" data-fl-rcpt="${it.id}" title="อัปโหลดรูปใบเสร็จของคดีนี้ (อ่านเลขใบเสร็จ + วันที่จ่ายหมาย)" aria-label="อัปโหลดรูปใบเสร็จ"><i class="fa-solid fa-receipt"></i></button>` : ''}
           ${it.report ? `<button class="sr-btn sm sr-ico" data-fl-word="${it.id}" title="ดาวน์โหลด Word" aria-label="ดาวน์โหลด Word"><i class="fa-solid fa-file-word"></i></button>` : ''}
-          <button class="sr-btn sm sr-ico" data-fl-iedit="${it.id}" title="แก้ไขข้อมูลหมาย (เลขคดี / ผู้รับ / ที่อยู่ ที่นำเข้าจาก Excel)" aria-label="แก้ไขข้อมูลหมาย"><i class="fa-solid fa-pencil"></i></button></td></tr>`;
+          <button class="sr-btn sm sr-ico" data-fl-iedit="${it.id}" title="แก้ไขข้อมูลหมาย (เลขคดี / ผู้รับ / ที่อยู่ ที่นำเข้าจาก Excel)" aria-label="แก้ไขข้อมูลหมาย"><i class="fa-solid fa-pencil"></i></button>
+          <button class="sr-btn sm sr-ico danger" data-fl-idel="${it.id}" title="ลบรายการนี้ออกจากรายการจ่ายหมาย (เก็บประวัติ กู้คืนได้)" aria-label="ลบรายการ"><i class="fa-solid fa-trash"></i></button></td></tr>`;
     };
     const pct = D.issued.length ? Math.round((D.reported.length / D.issued.length) * 100) : 0;
     D.issued.forEach((it) => { if (it.money_type === 'paid') return; const p = planOf(it); if (p && p.mode !== 'none') { claimTotal += p.amount; claimN += 1; } });
@@ -2338,6 +2378,10 @@
         $$('tr[data-pf] [data-pf-k="pay_date"]', body).forEach((inp) => { if (pb.dataset.pfBulk === 'all' || !inp.value) { inp.value = v; n += 1; inp.style.background = '#ecfeff'; } });
         return toast('info', `ใส่วันที่จ่ายหมาย ${L.thaiDateShort(v)} ให้ ${n} รายการ — กด "บันทึกข้อมูลที่ระบุไว้"`);
       }
+      const idl = e.target.closest('[data-fl-idel]');
+      if (idl) { const it = R.issued.find((x) => x.id === Number(idl.dataset.flIdel)); return it ? deleteIssuedItems([it], () => renderFlow(body)) : null; }
+      const irs = e.target.closest('[data-irestore]');
+      if (irs) return restoreIssuedItems([Number(irs.dataset.irestore)], () => renderFlow(body));
       const ie = e.target.closest('[data-fl-iedit]');
       if (ie) { const it = R.issued.find((x) => x.id === Number(ie.dataset.flIedit)); return it ? openIssuedEditor(it) : null; }
       const mk = e.target.closest('[data-p3-make]');
