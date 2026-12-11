@@ -262,14 +262,16 @@ th{background:#f4f6fa;font-weight:700}.nob td{border:none}
     const W = [4.5, 10.5, 13.5, 12, 18, 22, 11, 12, 9.5, 17, 14, 14];
     const t = { size: 16, bold: true, align: 'center' };
     ws.cell('A1', meta.court || 'ศาลจังหวัดอุดรธานี', t).merge('A1:L1');
-    ws.cell('A2', accTitle(meta), t).merge('A2:L2');
-    ws.height(1, 24).height(2, 24).height(3, 8);
+    ws.cell('A2', 'บัญชีขอเบิกจ่ายเงิน', { size: 16, bold: true, align: 'left' }).merge('A2:D2');
+    ws.cell('A3', accTitle(meta), t).merge('A3:L3');
+    ws.cell('L4', 'หน้าที่  1', { size: 15, bold: true, align: 'right' });
+    ws.height(1, 24).height(2, 22).height(3, 24).height(4, 22);
     const hd = { size: 14, bold: true, align: 'center', border: true, wrap: true };
-    ['ที่', 'วันที่ลงข้อมูล', 'เลขดำที่', 'เลขแดงที่', 'หมายอะไร', 'ส่งหมายให้ใคร', 'ตำบล', 'อำเภอ', 'ราคาหมาย', 'ผู้ส่งหมาย', 'ใบเสร็จ จ่ายออก', 'ใบเสร็จ รับมา']
-      .forEach((h, i) => ws.at(4, i, h, hd));
-    ws.height(4, 36);
+    ['ที่', 'วันที่ลงข้อมูล', 'เลขคดีที่', 'เลขแดงที่', 'หมายอะไร', 'ส่งหมายให้ใคร', 'ตำบล', 'อำเภอ', 'ราคาหมาย', 'ผู้ส่งหมาย', 'ใบเสร็จ จ่ายออก', 'ใบเสร็จ รับมา']
+      .forEach((h, i) => ws.at(5, i, h, hd));
+    ws.height(5, 36);
     const c = (al, fmt) => ({ size: 14, border: true, wrap: true, align: al, valign: 'top', fmt });
-    let row = 5; let sum = 0;
+    let row = 6; let sum = 0;
     (rows || []).forEach((r, i) => {
       const price = Number(r.price) || 0; sum += price;
       const vals = [[i + 1, 'center'], [accDate(r.entry_date), 'center'], [accBlack(r), 'center'], [r.red_no || '', 'center'], [r.summon_type || '', 'left'],
@@ -283,24 +285,50 @@ th{background:#f4f6fa;font-weight:700}.nob td{border:none}
       row++;
     });
     const tb = { size: 15, bold: true, align: 'center' };
-    ws.cell(`D${row}`, `รวมทั้งสิ้น  =  ${(rows || []).length}  หมาย`, tb).merge(`D${row}:F${row}`);
-    ws.cell(`H${row}`, `รวม  ${L.money2(sum)}  บาท`, tb).merge(`H${row}:J${row}`);
+    row += 1; // เว้น 1 แถวใต้ตาราง (ตามแบบ)
+    ws.cell(`F${row}`, `รวมทั้งสิ้น  =  ${(rows || []).length}  หมาย`, tb).merge(`F${row}:H${row}`);
+    ws.cell(`I${row}`, `รวม  ${L.money2(sum)}  บาท`, tb).merge(`I${row}:K${row}`);
     ws.height(row, 26);
     return { wb, sum };
   }
+  /**
+   * v2.11.5: บัญชีขอเบิกจ่ายเงิน (แบบ 25.) ตามแบบของระบบงานศาล (litigant_rpt_accexpense)
+   * หน้าแรก: ชื่อศาล (กลาง) · "บัญชีขอเบิกจ่ายเงิน" (ซ้าย) · ช่วงวันที่ (กลาง) · หน้าที่ 1 (ขวา)
+   * หน้าถัดไป: "หน้าที่ N" (ขวา) + หัวตาราง · หน้าแรก 10 รายการ หน้าถัดไปหน้าละ 12 รายการ (ตามแบบ)
+   * หน้าสุดท้าย: ท้ายตาราง "รวมทั้งสิ้น  =  N  หมาย" และ "รวม  x,xxx.xx  บาท"
+   */
+  const ACC_COLS = [['ที่', 3.3, 'c'], ['วันที่ลงข้อมูล', 7.8, 'c'], ['เลขคดีที่', 8.8, 'c'], ['เลขแดงที่', 8.8, 'c'], ['หมายอะไร', 8.8, 'l'], ['ส่งหมายให้ใคร', 11.1, 'l'],
+    ['ตำบล', 7.5, 'c'], ['อำเภอ', 7.5, 'c'], ['ราคาหมาย', 6.3, 'r'], ['ผู้ส่งหมาย', 8.9, 'l'], ['ใบเสร็จ จ่ายออก', 10.6, 'c'], ['ใบเสร็จ รับมา', 10.6, 'c']];
+  const ACC_FIRST = 10; const ACC_PER_PAGE = 12;
   function accExpensePrintHtml(meta, rows, base) {
-    let sum = 0;
-    const body = (rows || []).map((r, i) => {
-      const price = Number(r.price) || 0; sum += price;
-      return `<tr><td class="c">${i + 1}</td><td class="c">${esc(accDate(r.entry_date))}</td><td class="c">${esc(accBlack(r)).replace(/\n/g, '<br>')}</td><td class="c">${esc(r.red_no || '')}</td>
-<td>${esc(r.summon_type || '')}</td><td>${esc(r.recipient || '')}</td><td class="c">${esc(L.cleanSubdistrict(r.subdistrict || ''))}</td><td class="c">${esc(L.cleanDistrict(r.district || ''))}</td>
-<td class="r">${L.money2(price)}</td><td>${esc(r.server || '')}</td><td class="c">${esc(r.rcpt_out || '')}</td><td class="c">${esc(r.rcpt_in || r.rcpt_out || '')}</td></tr>`;
-    }).join('');
-    const html = `<h2 class="c">${esc(meta.court || 'ศาลจังหวัดอุดรธานี')}</h2><h2 class="c" style="margin-bottom:6px">${esc(accTitle(meta))}</h2>
-<table class="small acc"><thead><tr><th style="width:4%">ที่</th><th style="width:8%">วันที่ลงข้อมูล</th><th style="width:11%">เลขดำที่</th><th style="width:9%">เลขแดงที่</th><th style="width:11%">หมายอะไร</th><th style="width:15%">ส่งหมายให้ใคร</th><th style="width:8%">ตำบล</th><th style="width:8%">อำเภอ</th><th style="width:7%">ราคาหมาย</th><th style="width:11%">ผู้ส่งหมาย</th><th style="width:9%">ใบเสร็จ จ่ายออก</th><th style="width:9%">ใบเสร็จ รับมา</th></tr></thead>
-<tbody>${body || '<tr><td colspan="12" class="c">ไม่มีรายการ</td></tr>'}</tbody></table>
-<table class="nob" style="margin-top:10px"><tr><td class="c b" style="width:50%">รวมทั้งสิ้น&nbsp; = &nbsp;${(rows || []).length}&nbsp; หมาย</td><td class="c b">รวม&nbsp; ${L.money2(sum)}&nbsp; บาท</td></tr></table>
-<style>.acc td{vertical-align:top}</style>`;
+    rows = rows || [];
+    const sum = rows.reduce((a, r) => a + (Number(r.price) || 0), 0);
+    const colg = `<colgroup>${ACC_COLS.map(([, w]) => `<col style="width:${w}%">`).join('')}</colgroup>`;
+    const head = `<thead><tr>${ACC_COLS.map(([h]) => `<th>${esc(h)}</th>`).join('')}</tr></thead>`;
+    const cell = (v, al) => `<td class="${al === 'c' ? 'c' : al === 'r' ? 'r' : ''}">${v}</td>`;
+    const rowHtml = (r, i) => {
+      const price = Number(r.price) || 0;
+      const v = [i + 1, esc(accDate(r.entry_date)), esc(accBlack(r)).replace(/\n/g, '<br>'), esc(r.red_no || ''), esc(r.summon_type || ''), esc(r.recipient || ''),
+        esc(L.cleanSubdistrict(r.subdistrict || '')), esc(L.cleanDistrict(r.district || '')), L.money2(price), esc(r.server || ''), esc(r.rcpt_out || ''), esc(r.rcpt_in || r.rcpt_out || '')];
+      return `<tr>${v.map((x, k) => cell(x, ACC_COLS[k][2])).join('')}</tr>`;
+    };
+    const pages = [];
+    for (let i = 0; i < Math.max(1, rows.length);) { const n = pages.length ? ACC_PER_PAGE : ACC_FIRST; pages.push(rows.slice(i, i + n).map((r, k) => rowHtml(r, i + k)).join('')); i += n; }
+    const total = `<table class="acc-tot">${colg}<tr><td colspan="5"></td><td colspan="3" class="c b">รวมทั้งสิ้น&nbsp; = &nbsp;${rows.length}&nbsp; หมาย</td><td colspan="3" class="c b">รวม&nbsp; ${L.money2(sum)}&nbsp; บาท</td><td></td></tr></table>`;
+    const html = pages.map((body, p) => `<section class="acc-page"${p ? ' style="page-break-before:always"' : ''}>
+${p === 0 ? `<div class="acc-court">${esc(meta.court || 'ศาลจังหวัดอุดรธานี')}</div><div class="acc-name">บัญชีขอเบิกจ่ายเงิน</div><div class="acc-period">${esc(accTitle(meta))}</div>` : ''}
+<div class="acc-pno">หน้าที่&nbsp; ${p + 1}</div>
+<table class="acc">${colg}${head}<tbody>${body || `<tr><td colspan="12" class="c">ไม่มีรายการ</td></tr>`}</tbody></table>
+${p === pages.length - 1 ? total : ''}</section>`).join('\n') + `
+<style>
+.acc-court{text-align:center;font-weight:700;font-size:17pt;line-height:1.2}
+.acc-name{font-weight:700;font-size:16pt;line-height:1.1;margin-left:2px}
+.acc-period{text-align:center;font-weight:700;font-size:17pt;line-height:1.3;margin-top:2px}
+.acc-pno{text-align:right;font-weight:700;font-size:15pt;margin:10px 10px 4px 0}
+table.acc{table-layout:fixed;font-size:14pt}table.acc th{background:#fff;font-weight:700;padding:3px 2px}
+table.acc td{vertical-align:top;padding:2px 4px;line-height:1.2;word-wrap:break-word}table.acc td:first-child{white-space:nowrap;padding:2px 1px}
+table.acc-tot{table-layout:fixed;margin-top:10px;font-size:15pt}table.acc-tot td{border:none;padding:0}
+</style>`;
     return printHtml('บัญชีขอเบิกจ่ายเงิน', html, { landscape: true, base, margin: '10mm' });
   }
 

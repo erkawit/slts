@@ -2,6 +2,10 @@
 
 สร้างอัตโนมัติจาก `version.json` ด้วย `npm run version:bump`
 
+## [2.11.5] - 2026-12-11
+### แก้ไข
+- `accExpensePrintHtml` / `accExpenseWorkbook`: หัวรายงาน "บัญชีขอเบิกจ่ายเงิน" มุมซ้ายบน, หัวคอลัมน์ "เลขคดีที่", แบ่งหน้า 10/12 รายการพร้อมเลขหน้า, ยอดรวมท้ายหน้าสุดท้ายตามแบบ
+
 ## [2.11.4] - 2026-12-11
 ### เพิ่ม
 - ลบรายการจ่ายหมายแบบเก็บประวัติ: `sr_issued.deleted_at/deleted_by/delete_reason`, `sr_issued_delete` (soft), `sr_issued_restore`, `sr_issued_list {deleted}`; การนำเข้าซ้ำเห็นรายการที่ลบ (เหตุผล `ถูกลบไว้`)
