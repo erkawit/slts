@@ -4832,11 +4832,11 @@ window.switchTab = function(tabName) {
           state.interactiveLeafletMap.invalidateSize();
         }
         // v2.7.6: เพิ่มรายการจ่ายหมายใหม่ที่ยังไม่อยู่ในตาราง / ตัดรายการที่ส่งแล้ว
-        window.sltsSyncIssuedIntoMap({});
+        window.sltsSyncIssuedIntoMap({ fresh: true });
       }, 150);
     } else if (!state.currentMapFilter) {
       // v2.7.6: มีรายการจ่ายหมายที่ยังไม่ส่ง → ข้ามการเลือกพื้นที่ ดึงรายการมาเลย (ไม่มี → เลือกพื้นที่ตามเดิม)
-      setTimeout(() => { window.sltsSyncIssuedIntoMap({ openSelectorIfEmpty: true }); }, 200);
+      setTimeout(() => { window.sltsSyncIssuedIntoMap({ openSelectorIfEmpty: true, fresh: true }); }, 200);
     } else {
       setTimeout(() => {
         if (state.interactiveLeafletMap) {
@@ -22684,8 +22684,14 @@ function recalculateRouteFromStops(isResetToOptimal = false) {
       prevLng = stop.lng;
 
       const isExact = stop.matchType === 'exact';
-      const pinClass = isExact ? 'slts-pin-badge' : 'slts-pin-badge near-pin';
-      const statusBadge = isExact
+      const isApprox = stop.matchType === 'approx';
+      const pinClass = stop.manualPin ? 'slts-pin-badge manual-pin' : isApprox ? 'slts-pin-badge approx-pin' : isExact ? 'slts-pin-badge' : 'slts-pin-badge near-pin';
+      const canPin = stop.source === 'issued' && stop.issuedId && (!stop.deliveryStatus || stop.deliveryStatus === 'pending');
+      const statusBadge = stop.manualPin
+        ? `<span class="text-[10px] bg-blue-50 text-blue-700 px-2 py-0.5 rounded-full font-semibold">📌 พิกัดที่ระบุเอง</span>`
+        : isApprox
+        ? `<span class="text-[10px] bg-gray-100 text-gray-600 px-2 py-0.5 rounded-full font-semibold">◌ ${stop.matchNote || 'พิกัดโดยประมาณ'}</span>`
+        : isExact
         ? `<span class="text-[10px] bg-emerald-50 text-emerald-700 px-2 py-0.5 rounded-full font-semibold">✓ ตรงกับประวัติ</span>`
         : `<span class="text-[10px] bg-amber-50 text-amber-700 px-2 py-0.5 rounded-full font-semibold">📍 ${stop.matchNote || 'พิกัดใกล้เคียง'}</span>`;
 
@@ -22755,6 +22761,7 @@ function recalculateRouteFromStops(isResetToOptimal = false) {
               <i class="fa-solid fa-diamond-turn-right text-xs text-white" style="color: #ffffff !important;"></i>
               <span class="text-white font-bold" style="color: #ffffff !important;">เปิด Google Map</span>
             </a>
+            ${canPin ? `<button type="button" onclick="window.sltsOpenManualPin(${index})" title="ระบุพิกัดส่งหมายเอง" class="px-3 py-2 bg-slate-700 hover:bg-slate-800 text-white rounded-xl text-xs font-bold shadow-xs"><i class="fa-solid fa-map-pin"></i></button>` : ''}
             <button type="button" onclick="loadRouteStopIntoSummonsFormAndCamera(${index})" class="flex-1 text-center py-2 bg-blue-600 hover:bg-blue-700 active:scale-98 text-white !text-white rounded-xl text-xs font-bold shadow-xs transition flex items-center justify-center gap-1.5 cursor-pointer" style="color: #ffffff !important;">
               <i class="fa-solid fa-camera text-xs text-white"></i>
               <span class="text-white font-bold">บันทึกส่งหมาย</span>
@@ -22947,16 +22954,23 @@ function renderRouteSidebarList(stops, totalDistKm) {
   stops.forEach((stop, index) => {
     const isExact = stop.matchType === 'exact' || stop.isMatched;
     const isNear = stop.matchType === 'near';
+    const isApprox = stop.matchType === 'approx';
     const hasPin = stop.pinNumber !== null && stop.pinNumber !== undefined;
     const distText = hasPin ? `+ ${stop.legDistanceKm.toFixed(1)} กม.` : 'ไม่มีหมุด';
+    const canPin = stop.source === 'issued' && stop.issuedId && (!stop.deliveryStatus || stop.deliveryStatus === 'pending');
+    const pinBtn = canPin ? `<button type="button" class="slts-pin-set-btn ${hasPin && !isApprox ? '' : 'need'}" onclick="event.stopPropagation(); window.sltsOpenManualPin(${index})" title="ระบุพิกัดส่งหมายเอง (ไม่ต้องแนบภาพ)"><i class="fa-solid fa-map-pin"></i> ${stop.manualPin ? 'แก้พิกัด' : 'ระบุพิกัด'}</button>` : '';
 
-    const itemClass = isExact ? 'slts-match-exact' : (isNear ? 'slts-match-near' : 'slts-match-none');
-    const badgeBg = isExact ? 'bg-emerald-600 text-white' : (isNear ? 'bg-amber-500 text-white' : 'bg-gray-300 text-gray-700');
-    const statusNote = isExact
+    const itemClass = stop.manualPin ? 'slts-match-exact slts-match-manual' : isApprox ? 'slts-match-none slts-match-approx' : isExact ? 'slts-match-exact' : (isNear ? 'slts-match-near' : 'slts-match-none');
+    const badgeBg = stop.manualPin ? 'bg-blue-600 text-white' : isApprox ? 'bg-gray-400 text-white' : isExact ? 'bg-emerald-600 text-white' : (isNear ? 'bg-amber-500 text-white' : 'bg-gray-300 text-gray-700');
+    const statusNote = (stop.manualPin
+      ? `<span class="text-[9px] text-blue-700 font-bold inline-block mt-0.5"><i class="fa-solid fa-map-pin text-[8px] mr-1"></i>พิกัดที่ระบุเอง</span>`
+      : isApprox
+      ? `<span class="text-[9px] text-gray-500 font-bold inline-block mt-0.5"><i class="fa-regular fa-circle-dot text-[8px] mr-1"></i>${stop.matchNote || 'พิกัดโดยประมาณ'}</span>`
+      : isExact
       ? `<span class="text-[9px] text-emerald-700 font-bold inline-block mt-0.5"><i class="fa-solid fa-circle-check text-[8px] mr-1"></i>ตรงกับประวัติ (มีหมุดเส้นทาง)</span>`
       : (isNear
         ? `<span class="text-[9px] text-amber-800 font-bold inline-block mt-0.5"><i class="fa-solid fa-location-dot text-[8px] mr-1"></i>${stop.matchNote || 'หมุดใกล้เคียง'}</span>`
-        : `<span class="slts-unpinned-tag"><i class="fa-solid fa-location-pin-lock"></i> ยังปักหมุดไม่ได้${stop.recipient ? ' · ' + stop.recipient : ''}</span>`);
+        : `<span class="slts-unpinned-tag"><i class="fa-solid fa-location-pin-lock"></i> ยังปักหมุดไม่ได้${stop.recipient ? ' · ' + stop.recipient : ''}</span>`)) + pinBtn;
 
     const displayLoc = typeof getStopDisplayLocationText === 'function' ? getStopDisplayLocationText(stop) : (stop.locationText || '');
     const safeLocText = displayLoc.replace(/'/g, "\\'");
@@ -27539,7 +27553,7 @@ window.initMobileModalMapInstance = function(opts) {
       const photoData = getStopDisplayPhotoData(stop);
       const hasCameraDelivery = delStatus === 'uploaded' || (delStatus === 'captured_offline' && !photoData.isReference);
 
-      let pinBgClass = 'bg-rose-600 ring-rose-300';
+      let pinBgClass = stop.manualPin ? 'bg-blue-600 ring-blue-300' : stop.matchType === 'approx' ? 'bg-gray-400 ring-gray-300' : 'bg-rose-600 ring-rose-300';
       let pinIconInner = `${pinNum}`;
       let statusBadgeHtml = '';
 
@@ -27846,8 +27860,9 @@ window.renderMobileRouteList = function() {
     const photoData = getStopDisplayPhotoData(stop);
     const hasCameraDelivery = delStatus === 'uploaded' || (delStatus === 'captured_offline' && !photoData.isReference);
 
-    let itemClass = isExact ? 'border-emerald-200 bg-emerald-50/50' : (isNear ? 'border-amber-200 bg-amber-50/50' : 'border-gray-200 bg-white slts-stop-unpinned');
-    let badgeBg = isExact ? 'bg-emerald-600 text-white' : (isNear ? 'bg-amber-500 text-white' : 'bg-gray-300 text-gray-700');
+    const isApprox = stop.matchType === 'approx';
+    let itemClass = stop.manualPin ? 'border-blue-200 bg-blue-50/50' : isApprox ? 'border-gray-300 bg-gray-50' : isExact ? 'border-emerald-200 bg-emerald-50/50' : (isNear ? 'border-amber-200 bg-amber-50/50' : 'border-gray-200 bg-white slts-stop-unpinned');
+    let badgeBg = stop.manualPin ? 'bg-blue-600 text-white' : isApprox ? 'bg-gray-400 text-white' : isExact ? 'bg-emerald-600 text-white' : (isNear ? 'bg-amber-500 text-white' : 'bg-gray-300 text-gray-700');
     let statusPillHtml = '';
 
     if (hasCameraDelivery && delStatus === 'uploaded') {
@@ -27866,7 +27881,7 @@ window.renderMobileRouteList = function() {
     const displayLoc = typeof getStopDisplayLocationText === 'function' ? getStopDisplayLocationText(stop) : (stop.locationText || '');
     const stIcon = delStatus === 'uploaded' ? '<i class="fa-solid fa-cloud-check slts-mst done" title="ส่ง Server แล้ว"></i>'
       : delStatus === 'captured_offline' ? '<i class="fa-solid fa-clock slts-mst wait" title="ถ่ายแล้ว (รอส่ง)"></i>' : '';
-    const pinIcon = isExact ? '<i class="fa-solid fa-location-dot slts-mpin exact" title="มีพิกัดตรง"></i>' : (isNear ? '<i class="fa-solid fa-location-dot slts-mpin near" title="' + escapeHtml(stop.matchNote || 'พิกัดใกล้เคียง') + '"></i>' : '<i class="fa-regular fa-circle slts-mpin none" title="ยังไม่มีหมุด"></i>');
+    const pinIcon = stop.manualPin ? '<i class="fa-solid fa-map-pin slts-mpin manual" title="พิกัดที่ระบุเอง"></i>' : isApprox ? '<i class="fa-regular fa-circle-dot slts-mpin approx" title="' + escapeHtml(stop.matchNote || 'พิกัดโดยประมาณ') + '"></i>' : isExact ? '<i class="fa-solid fa-location-dot slts-mpin exact" title="มีพิกัดตรง"></i>' : (isNear ? '<i class="fa-solid fa-location-dot slts-mpin near" title="' + escapeHtml(stop.matchNote || 'พิกัดใกล้เคียง') + '"></i>' : '<i class="fa-regular fa-circle slts-mpin none" title="ยังไม่มีหมุด"></i>');
     const searchText = [stop.caseNumber, stop.recipient, stop.summonType, displayLoc, stop.houseNo, stop.moo ? 'ม.' + stop.moo : '', stop.subdistrict, stop.district].filter(Boolean).join(' ').toLowerCase().replace(/"/g, '');
     const B = (act, icon, title, cls) => `<button type="button" class="slts-mib ${cls || ''}" data-sd-act="${act}" onclick="event.stopPropagation(); sltsStopAction('${act}', sltsIdxFor(this, ${index}))" title="${title}" aria-label="${title}"><i class="fa-solid ${icon}"></i></button>`;
     // v2.10.11: รายการแบบ list view — ปุ่มเป็นสัญลักษณ์ · แตะรายการเพื่อดูรายละเอียด/คำสั่งทั้งหมด
@@ -27972,7 +27987,7 @@ window.sltsOpenStopDetail = function(index) {
   const loc = typeof getStopDisplayLocationText === 'function' ? getStopDisplayLocationText(stop) : (stop.locationText || '');
   const hasPin = stop.lat && stop.lng && !isNaN(stop.lat) && !isNaN(stop.lng) && stop.lat > 0 && stop.lng > 0;
   const st = del === 'uploaded' ? ['done', 'fa-cloud-check', 'ส่งภาพขึ้นระบบแล้ว'] : del === 'captured_offline' ? ['wait', 'fa-clock', 'ถ่ายแล้ว · รอส่งขึ้นระบบ'] : ['todo', 'fa-hourglass-half', 'ยังไม่ส่ง'];
-  const pinTxt = stop.matchType === 'exact' || stop.isMatched ? 'มีพิกัดตรง' : stop.matchType === 'near' ? (stop.matchNote || 'พิกัดใกล้เคียง') : 'ยังไม่มีหมุด';
+  const pinTxt = stop.manualPin ? 'พิกัดที่ระบุเอง' : stop.matchType === 'approx' ? (stop.matchNote || 'พิกัดโดยประมาณ') : stop.matchType === 'exact' || stop.isMatched ? 'มีพิกัดตรง' : stop.matchType === 'near' ? (stop.matchNote || 'พิกัดใกล้เคียง') : 'ยังไม่มีหมุด';
   const row = (icon, label, val) => val ? `<div class="sd-row"><i class="fa-solid ${icon}"></i><div><span>${label}</span><b>${val}</b></div></div>` : '';
   const btn = (act, icon, label, cls) => `<button type="button" class="sd-btn ${cls || ''}" data-sd="${act}"><i class="fa-solid ${icon}"></i><span>${label}</span></button>`;
   const html = `<div class="slts-sd">
@@ -27993,6 +28008,7 @@ window.sltsOpenStopDetail = function(index) {
       ${del === 'captured_offline' ? btn('retry', 'fa-cloud-arrow-up', 'อัพโหลดอีกครั้ง', 'warn') : ''}
       ${del !== 'uploaded' ? btn('done', 'fa-check-double', 'แจ้งส่งแล้ว') : ''}
       ${del === 'uploaded' || del === 'captured_offline' ? btn('delphoto', 'fa-image', 'ลบภาพ', 'danger') : ''}
+      ${stop.source === 'issued' && stop.issuedId && del === 'pending' ? btn('pin', 'fa-map-pin', stop.manualPin ? 'แก้พิกัดที่ระบุ' : 'ระบุพิกัด') : ''}
       ${btn('edit', 'fa-pen-to-square', 'แก้ไขข้อมูล')}
       ${btn('del', 'fa-trash-can', 'ลบจุดนี้', 'danger')}
     </div></div>`;
@@ -28007,6 +28023,7 @@ window.sltsOpenStopDetail = function(index) {
         const idx = () => { const i = (state.currentRouteStops || []).findIndex((x) => x && x.id === id); return i >= 0 ? i : index; };
         if (act === 'photo') return window.sltsStopAction('photo', idx()); // ซ้อนบนหน้ารายละเอียด
         if (act === 'nav') return window.sltsStopAction('nav', idx());
+        if (act === 'pin') { Swal.close(); return setTimeout(() => window.sltsOpenManualPin(idx()), 60); }
         Swal.close();
         setTimeout(() => window.sltsStopAction(act, idx()), 60);
       });

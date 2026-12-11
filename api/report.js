@@ -147,6 +147,7 @@ function issuedRow(r) {
     report_status: r.report_status, reported_at: r.reported_at, updated_at: r.updated_at,
     free_claim: (r.free_claim && typeof r.free_claim === 'object' ? r.free_claim : (() => { try { return JSON.parse(r.free_claim || '{}'); } catch (_) { return {}; } })()) || {},
     receipt_scan: r.receipt_scan && typeof r.receipt_scan === 'object' ? r.receipt_scan : (r.receipt_scan ? (() => { try { return JSON.parse(r.receipt_scan); } catch (_) { return null; } })() : null),
+    pin_lat: r.pin_lat == null ? null : Number(r.pin_lat), pin_lng: r.pin_lng == null ? null : Number(r.pin_lng), pin_by: r.pin_by || '',
     deleted_at: r.deleted_at || null, deleted_by: r.deleted_by || '', delete_reason: r.delete_reason || '',
     prefill: r.prefill && typeof r.prefill === 'object' ? r.prefill : (r.prefill ? (() => { try { return JSON.parse(r.prefill); } catch (_) { return null; } })() : null),
   };
@@ -663,6 +664,18 @@ actions.sr_issued_delete = async (d, u) => {
   const r = await db.query(`UPDATE sr_issued SET deleted_at = NOW(), deleted_by = $2, delete_reason = $3, updated_at = NOW()
     WHERE id = ANY($1::bigint[]) AND deleted_at IS NULL ${isAdmin(u) ? '' : 'AND owner = $2'}`, p);
   return { status: 'success', deleted: r.rowCount, message: `ลบ ${r.rowCount} รายการออกจากรายการจ่ายหมายแล้ว (เก็บประวัติไว้ กู้คืนได้)` };
+};
+
+/** v2.12.0: ระบุพิกัดส่งหมายเอง (ไม่ต้องแนบภาพ) — lat/lng ว่าง = ล้างพิกัด */
+actions.sr_issued_pin = async (d, u) => {
+  const id = Number(d.id) || 0;
+  const clear = d.lat === null || d.lat === '' || d.lat === undefined;
+  const lat = Number(d.lat); const lng = Number(d.lng);
+  if (!clear && !(Number.isFinite(lat) && Number.isFinite(lng) && lat > 5 && lat < 21 && lng > 97 && lng < 106)) throw new HttpError(422, 'พิกัดไม่ถูกต้อง (ต้องอยู่ในประเทศไทย เช่น 17.4144, 102.7881)');
+  const r = await db.query(`UPDATE sr_issued SET pin_lat = $1, pin_lng = $2, pin_by = $3, pin_at = ${clear ? 'NULL' : 'NOW()'}, updated_at = NOW()
+    WHERE id = $4 AND deleted_at IS NULL AND ($5::boolean OR owner = $6)`, [clear ? null : lat, clear ? null : lng, clear ? null : u.username, id, isAdmin(u), u.username]);
+  if (!r.rowCount) throw new HttpError(404, 'ไม่พบรายการ หรือไม่มีสิทธิ์แก้ไข');
+  return { status: 'success', message: clear ? 'ล้างพิกัดที่ระบุเองแล้ว' : 'บันทึกพิกัดส่งหมายแล้ว' };
 };
 
 /** v2.11.4: กู้คืนรายการจ่ายหมายที่ลบ */

@@ -2,6 +2,12 @@
 
 สร้างอัตโนมัติจาก `version.json` ด้วย `npm run version:bump`
 
+## [2.12.0] - 2026-12-11
+### เพิ่ม
+- `sr_issued.pin_lat/pin_lng/pin_by/pin_at` + API `sr_issued_pin` (เจ้าของ/แอดมิน, ว่าง = ล้าง); `js/slts-manual-pin.js` หน้าต่างระบุพิกัด (วางพิกัด/ลิงก์ Google Maps, แตะ/ลากหมุด, GPS)
+- `stopFromIssuedRaw`: พิกัดที่ระบุเอง → ประวัติ → `approxCoord` (ค่าเฉลี่ยพิกัดหมู่/ตำบล/อำเภอ, matchType `approx`, หมุดสีเทา)
+- เปิดแผนที่และหมุด → ซิงค์รายการจ่ายหมายแบบ fresh
+
 ## [2.11.9] - 2026-12-11
 ### แก้ไข
 - `paidItemsFor` รวมทุกไฟล์ของรอบ; `roundMemoNeed` ใช้รายการของรอบโดยตรง + สรุปที่มายอด; `claimScope` = รอบที่ช่วงวันที่ซ้อนกัน (ไม่ใช่ช่วงวันที่ตรงกันพอดี)

@@ -179,6 +179,38 @@
     stopMemo.set(key, out);
     return Object.assign({}, out);
   }
+  /**
+   * v2.12.0: พิกัดโดยประมาณจากประวัติการส่งหมายในพื้นที่เดียวกัน (ค่าเฉลี่ยพิกัด)
+   * หมู่บ้านเดียวกัน (อำเภอ + ตำบล + หมู่) → ตำบลเดียวกัน → อำเภอเดียวกัน — ใช้อ้างอิงการสร้างเส้นทาง (หมุดสีเทา)
+   */
+  const areaName = (v) => String(v || '').replace(/^(อำเภอ|อ\.|ตำบล|ต\.|แขวง|เขต)\s*/, '').replace(/\s+/g, '').trim();
+  let areaCache = { rows: null, n: -1, m: null };
+  function areaIndex() {
+    const rows = (APP() && Array.isArray(APP().allSheetRows)) ? APP().allSheetRows : [];
+    if (areaCache.rows === rows && areaCache.n === rows.length && areaCache.m) return areaCache.m;
+    const m = new Map();
+    const add = (k, lat, lng) => { const a = m.get(k) || { lat: 0, lng: 0, n: 0 }; a.lat += lat; a.lng += lng; a.n += 1; m.set(k, a); };
+    rows.forEach((r) => {
+      const lat = parseFloat(r['ละติจูด (Lat)'] || r['ละติจูด'] || 0); const lng = parseFloat(r['ลองจิจูด (Lng)'] || r['ลองจิจูด'] || 0);
+      if (!(lat > 5 && lat < 21 && lng > 97 && lng < 106)) return;
+      const d = areaName(r['อำเภอ']); const t = areaName(r['ตำบล']);
+      let mo = moo(r['หมู่'] || '');
+      if (!mo) { const mm = String(r['ที่ตั้งส่งหมาย (เต็ม)'] || r['ที่ตั้งส่งหมาย'] || '').match(/(?:ม\.|หมู่ที่|หมู่)\s*([0-9๐-๙]+)/); if (mm) mo = moo(mm[1]); }
+      if (!d) return;
+      add(`d|${d}`, lat, lng);
+      if (t) { add(`t|${d}|${t}`, lat, lng); if (mo) add(`m|${d}|${t}|${mo}`, lat, lng); }
+    });
+    areaCache = { rows, n: rows.length, m };
+    return m;
+  }
+  function approxCoord(it) {
+    const d = areaName(it.district); const t = areaName(it.subdistrict); const mo = moo(it.moo);
+    if (!d) return null;
+    const m = areaIndex();
+    const pick = (k, level) => { const a = m.get(k); return a && a.n ? { lat: a.lat / a.n, lng: a.lng / a.n, level, n: a.n } : null; };
+    return (t && mo && pick(`m|${d}|${t}|${mo}`, `หมู่ ${mo} ต.${t}`)) || (t && pick(`t|${d}|${t}`, `ต.${t}`)) || pick(`d|${d}`, `อ.${d}`);
+  }
+
   function stopFromIssuedRaw(it) {
     const province = String(it.province || defaultProvince()).replace(/^จ(\.|ังหวัด)\s*/, '');
     const caseNumber = caseOf(it).trim();
@@ -195,6 +227,11 @@
       const rh = house(r['บ้านเลขที่'] || '') || house(String(r['ที่ตั้งส่งหมาย (เต็ม)'] || r['ที่ตั้งส่งหมาย'] || '').replace(/^บ้านเลขที่\s*/, '').split(/\s/)[0]);
       if (rh && rh !== h) mt = match('');
     }
+    // v2.12.0: พิกัดที่ระบุเอง (ไม่ต้องแนบภาพ) มาก่อนประวัติ
+    const manual = Number(it.pin_lat) && Number(it.pin_lng) ? { lat: Number(it.pin_lat), lng: Number(it.pin_lng) } : null;
+    if (manual) mt = { hasCoords: true, lat: manual.lat, lng: manual.lng, matchType: 'exact', matchNote: 'พิกัดที่ระบุเอง', manual: true };
+    let approx = null;
+    if (!(mt && mt.hasCoords && mt.lat && mt.lng)) { approx = approxCoord(it); if (approx) mt = { hasCoords: true, lat: approx.lat, lng: approx.lng, matchType: 'approx', matchNote: `พิกัดโดยประมาณ (${approx.level})` }; }
     const hasCoords = Boolean(mt && mt.hasCoords && mt.lat && mt.lng);
     const near = hasCoords && mt.matchType === 'near';
     // v2.9.1: ใช้ "ภาพ" จากประวัติเฉพาะเมื่อเป็นหมายเดียวกันจริง (เลขคดีเดียวกัน + บ้านเดียวกัน)
@@ -221,13 +258,14 @@
       recipient: it.recipient || '', summonType: it.summon_type || '', seq: it.seq || '',
       lat: hasCoords ? Number(mt.lat) : null,
       lng: hasCoords ? Number(mt.lng) : null,
-      imageUrl: hasCoords && sameCaseRow ? (mt.imageUrl || '') : '',
+      imageUrl: hasCoords && sameCaseRow && !manual && !approx ? (mt.imageUrl || '') : '',
+      manualPin: Boolean(manual), approx: Boolean(approx), approxLevel: approx ? approx.level : '',
       dateTime: '',
       deliveryStatus: 'pending',
       capturedPhotoUrl: null, uploadedAt: null, capturedAt: null,
-      matchType: hasCoords ? (near ? 'near' : 'exact') : 'none',
-      matchNote: hasCoords ? (near ? `หมุดใกล้เคียง — ${mt.matchNote || 'หมู่บ้านเดียวกัน'}` : (mt.matchNote || 'ตรงกับประวัติ')) : 'ยังปักหมุดไม่ได้ — ไม่พบพิกัดในระบบ',
-      isMatched: hasCoords && !near,
+      matchType: hasCoords ? (approx ? 'approx' : near ? 'near' : 'exact') : 'none',
+      matchNote: hasCoords ? (approx ? mt.matchNote : near ? `หมุดใกล้เคียง — ${mt.matchNote || 'หมู่บ้านเดียวกัน'}` : (mt.matchNote || 'ตรงกับประวัติ')) : 'ยังปักหมุดไม่ได้ — ไม่พบพิกัดในระบบ',
+      isMatched: hasCoords && !near && !approx,
       hasCoords,
       unpinned: !hasCoords,
     };
@@ -256,7 +294,7 @@
    * คืน { stops, changed, removed }
    */
   const PLACE_KEYS = ['caseNumber', 'houseNo', 'moo', 'locationText', 'subdistrict', 'district', 'province', 'recipient', 'summonType', 'seq', 'locationType', 'localAdminName', 'customOtherLocationName'];
-  const PIN_KEYS = ['lat', 'lng', 'imageUrl', 'matchType', 'matchNote', 'isMatched', 'hasCoords', 'unpinned'];
+  const PIN_KEYS = ['lat', 'lng', 'imageUrl', 'matchType', 'matchNote', 'isMatched', 'hasCoords', 'unpinned', 'manualPin', 'approx', 'approxLevel'];
   let lastQuietSig = '';
   function reconcile(stops, pendingItems) {
     const list = Array.isArray(stops) ? stops : [];
@@ -290,7 +328,13 @@
       // v2.9.1: ภาพอ้างอิงจากประวัติที่เคยติดมาจากคดีอื่น → คำนวณใหม่ครั้งเดียว (ผลถูกจำไว้ ไม่หนัก)
       if (!wrong && !s.__imgV291 && s.imageUrl) { const f0 = stopFromIssued(it); if ((f0.imageUrl || '') !== s.imageUrl) { s.imageUrl = f0.imageUrl || ''; changed = true; } }
       s.__imgV291 = 1;
-      if (wrong && !done && !s.userPinned) {
+      // v2.12.0: พิกัดที่ระบุเองเปลี่ยน / จุดที่ยังไม่มีหมุดแต่หาพิกัดโดยประมาณได้ → ปักหมุดใหม่
+      const pinSig = Number(it.pin_lat) && Number(it.pin_lng) ? `${it.pin_lat},${it.pin_lng}` : '';
+      const pinChanged = (s.__pinSig || '') !== pinSig || (!pinSig && s.manualPin);
+      const needApprox = !s.hasCoords && !s.__approxV1200;
+      s.__pinSig = pinSig; s.__approxV1200 = 1;
+      if ((wrong || pinChanged || needApprox) && !done && (!s.userPinned || pinSig)) {
+        if (pinSig) s.userPinned = false; // พิกัดที่ระบุเองบนเซิร์ฟเวอร์ใช้แทนหมุดที่ปักไว้ในเครื่อง
         const f = stopFromIssued(it);
         for (const k of PIN_KEYS) if ((s[k] == null ? null : s[k]) !== (f[k] == null ? null : f[k])) { s[k] = f[k]; changed = true; }
       }
@@ -318,8 +362,10 @@
     const pin = (s) => s.lat && s.lng && Number(s.lat) > 0 && Number(s.lng) > 0;
     return {
       total: list.length,
-      exact: list.filter((s) => pin(s) && s.matchType !== 'near').length,
+      exact: list.filter((s) => pin(s) && s.matchType !== 'near' && s.matchType !== 'approx').length,
       near: list.filter((s) => pin(s) && s.matchType === 'near').length,
+      approx: list.filter((s) => pin(s) && s.matchType === 'approx').length,
+      manual: list.filter((s) => pin(s) && s.manualPin).length,
       none: list.filter((s) => !pin(s)).length,
     };
   }
@@ -329,14 +375,14 @@
     if (!sm.none) return '';
     return `<div class="slts-unpinned-banner" role="status">
       <i class="fa-solid fa-location-pin-lock"></i>
-      <div><b>ยังปักหมุดไม่ได้ ${sm.none} รายการ</b> <span>(ไม่พบพิกัดหรือข้อมูลใกล้เคียงในระบบ — แสดงไว้ท้ายรายการ ขอบแดงประ)</span>
-      <div class="slts-unpinned-sub">ไปถึงจุดส่งแล้วถ่ายภาพส่งหมาย ระบบจะบันทึกพิกัดให้ใช้ครั้งต่อไป</div></div></div>`;
+      <div><b>ยังปักหมุดไม่ได้ ${sm.none} รายการ</b> <span>(ไม่พบพิกัด/ข้อมูลอำเภอในระบบ — แสดงไว้ท้ายรายการ ขอบแดงประ)</span>
+      <div class="slts-unpinned-sub">กด "ระบุพิกัด" เพื่อวางหมุดเองได้โดยไม่ต้องแนบภาพ หรือถ่ายภาพส่งหมายเมื่อถึงจุดส่ง</div></div></div>`;
   }
 
   /** ข้อความสรุปหลังดึงรายการ */
   function summaryText(stops) {
     const sm = summary(stops);
-    return `ปักหมุดได้ ${sm.exact} · ใกล้เคียง ${sm.near} · ยังปักหมุดไม่ได้ ${sm.none}`;
+    return `ปักหมุดได้ ${sm.exact}${sm.manual ? ` (ระบุเอง ${sm.manual})` : ''} · ใกล้เคียง ${sm.near} · โดยประมาณ ${sm.approx} · ยังปักหมุดไม่ได้ ${sm.none}`;
   }
 
   /** ล้างแคช (เช่น หลังเลื่อนโซน) — ครั้งถัดไปดึงจากเซิร์ฟเวอร์ใหม่ */
@@ -368,7 +414,13 @@
     return `<div class="slts-import-banner"><div><b><i class="fa-solid fa-arrows-rotate"></i> รอบใหม่${st.round.zone_name ? ' · ' + st.round.zone_name : ''}</b><span>${th(st.round.period_start)} – ${th(st.round.period_end)} · ยังไม่มีบัญชีจ่ายหมายของรอบนี้</span></div>
       <button type="button" onclick="window.sltsImportIssuedExcel()"><i class="fa-solid fa-file-excel"></i> นำเข้าบัญชีจ่ายหมาย</button></div>`;
   }
-  SLTS.issuedRoute = { invalidate, checkVersion, syncInfo: () => ({ at: cache.syncedAt || cache.at || 0, count: (cache.items || []).length, pending: (cache.pending || []).length }), roundOf: () => cache.round, roundStatus, importBannerHtml, fetchPending, computePending, buildStops, stopFromIssued, mergeInto, reconcile, addrText, placeOf, summary, summaryText, unpinnedBannerHtml, caseKey, issuedLocText, cache };
+  /** v2.12.0: บันทึกพิกัดที่ระบุเอง (null = ล้าง) */
+  async function setPin(issuedId, lat, lng) {
+    const r = await reportApi('sr_issued_pin', { id: issuedId, lat: lat == null ? null : lat, lng: lng == null ? null : lng });
+    invalidate();
+    return r;
+  }
+  SLTS.issuedRoute = { setPin, approxCoord, invalidate, checkVersion, syncInfo: () => ({ at: cache.syncedAt || cache.at || 0, count: (cache.items || []).length, pending: (cache.pending || []).length }), roundOf: () => cache.round, roundStatus, importBannerHtml, fetchPending, computePending, buildStops, stopFromIssued, mergeInto, reconcile, addrText, placeOf, summary, summaryText, unpinnedBannerHtml, caseKey, issuedLocText, cache };
 })();
 
 /**

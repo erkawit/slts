@@ -489,3 +489,23 @@ html.slts-need-login, html.slts-need-login body { overflow: hidden !important; }
 .slts-wmset select { padding: 8px 10px; border: 1px solid #cbd5e1; border-radius: 10px; font-size: 14px; background: #fff; }
 .slts-wmset canvas { width: 100%; border-radius: 8px; background: #64748b; }
 .slts-wmset small { color: #64748b; font-weight: 400; }
+
+/* v2.12.0: พิกัดที่ระบุเอง / พิกัดโดยประมาณ */
+.slts-mpin.manual { color: #2563eb; } .slts-mpin.approx { color: #9ca3af; }
+.slts-pin-badge.approx-pin { background: linear-gradient(135deg, #9ca3af, #6b7280) !important; box-shadow: 0 4px 10px rgba(107, 114, 128, .4) !important; opacity: .9; }
+.slts-pin-badge.manual-pin { background: linear-gradient(135deg, #3b82f6, #1d4ed8) !important; box-shadow: 0 4px 10px rgba(37, 99, 235, .45) !important; }
+.slts-match-approx { background: #f9fafb !important; border-color: #d1d5db !important; border-style: dashed !important; }
+.slts-pin-set-btn { white-space: nowrap; display: inline-flex; align-items: center; gap: 4px; margin: 4px 0 0 6px; padding: 1px 8px; border-radius: 999px; border: 1px solid #cbd5e1; background: #fff; color: #334155; font-size: 10px; font-weight: 700; cursor: pointer; }
+.slts-pin-set-btn:hover { background: #eff6ff; border-color: #93c5fd; color: #1d4ed8; }
+.slts-pin-set-btn.need { background: #1e293b; border-color: #1e293b; color: #fff; }
+.slts-mpin-popup { width: min(560px, 96vw) !important; }
+.slts-mpinbox { text-align: left; font-size: 13px; }
+.slts-mpinbox .mp-head { background: #f1f5f9; border-radius: 10px; padding: 8px 10px; margin-bottom: 8px; line-height: 1.45; }
+.slts-mpinbox .mp-head div { color: #475569; font-size: 12px; }
+.slts-mpinbox .mp-head small { color: #64748b; }
+.slts-mpinbox .mp-map { height: 280px; border-radius: 10px; border: 1px solid #cbd5e1; overflow: hidden; }
+.slts-mpinbox .mp-hint { font-size: 11px; color: #64748b; margin: 4px 0 6px; }
+.slts-mpinbox .mp-row { display: flex; gap: 6px; align-items: stretch; flex-wrap: wrap; }
+.slts-mpinbox .mp-row .swal2-input { flex: 1 1 240px; margin: 0; height: 40px; font-size: 13px; }
+.slts-mpinbox .mp-gps { flex: none; border: 1px solid #2563eb; color: #1d4ed8; background: #eff6ff; border-radius: 8px; padding: 0 10px; font-weight: 700; font-size: 12px; }
+.slts-mpinbox .mp-msg { font-size: 11px; color: #b45309; min-height: 14px; margin-top: 4px; }
