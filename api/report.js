@@ -873,6 +873,18 @@ actions.sr_memo_save = async (d, u) => {
     return { status: 'success', id: memoId, message: 'บันทึกรายงานเรียบร้อยแล้ว' };
   });
 };
+/** v2.11.8: เปลี่ยนวันที่ในบัญชีขอเบิกจ่ายค่านำส่งคำคู่ความ (หมายฟรี) — เช่น วันเบิกตรงวันหยุด */
+actions.sr_memo_receipt_date = async (d, u) => {
+  const id = Number(d.id) || 0;
+  const v = str(d.receipt_date);
+  if (v && !/^\d{4}-\d{2}-\d{2}$/.test(v)) throw new HttpError(422, 'รูปแบบวันที่ไม่ถูกต้อง');
+  const { rows: [m] } = await db.query('SELECT created_by FROM sr_memos WHERE id = $1', [id]);
+  if (!m) throw new HttpError(404, 'ไม่พบรายงาน');
+  if (!isAdmin(u) && m.created_by !== u.username) throw new HttpError(403, 'คุณไม่มีสิทธิ์แก้ไขรายงานนี้');
+  await db.query('UPDATE sr_memos SET receipt_date = $1, updated_at = NOW() WHERE id = $2', [v, id]);
+  return { status: 'success', receipt_date: v, message: 'เปลี่ยนวันที่ในบัญชีแล้ว' };
+};
+
 actions.sr_memo_delete = async (d, u) => {
   const id = Number(d.id) || 0;
   const { rows: [m] } = await db.query('SELECT created_by FROM sr_memos WHERE id = $1', [id]);

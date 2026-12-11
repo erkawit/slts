@@ -196,6 +196,24 @@
     return d.toISOString().slice(0, 10);
   }
 
+  /** v2.11.8: วันหยุดราชการที่วันที่ตายตัว (วันหยุดตามจันทรคติ/วันหยุดชดเชยต้องตรวจเอง) → ชื่อวันหยุด หรือ '' */
+  const FIXED_HOLIDAYS = { '01-01': 'วันขึ้นปีใหม่', '04-06': 'วันจักรี', '04-13': 'วันสงกรานต์', '04-14': 'วันสงกรานต์', '04-15': 'วันสงกรานต์',
+    '05-01': 'วันแรงงานแห่งชาติ', '05-04': 'วันฉัตรมงคล', '06-03': 'วันเฉลิมพระชนมพรรษาสมเด็จพระราชินี', '07-28': 'วันเฉลิมพระชนมพรรษา ร.10',
+    '08-12': 'วันแม่แห่งชาติ', '10-13': 'วันนวมินทรมหาราช', '10-23': 'วันปิยมหาราช', '12-05': 'วันพ่อแห่งชาติ', '12-10': 'วันรัฐธรรมนูญ', '12-31': 'วันสิ้นปี' };
+  function holidayName(iso) {
+    const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(iso || '')); if (!m) return '';
+    const d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3])); const dow = d.getUTCDay();
+    if (dow === 0) return 'วันอาทิตย์'; if (dow === 6) return 'วันเสาร์';
+    return FIXED_HOLIDAYS[`${m[2]}-${m[3]}`] || '';
+  }
+  /** วันทำการก่อนหน้า/ถัดไป (ข้ามเสาร์-อาทิตย์และวันหยุดตายตัว) */
+  function shiftWorkday(iso, dir) {
+    const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(iso || '')); if (!m) return '';
+    const d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]));
+    for (let i = 0; i < 15; i++) { d.setUTCDate(d.getUTCDate() + (dir < 0 ? -1 : 1)); const v = d.toISOString().slice(0, 10); if (!holidayName(v)) return v; }
+    return iso;
+  }
+
   /** ผลการส่งที่ต้องเสนอศาลมีคำสั่ง: "ส่งไม่ได้..." ทุกกรณี และ "อื่นๆ" */
   function needsCourtOrder(code) {
     const c = String(code || '');
@@ -1187,7 +1205,7 @@
 
   const api = {
     parsePhotoDateText,
-    otherFromResult, isSignedResult, page2Mode, needsCourtOrder, effectiveFileType, receiptFriday, thNorm, THAI_MONTHS, THAI_MONTHS_SHORT, RESULT_CODES, FILE_TYPES, POSTING_CHOICES, SEND_METHODS, UDON_POSTCODES, TEMPLATE_LABELS,
+    otherFromResult, isSignedResult, page2Mode, needsCourtOrder, effectiveFileType, receiptFriday, holidayName, shiftWorkday, thNorm, THAI_MONTHS, THAI_MONTHS_SHORT, RESULT_CODES, FILE_TYPES, POSTING_CHOICES, SEND_METHODS, UDON_POSTCODES, TEMPLATE_LABELS,
     toThaiDigits, toArabicDigits, ymd, toIso, todayIso, parseThaiTextDate, thaiDateLong, thaiDateParts, thaiDateText, thaiDateShort,
     bahtText, money2, moneyShort, parseMoney, resultText, resultCodeOf, isNoticeResult, cleanDistrict, cleanSubdistrict,
     districtKey, subKey, postcodeFor, caseKindOf, parseAddress, isTNo, receiptText, fiscalYearBE, isEfilingCase, normReceipt, receiptDocText, parseReceiptRef, nextReceiptNo,

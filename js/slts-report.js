@@ -2076,7 +2076,7 @@
             <button class="sr-btn sm" data-mword="${m.id}"><i class="fa-solid fa-file-word"></i> บันทึกข้อความ Word</button>
             <button class="sr-btn sm" data-mpdf="${m.id}"><i class="fa-solid fa-file-pdf"></i> PDF</button>
             ${t.type === 'paid' ? `<button class="sr-btn sm primary" data-apdf="${m.id}" title="ระบุวันที่จ่ายหมายก่อนพิมพ์"><i class="fa-solid fa-file-pdf"></i> บัญชีเบิก (แบบ 25.)</button><button class="sr-btn sm" data-axlsx="${m.id}"><i class="fa-solid fa-file-excel"></i> บัญชีเบิก Excel</button>`
-              : `<button class="sr-btn sm primary" data-rpdf="${m.id}"><i class="fa-solid fa-file-pdf"></i> ใบสำคัญรับเงิน</button><button class="sr-btn sm" data-rxlsx="${m.id}"><i class="fa-solid fa-file-excel"></i> ใบสำคัญ Excel</button>`}
+              : `<button class="sr-btn sm primary" data-rpdf="${m.id}"><i class="fa-solid fa-file-pdf"></i> ใบสำคัญรับเงิน</button><button class="sr-btn sm" data-rxlsx="${m.id}"><i class="fa-solid fa-file-excel"></i> ใบสำคัญ Excel</button><button class="sr-btn sm" data-rdate="${m.id}" title="เปลี่ยนวันที่มุมขวาบนของบัญชี (เช่น ตรงวันหยุด)"><i class="fa-solid fa-calendar-day"></i> วันที่ ${esc(L.thaiDateShort(m.receipt_date || L.receiptFriday(m.period_start)))}${L.holidayName(m.receipt_date || L.receiptFriday(m.period_start)) ? ' <span class="sr-chip warn">วันหยุด</span>' : ''}</button>`}
             <button class="sr-btn sm" data-medit="${m.id}" title="แก้ไขเลขที่/วันที่/ผู้ลงนาม"><i class="fa-solid fa-pen"></i> แก้ไข</button></div>
             <div class="sr-muted"><span class="sr-chip ok">จัดทำแล้ว</span> ${m.doc_no ? 'ที่ ' + esc(m.doc_no) + ' · ' : ''}${esc(L.thaiDateText(m.doc_date))} · ${m.item_count} เรื่อง ${L.money2(m.total_amount)} บาท${(Number(m.item_count) !== t.n || Math.abs(Number(m.total_amount) - t.sum) > 0.005) ? ` <span class="sr-chip warn">ยอดในรอบเปลี่ยนเป็น ${t.n} เรื่อง ${L.money2(t.sum)} บาท — กดแก้ไข</span>` : ''}</div>`
           : c.repDone ? `<button class="sr-btn primary" data-p3-make="${t.type}"><i class="fa-solid fa-wand-magic-sparkles"></i> จัดทำบันทึกข้อความ${t.label}</button>`
@@ -2390,7 +2390,7 @@
         try { await makeRoundMemo(mk.dataset.p3Make, D); toast('success', 'จัดทำบันทึกข้อความแล้ว'); } catch (er) { fail(er); }
         return renderFlow(body);
       }
-      const mb = e.target.closest('#flPhase3 [data-mword],#flPhase3 [data-mpdf],#flPhase3 [data-axlsx],#flPhase3 [data-apdf],#flPhase3 [data-rxlsx],#flPhase3 [data-rpdf],#flPhase3 [data-medit]');
+      const mb = e.target.closest('#flPhase3 [data-mword],#flPhase3 [data-mpdf],#flPhase3 [data-axlsx],#flPhase3 [data-apdf],#flPhase3 [data-rxlsx],#flPhase3 [data-rpdf],#flPhase3 [data-medit],#flPhase3 [data-rdate]');
       if (mb) return memoAction(mb, () => renderFlow(body));
       if (prevClick) return prevClick.call(body, e);
     };
@@ -3274,7 +3274,7 @@
   }
   /** ปุ่มเอกสารของบันทึกข้อความ (data-mword / mpdf / axlsx / apdf / rxlsx / rpdf / medit / mdel) */
   async function memoAction(b, after) {
-      const id = Number(b.dataset.mword || b.dataset.mpdf || b.dataset.rxlsx || b.dataset.rpdf || b.dataset.axlsx || b.dataset.apdf || b.dataset.medit || b.dataset.mdel);
+      const id = Number(b.dataset.mword || b.dataset.mpdf || b.dataset.rxlsx || b.dataset.rpdf || b.dataset.axlsx || b.dataset.apdf || b.dataset.medit || b.dataset.mdel || b.dataset.rdate);
       try {
         if (b.dataset.mdel) {
           const ok = await Swal.fire({ icon: 'warning', title: 'ลบรายงานนี้?', showCancelButton: true, confirmButtonText: 'ลบ', cancelButtonText: 'ยกเลิก', confirmButtonColor: '#b91c1c' });
@@ -3283,6 +3283,13 @@
         }
         const { memo, items } = await api('sr_memo_get', { id });
         if (b.dataset.medit) return openMemoForm(memo.report_type, { memo, items });
+        // v2.11.8: บัญชีขอเบิกจ่ายค่านำส่งคำคู่ความ (หมายฟรี) — ยืนยัน/เปลี่ยนวันที่มุมขวาบนก่อนพิมพ์
+        if (b.dataset.rpdf || b.dataset.rxlsx || b.dataset.rdate) {
+          const rd = await askReceiptDate(memo);
+          if (!rd) return;
+          memo.receipt_date = rd;
+          if (b.dataset.rdate) return (after || renderSub)();
+        }
         if (b.dataset.mword) {
           const tpl = await template(memo.report_type === 'paid' ? 'memo_paid' : 'memo_free');
           downloadBlob(await DOCX.fillReportDocx(tpl, E.memoVars(memo), []), `บันทึกข้อความ-${memo.report_type === 'paid' ? 'หมายมีเงิน' : 'หมายฟรี'}-${(memo.round_label || id).toString().replace(/[\\/:*?"<>|]/g, '-')}.docx`);
@@ -3292,6 +3299,36 @@
         else if (b.dataset.apdf) await accExpense(memo, 'pdf');
         else if (b.dataset.rpdf) await openPdf(E.receiptPrintHtml(memo, items, baseUrl()), `ใบสำคัญรับเงิน-หมายฟรี-${memo.round_label || id}`);
       } catch (er) { fail(er); }
+  }
+
+  /** วันที่ในบัญชีขอเบิกจ่ายค่านำส่งคำคู่ความ: ค่าตั้งต้นวันศุกร์สัปดาห์ที่ 3 — เปลี่ยนได้ (เช่น ตรงวันหยุด) และบันทึกไว้กับบันทึกข้อความ */
+  async function askReceiptDate(memo) {
+    const def = memo.receipt_date || L.receiptFriday(memo.period_start) || L.todayIso();
+    const r = await Swal.fire({
+      title: 'วันที่ในบัญชีขอเบิกจ่ายค่านำส่งคำคู่ความ', icon: 'question',
+      html: `<div style="text-align:left">วันที่ที่จะพิมพ์มุมขวาบน (ตั้งต้น: วันศุกร์ของสัปดาห์ที่ 3 ของรอบ${memo.period_start ? ` = ${esc(L.thaiDateText(L.receiptFriday(memo.period_start)))}` : ''})
+        <input type="date" id="sr_rdate" class="swal2-input" style="width:auto;display:block;margin:10px 0" value="${esc(def)}">
+        <div id="sr_rdate_note" class="sr-muted" style="min-height:20px"></div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px"><button type="button" class="sr-btn sm" id="sr_rdate_prev">« วันทำการก่อนหน้า</button><button type="button" class="sr-btn sm" id="sr_rdate_next">วันทำการถัดไป »</button><button type="button" class="sr-btn sm" id="sr_rdate_def">วันศุกร์สัปดาห์ที่ 3</button></div>
+        <div class="sr-muted" style="margin-top:8px">ระบบเตือนเฉพาะเสาร์-อาทิตย์และวันหยุดที่วันที่ตายตัว · วันหยุดตามจันทรคติ/วันหยุดชดเชย/วันหยุดพิเศษ กรุณาตรวจเอง</div></div>`,
+      showCancelButton: true, confirmButtonText: 'ใช้วันที่นี้', cancelButtonText: 'ยกเลิก',
+      didOpen: (pop) => {
+        const inp = pop.querySelector('#sr_rdate'); const note = pop.querySelector('#sr_rdate_note');
+        const chk = () => { const h = L.holidayName(inp.value); note.innerHTML = h ? `<span style="color:#b45309"><i class="fa-solid fa-triangle-exclamation"></i> ${esc(L.thaiDateText(inp.value))} ตรงกับ${esc(h)} — เปลี่ยนเป็นวันทำการได้ด้วยปุ่มด้านล่าง</span>` : (inp.value ? `<span style="color:#166534"><i class="fa-solid fa-check"></i> ${esc(L.thaiDateText(inp.value))}</span>` : ''); };
+        inp.addEventListener('input', chk); inp.addEventListener('change', chk);
+        pop.querySelector('#sr_rdate_prev').onclick = () => { inp.value = L.shiftWorkday(inp.value, -1); chk(); };
+        pop.querySelector('#sr_rdate_next').onclick = () => { inp.value = L.shiftWorkday(inp.value, 1); chk(); };
+        pop.querySelector('#sr_rdate_def').onclick = () => { inp.value = L.receiptFriday(memo.period_start) || inp.value; chk(); };
+        chk();
+      },
+      preConfirm: () => { const v = document.getElementById('sr_rdate').value; if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) { Swal.showValidationMessage('กรุณาระบุวันที่'); return false; } return v; },
+    });
+    if (!r.isConfirmed) return '';
+    if (r.value !== (memo.receipt_date || '')) {
+      try { await api('sr_memo_receipt_date', { id: memo.id, receipt_date: r.value }); R.memosAt = 0; const mm = (R.memos || []).find((x) => x.id === memo.id); if (mm) mm.receipt_date = r.value; }
+      catch (e) { fail(e); return ''; }
+    }
+    return r.value;
   }
 
   const roleOf = (rec) => ((String(rec || '').match(/(จำเลย|โจทก์|ผู้ร้องสอด|ผู้ร้อง|ผู้คัดค้าน|ผู้เสียหาย|ผู้ประกัน|นายประกัน|บุคคลภายนอก)(ร่วม)?(ที่\s*\d+)?/) || [''])[0] || 'ผู้รับ').replace(/ที่\s+(\d)/, 'ที่ $1');
@@ -3547,7 +3584,10 @@
     if (type !== 'paid' && g('receipt_date') && g('period_start')) {
       let rdTouched = Boolean(m.receipt_date);
       g('receipt_date').addEventListener('input', () => { rdTouched = true; });
-      g('period_start').addEventListener('change', () => { if (!rdTouched) g('receipt_date').value = L.receiptFriday(g('period_start').value); });
+      g('period_start').addEventListener('change', () => { if (!rdTouched) g('receipt_date').value = L.receiptFriday(g('period_start').value); hol(); });
+      const hn = document.createElement('div'); hn.className = 'sr-muted'; g('receipt_date').parentNode.appendChild(hn);
+      const hol = () => { const h = L.holidayName(g('receipt_date').value); hn.innerHTML = h ? `<span style="color:#b45309">ตรงกับ${esc(h)}</span> <button type="button" class="sr-btn sm">วันทำการก่อนหน้า</button>` : ''; const bt = hn.querySelector('button'); if (bt) bt.onclick = () => { g('receipt_date').value = L.shiftWorkday(g('receipt_date').value, -1); rdTouched = true; hol(); }; };
+      g('receipt_date').addEventListener('change', hol); hol();
     }
     let dup = [];
     const ITEM_COLS = [['case_no', 'หมายเลขคดี', 110], ['issue_date', 'วันที่จ่าย', 125, 'date'], ['serve_date', 'วันที่ส่ง', 125, 'date'], ['summon_type', 'หมายอะไร', 140], ['recipient_role', 'ส่งให้ใคร', 90],
