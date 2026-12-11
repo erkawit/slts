@@ -428,3 +428,4 @@ html.pc-sidebar #srTabs { display: none; } /* เมนูย่อยอยู�
 .sr-p3-sum { margin-bottom: 8px; }
 .sr-p3-docs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
 .sr-prefill .sr-input.sm, .sr-prefill .sr-select.sm { padding: 4px 6px; font-size: 13px; }
+.sr-pf-bulk { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; padding: 8px 10px; background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 10px; }

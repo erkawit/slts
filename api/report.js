@@ -637,6 +637,7 @@ actions.sr_issued_upsert = async (d, u) => {
     if (rc) {
       const patch = { black_no: it.black_no, red_no: it.red_no, t_no: it.t_no };
       if (rc.case_kind) patch.case_kind = s(rc.case_kind, 20);
+      if (/^\d{4}-\d{2}-\d{2}$/.test(str(rc.issue_date))) patch.issue_date = str(rc.issue_date);
       await db.query(`UPDATE sr_issued SET report = report || $1::jsonb WHERE id = $2 AND report IS NOT NULL AND jsonb_typeof(report) = 'object'`, [JSON.stringify(patch), id]);
     }
     return { status: 'success', id, message: 'แก้ไขข้อมูลหมายเรียบร้อยแล้ว' };
@@ -740,15 +741,18 @@ actions.sr_issued_prefill = async (d, u) => {
     if (x.letter_no !== undefined) pf.letter_no = s(x.letter_no, 120);
     if (x.letter_date !== undefined) pf.letter_date = /^\d{4}-\d{2}-\d{2}$/.test(str(x.letter_date)) ? str(x.letter_date) : '';
     pf.at = new Date().toISOString(); pf.by = u.username;
+    // v2.11.3: วันที่จ่ายหมาย (ผู้ใช้ระบุเอง) → entry_date และ issue_date ของแบบรายงานที่บันทึกแล้ว
+    const ed = x.entry_date !== undefined ? (/^\d{4}-\d{2}-\d{2}$/.test(str(x.entry_date)) ? str(x.entry_date) : '') : null;
     let report = r.report;
     if (report && typeof report === 'string') { try { report = JSON.parse(report); } catch (_) { report = null; } }
     if (report && typeof report === 'object') {
       report = { ...report };
       if (pf.letter_no) report.letter_no = pf.letter_no;
       if (pf.letter_date) report.letter_date = pf.letter_date;
+      if (ed) report.issue_date = ed;
     }
-    await db.query('UPDATE sr_issued SET prefill = $1::jsonb, report = COALESCE($2::jsonb, report), updated_at = NOW() WHERE id = $3',
-      [JSON.stringify(pf), report ? JSON.stringify(report) : null, r.id]);
+    await db.query('UPDATE sr_issued SET prefill = $1::jsonb, report = COALESCE($2::jsonb, report), entry_date = COALESCE($4, entry_date), updated_at = NOW() WHERE id = $3',
+      [JSON.stringify(pf), report ? JSON.stringify(report) : null, r.id, ed]);
     saved += 1;
   }
   return { status: 'success', saved, message: `บันทึกข้อมูลล่วงหน้า ${saved} รายการ` };

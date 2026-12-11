@@ -1073,6 +1073,7 @@
         ${f('plaintiff', 'โจทก์', 'sr-span2')}${f('payer_court', 'ผู้วางเงิน / ศาลต้นทาง')}${f('defendant', 'จำเลย', 'sr-span2')}${f('summon_type', 'หมายอะไร')}
         ${f('recipient', 'หมายถึงใคร', 'sr-span2')}${f('receipt_ref', 'ใบเสร็จ (หมายเงิน)')}
         ${f('house_no', 'บ้านเลขที่')}${f('moo', 'หมู่')}${f('soi', 'ซอย')}${f('road', 'ถนน')}${f('subdistrict', 'ตำบล')}${f('district', 'อำเภอ')}
+        <div class="sr-field"><label>วันที่จ่ายหมาย</label><input type="date" class="sr-input" id="ie_entry_date" value="${esc(it.entry_date || '')}"></div>
       </div>`,
       preConfirm: () => {
         const o = {};
@@ -1080,7 +1081,7 @@
           .forEach((k) => { o[k] = $('#ie_' + k).value.trim(); });
         if (!o.t_no && !o.black_no) { Swal.showValidationMessage('กรุณาระบุเลขหมาย ต. หรือคดีหมายเลขดำ'); return false; }
         o.address_raw = [o.house_no, o.moo && 'ม. ' + o.moo, o.soi && 'ซ. ' + o.soi, o.road && 'ถ. ' + o.road].filter(Boolean).join(' ');
-        o.seq = it.seq || 0; o.server_name = it.server_name || myName(); o.result_text = it.result_text || ''; o.entry_date = it.entry_date || '';
+        o.seq = it.seq || 0; o.server_name = it.server_name || myName(); o.result_text = it.result_text || ''; o.entry_date = $('#ie_entry_date').value || '';
         return o;
       },
     });
@@ -1088,7 +1089,8 @@
     const v = r.value;
     const caseChanged = it.id && it.report && ['black_no', 'red_no', 't_no'].some((k) => String(it[k] || '') !== String(v[k] || ''));
     const payload = { id: it.id || 0, item: v };
-    if (caseChanged) payload.report_case = { case_kind: L.caseKindOf(v.black_no) };
+    const payChanged = it.id && it.report && v.entry_date && v.entry_date !== (it.entry_date || '');
+    if (caseChanged || payChanged) payload.report_case = { case_kind: L.caseKindOf(v.black_no), issue_date: payChanged ? v.entry_date : '' };
     try { const out = await api('sr_issued_upsert', payload); await loadIssued(); renderSub(); toast('success', out.message + (caseChanged ? ' · อัปเดตเลขคดีในแบบรายงานแล้ว' : '')); } catch (e) { fail(e); }
   }
 
@@ -1105,7 +1107,7 @@
     const fr = freeRateFor(it);
     const prof = profile();
     const d = {
-      issue_date: it.entry_date || it.period_start || L.todayIso(),
+      issue_date: payDateOf(it) || it.period_start || L.todayIso(),
       send_method: 'ส่งโดยเจ้าพนักงาน',
       server_name: meInfo().full || it.server_name || myName(),
       serve_date: firstTime ? L.toIso(firstTime) : L.todayIso(),
@@ -1721,6 +1723,7 @@
   }
   function validate(r) {
     const p = [];
+    if (r.issue_date && r.serve_date && r.issue_date > r.serve_date) p.push('วันที่จ่ายหมายต้องไม่หลังวันที่ส่งหมาย');
     if (!r.serve_date) p.push('• ยังไม่ได้ระบุวันที่ส่งหมาย');
     if (!r.result_code) p.push('• ยังไม่ได้เลือกผลการส่งหมาย');
     if (!r.reporter_position) p.push('• ยังไม่ได้ระบุตำแหน่งผู้บันทึกผลหมาย');
@@ -2073,42 +2076,73 @@
   // ------------------------------------------------------------------
   // v2.11.0: ระบุเลขใบเสร็จ (หมายเงิน) / เลขหนังสือนำส่ง (หมาย ต.) ล่วงหน้า ในขั้นที่ 1
   // ------------------------------------------------------------------
+  /** v2.11.3: วันที่จ่ายหมายที่ "ทราบจริง" (ระบุเอง / จากบัญชีใบเสร็จ / ในรายงาน) — '' = ยังไม่ทราบ */
+  function payDateOf(it) {
+    const r = it.report || {};
+    return it.entry_date || (r.issue_date && r.issue_date !== it.period_start ? r.issue_date : '') || '';
+  }
   function prefillVals(it) {
     const r = it.report || {}; const sc = it.receipt_scan || {}; const ref = L.parseReceiptRef(it.receipt_ref || '') || {};
     const type = r.rcpt_type || sc.type || ref.type || (L.isEfilingCase(it) ? 'efiling' : 'pink');
     const raw = (v) => String(v || '').replace(/^D/, '').replace(/^ค\s*/, '');
     return { type, book: raw(r.rcpt_book || sc.book || ref.book), no: raw(r.rcpt_no || sc.no || ref.no),
-      letter_no: r.letter_no || (it.prefill && it.prefill.letter_no) || '', letter_date: (it.prefill && it.prefill.letter_date) || r.letter_date || '' };
+      letter_no: r.letter_no || (it.prefill && it.prefill.letter_no) || '', letter_date: (it.prefill && it.prefill.letter_date) || r.letter_date || '',
+      pay_date: payDateOf(it) };
   }
   function prefillHtml(D) {
-    const list = D.issued.filter((it) => it.money_type === 'paid' || it.kind === 'T');
+    const list = D.issued;
     if (!list.length) return '';
-    const missing = list.filter((it) => { const v = prefillVals(it); return (it.money_type === 'paid' && (!v.book || !v.no)) || (it.kind === 'T' && !v.letter_no); });
+    const missPay = list.filter((it) => !payDateOf(it));
+    const missing = list.filter((it) => { const v = prefillVals(it); return !v.pay_date || (it.money_type === 'paid' && (!v.book || !v.no)) || (it.kind === 'T' && !v.letter_no); });
+    const hasPaid = list.some((it) => it.money_type === 'paid'); const hasT = list.some((it) => it.kind === 'T');
     const rows = list.map((it) => { const v = prefillVals(it); const paid = it.money_type === 'paid'; const T = it.kind === 'T';
+      const sd = (it.report && it.report.serve_date) || photoServeIso(null, it);
+      const late = v.pay_date && sd && v.pay_date > sd;
       return `<tr data-pf="${it.id}"><td>${esc(it.seq || '')}</td><td><b>${esc(caseNoOf(it))}</b>${T ? ' <span class="sr-chip">หมาย ต.</span>' : ''}</td><td>${esc(it.recipient)}</td>
-        <td>${paid ? `<select class="sr-select sm" data-pf-k="type"><option value="pink" ${v.type !== 'efiling' ? 'selected' : ''}>ชมพู</option><option value="efiling" ${v.type === 'efiling' ? 'selected' : ''}>e-Filing</option></select>` : '<span class="sr-muted">หมายฟรี</span>'}</td>
-        <td>${paid ? `<input class="sr-input sm" data-pf-k="book" value="${esc(v.book)}" placeholder="เล่มที่" style="width:90px"> / <input class="sr-input sm" data-pf-k="no" value="${esc(v.no)}" placeholder="เลขที่" style="width:90px">` : ''}</td>
-        <td>${T ? `<span class="sr-muted">ศย304.019/</span><input class="sr-input sm" data-pf-k="letter_no" value="${esc(v.letter_no)}" placeholder="เลขที่หนังสือ" style="width:110px"> <input type="date" class="sr-input sm" data-pf-k="letter_date" value="${esc(v.letter_date)}">` : ''}</td></tr>`; }).join('');
-    return `<details class="sr-gap sr-prefill" ${FL.open === 'prefill' || (missing.length && FL.open !== 'x') ? 'open' : ''}><summary><i class="fa-solid fa-receipt"></i> ระบุเลขใบเสร็จ (หมายเงิน) / เลขหนังสือนำส่ง (หมาย ต.) ไว้ก่อน — ${missing.length ? `<b style="color:#b45309">ยังไม่ครบ ${missing.length}</b> จาก ${list.length} รายการ` : `ครบ ${list.length} รายการ`}</summary>
-      <div class="sr-muted" style="margin:6px 0">กรอกไว้ตอนนี้ ระบบจะเติมในแบบรายงานหมายให้ตอนรายงาน (หรืออัปเดตรายงานที่บันทึกแล้ว) · นำเข้าใบเสร็จจาก PDF/ภาพ ได้ที่ปุ่มในขั้นที่ 2</div>
-      <div class="sr-scroll" style="max-height:340px"><table class="sr-table"><thead><tr><th>ที่</th><th>เลขคดี</th><th>ผู้รับ</th><th>ใบเสร็จ</th><th>เล่มที่ / เลขที่</th><th>หนังสือนำส่ง (หมาย ต.)</th></tr></thead><tbody>${rows}</tbody></table></div>
+        <td style="white-space:nowrap"><input type="date" class="sr-input sm" data-pf-k="pay_date" value="${esc(v.pay_date)}" ${sd ? `max="${esc(sd)}"` : ''} title="วันที่จ่ายหมาย (ต้องไม่หลังวันที่ส่งหมาย)">${late ? ' <span class="sr-chip warn">หลังวันที่ส่ง</span>' : ''}${sd ? `<div class="sr-muted">ส่ง ${esc(L.thaiDateShort(sd))}</div>` : ''}</td>
+        ${hasPaid ? `<td>${paid ? `<select class="sr-select sm" data-pf-k="type"><option value="pink" ${v.type !== 'efiling' ? 'selected' : ''}>ชมพู</option><option value="efiling" ${v.type === 'efiling' ? 'selected' : ''}>e-Filing</option></select>` : '<span class="sr-muted">หมายฟรี</span>'}</td>
+        <td>${paid ? `<input class="sr-input sm" data-pf-k="book" value="${esc(v.book)}" placeholder="เล่มที่" style="width:90px"> / <input class="sr-input sm" data-pf-k="no" value="${esc(v.no)}" placeholder="เลขที่" style="width:90px">` : ''}</td>` : ''}
+        ${hasT ? `<td>${T ? `<span class="sr-muted">ศย304.019/</span><input class="sr-input sm" data-pf-k="letter_no" value="${esc(v.letter_no)}" placeholder="เลขที่หนังสือ" style="width:110px"> <input type="date" class="sr-input sm" data-pf-k="letter_date" value="${esc(v.letter_date)}">` : ''}</td>` : ''}</tr>`; }).join('');
+    const firstServe = earliestServe(list);
+    const defPay = (D.per && D.per.start) || '';
+    return `<details class="sr-gap sr-prefill" ${FL.open === 'prefill' || (missing.length && FL.open !== 'x') ? 'open' : ''}><summary><i class="fa-solid fa-calendar-check"></i> ระบุวันที่จ่ายหมาย${hasPaid ? ' / เลขใบเสร็จ' : ''}${hasT ? ' / เลขหนังสือนำส่ง (หมาย ต.)' : ''} ไว้ก่อน — ${missPay.length ? `<b style="color:#b45309">ยังไม่ทราบวันที่จ่ายหมาย ${missPay.length}</b> จาก ${list.length} รายการ` : missing.length ? `<b style="color:#b45309">ยังไม่ครบ ${missing.length}</b> จาก ${list.length} รายการ` : `ครบ ${list.length} รายการ`}</summary>
+      <div class="sr-pf-bulk"><b>วันที่จ่ายหมาย</b> <input type="date" class="sr-input sm" id="pfBulkDate" value="${esc(defPay)}" ${firstServe ? `max="${esc(firstServe)}"` : ''}>
+        <button type="button" class="sr-btn sm" data-pf-bulk="empty">ใส่ให้รายการที่ยังไม่ระบุ (${missPay.length})</button>
+        <button type="button" class="sr-btn sm" data-pf-bulk="all">ใส่ให้ทุกรายการ</button>
+        <span class="sr-muted">วันที่จ่ายหมายต้องไม่หลังวันที่ส่งหมาย${firstServe ? ` (ส่งหมายเร็วที่สุด ${esc(L.thaiDateShort(firstServe))})` : ''} · ใช้ในแบบรายงานหมาย และบัญชีเบิก</span></div>
+      <div class="sr-muted" style="margin:6px 0">กรอกไว้ตอนนี้ ระบบจะเติมในแบบรายงานหมายให้ตอนรายงาน (และอัปเดตรายงานที่บันทึกแล้ว)${hasPaid ? ' · นำเข้าใบเสร็จจาก PDF/ภาพ ได้ที่ปุ่มในขั้นที่ 2' : ''}</div>
+      <div class="sr-scroll" style="max-height:380px"><table class="sr-table"><thead><tr><th>ที่</th><th>เลขคดี</th><th>ผู้รับ</th><th>วันที่จ่ายหมาย</th>${hasPaid ? '<th>ใบเสร็จ</th><th>เล่มที่ / เลขที่</th>' : ''}${hasT ? '<th>หนังสือนำส่ง (หมาย ต.)</th>' : ''}</tr></thead><tbody>${rows}</tbody></table></div>
       <div class="sr-toolbar" style="margin-top:8px"><span class="grow"></span><button class="sr-btn primary" data-fl-pf-save><i class="fa-solid fa-floppy-disk"></i> บันทึกข้อมูลที่ระบุไว้</button></div></details>`;
   }
   async function savePrefill(body) {
-    const rc = []; const pf = [];
+    const rc = []; const pf = []; const late = [];
     $$('tr[data-pf]', body).forEach((tr) => {
       const it = R.issued.find((x) => x.id === Number(tr.dataset.pf)); if (!it) return;
       const v0 = prefillVals(it); const val = (k) => { const el = tr.querySelector(`[data-pf-k="${k}"]`); return el ? el.value.trim() : undefined; };
       const book = val('book'); const no = val('no'); const type = val('type');
       if (book !== undefined && book && no && (book !== v0.book || no !== v0.no || type !== v0.type)) rc.push({ id: it.id, type, book, no, src: 'ระบุล่วงหน้า' });
+      const row = { id: it.id }; let ch = false;
       const ln = val('letter_no'); const ld = val('letter_date');
-      if (ln !== undefined && (ln !== v0.letter_no || (ld || '') !== (v0.letter_date || ''))) pf.push({ id: it.id, letter_no: ln, letter_date: ld });
+      if (ln !== undefined && (ln !== v0.letter_no || (ld || '') !== (v0.letter_date || ''))) { row.letter_no = ln; row.letter_date = ld; ch = true; }
+      const pd = val('pay_date');
+      if (pd !== undefined && pd && pd !== v0.pay_date) {
+        row.entry_date = pd; ch = true;
+        const sd = (it.report && it.report.serve_date) || photoServeIso(null, it);
+        if (sd && pd > sd) late.push(`${caseNoOf(it)} (จ่าย ${L.thaiDateShort(pd)} · ส่ง ${L.thaiDateShort(sd)})`);
+      }
+      if (ch) pf.push(row);
     });
     if (!rc.length && !pf.length) return toast('info', 'ไม่มีข้อมูลที่เปลี่ยน');
+    if (late.length) {
+      const q = await Swal.fire({ icon: 'warning', title: 'วันที่จ่ายหมายหลังวันที่ส่งหมาย', html: `วันที่จ่ายหมายต้องไม่หลังวันที่ส่งหมาย:<div class="sr-muted" style="text-align:left;margin-top:6px">${late.slice(0, 12).map(esc).join('<br>')}${late.length > 12 ? `<br>… อีก ${late.length - 12} รายการ` : ''}</div>`,
+        showCancelButton: true, confirmButtonText: 'บันทึกต่อ', cancelButtonText: 'กลับไปแก้ไข' });
+      if (!q.isConfirmed) return;
+    }
     try {
       if (rc.length) await api('sr_issued_receipt', { items: rc });
       if (pf.length) await api('sr_issued_prefill', { items: pf });
-      toast('success', `บันทึกแล้ว${rc.length ? ` · ใบเสร็จ ${rc.length}` : ''}${pf.length ? ` · หนังสือนำส่ง ${pf.length}` : ''} รายการ`);
+      const nPay = pf.filter((x) => x.entry_date).length; const nLet = pf.filter((x) => x.letter_no !== undefined).length;
+      toast('success', `บันทึกแล้ว${nPay ? ` · วันที่จ่ายหมาย ${nPay}` : ''}${rc.length ? ` · ใบเสร็จ ${rc.length}` : ''}${nLet ? ` · หนังสือนำส่ง ${nLet}` : ''} รายการ`);
       FL.open = 'prefill';
       await loadIssued().catch(() => {});
       renderFlow(body);
@@ -2296,6 +2330,14 @@
     const prevClick = body.onclick;
     body.onclick = async (e) => {
       if (e.target.closest('[data-fl-pf-save]')) return savePrefill(body);
+      const pb = e.target.closest('[data-pf-bulk]');
+      if (pb) {
+        const v = ($('#pfBulkDate', body) || {}).value || '';
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) return toast('warning', 'เลือกวันที่จ่ายหมายก่อน');
+        let n = 0;
+        $$('tr[data-pf] [data-pf-k="pay_date"]', body).forEach((inp) => { if (pb.dataset.pfBulk === 'all' || !inp.value) { inp.value = v; n += 1; inp.style.background = '#ecfeff'; } });
+        return toast('info', `ใส่วันที่จ่ายหมาย ${L.thaiDateShort(v)} ให้ ${n} รายการ — กด "บันทึกข้อมูลที่ระบุไว้"`);
+      }
       const ie = e.target.closest('[data-fl-iedit]');
       if (ie) { const it = R.issued.find((x) => x.id === Number(ie.dataset.flIedit)); return it ? openIssuedEditor(it) : null; }
       const mk = e.target.closest('[data-p3-make]');
@@ -3218,7 +3260,7 @@
     const ch = claimChoice(it);
     return {
       issued_id: it.id, case_prefix: 'คดีดำ', case_no: it.kind === 'T' ? it.t_no : it.black_no,
-      issue_date: rep.issue_date || it.entry_date || it.period_start || '', serve_date: rep.serve_date || photoDate || '',
+      issue_date: payDateOf(it) || rep.issue_date || it.period_start || '', serve_date: rep.serve_date || photoDate || '',
       summon_type: it.summon_type || '', recipient: it.recipient || '', recipient_role: roleOf(it.recipient),
       house_no: it.house_no || '', moo: it.moo || '', subdistrict: it.subdistrict || '', district: it.district || '', province: 'จ.อุดรธานี',
       base_rate: freeRateFor(it) || Number(rep.claim_amount) || 0,
@@ -3375,7 +3417,7 @@
     // v2.11.0: บังคับระบุ "วันที่จ่ายหมาย" ของบัญชีเบิก — ค่าตั้งต้นต้องก่อนวันที่ส่งหมายเสมอ
     const pd = await askPayDate(list, memo);
     if (!pd) return;
-    rows.forEach((x) => { x.entry_date = pd; });
+    if (pd !== 'per-item') rows.forEach((x) => { x.entry_date = pd; });
     const meta = { court: 'ศาลจังหวัดอุดรธานี', period_start: memo.period_start, period_end: memo.period_end, pay_date: pd };
     const name = `บัญชีขอเบิกจ่ายเงิน-หมายเงิน-${String(memo.round_label || memo.id).replace(/[\\/:*?"<>|]/g, '-')}`;
     if (kind === 'xlsx') { const { wb } = E.accExpenseWorkbook(meta, rows); downloadBlob(await wb.toBlob(), name + '.xlsx'); return; }
@@ -3391,15 +3433,24 @@
   async function askPayDate(list, memo) {
     const first = earliestServe(list);
     const start = (memo && memo.period_start) || list.map((it) => it.period_start).filter(Boolean).sort()[0] || '';
-    let def = start || (first ? isoAdd(first, -1) : L.todayIso());
+    let def = start || (first ? isoAdd(first, -1) : L.todayIso()); // eslint-disable-line prefer-const
     if (first && def >= first) def = isoAdd(first, -1);
+    // v2.11.3: ระบุวันที่จ่ายหมายรายรายการไว้ครบแล้ว → ใช้ของแต่ละรายการได้
+    const known = list.filter((it) => payDateOf(it));
+    const allKnown = list.length > 0 && known.length === list.length;
+    const lateN = list.filter((it) => { const p = payDateOf(it); const sd = (it.report && it.report.serve_date) || photoServeIso(null, it); return p && sd && p > sd; }).length;
+    const days = [...new Set(known.map(payDateOf))].sort();
+    if (days.length === 1) def = days[0];
     const r = await Swal.fire({
       title: 'วันที่จ่ายหมาย (บัญชีเบิก)', icon: 'question',
-      html: `<div style="text-align:left">ระบุวันที่จ่ายหมายที่จะพิมพ์ในบัญชีขอเบิกจ่ายเงิน (แบบ 25.)
+      html: `<div style="text-align:left">${allKnown ? `<label style="display:block;margin-bottom:8px"><input type="checkbox" id="sr_payper" ${lateN ? '' : 'checked'}> ใช้วันที่จ่ายหมายที่ระบุไว้ของแต่ละรายการ (${days.length === 1 ? esc(L.thaiDateText(days[0])) : `${days.length} วัน: ${esc(L.thaiDateShort(days[0]))} – ${esc(L.thaiDateShort(days[days.length - 1]))}`})${lateN ? ` <span class="sr-chip warn">${lateN} รายการหลังวันที่ส่ง</span>` : ''}</label>` : known.length ? `<div class="sr-muted" style="margin-bottom:6px">ระบุวันที่จ่ายหมายไว้ ${known.length}/${list.length} รายการ — ระบุให้ครบได้ที่ขั้นที่ 1 ของหน้ารายงานหมาย</div>` : ''}
+        ระบุวันที่จ่ายหมายที่จะพิมพ์ในบัญชีขอเบิกจ่ายเงิน (แบบ 25.)
         <input type="date" id="sr_paydate" class="swal2-input" style="width:auto;display:block;margin:10px 0" value="${esc(def)}" ${first ? `max="${esc(isoAdd(first, -1))}"` : ''}>
         <div class="sr-muted">${first ? `วันที่ส่งหมายเร็วที่สุดในบัญชีนี้: <b>${esc(L.thaiDateText(first))}</b> — วันที่จ่ายหมายต้องก่อนวันนี้` : 'ยังไม่มีวันที่ส่งหมาย'}</div></div>`,
       showCancelButton: true, confirmButtonText: 'สร้างบัญชีเบิก', cancelButtonText: 'ยกเลิก',
       preConfirm: () => {
+        const per = document.getElementById('sr_payper');
+        if (per && per.checked) return 'per-item';
         const v = document.getElementById('sr_paydate').value;
         if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) { Swal.showValidationMessage('กรุณาระบุวันที่จ่ายหมาย'); return false; }
         if (first && v >= first) { Swal.showValidationMessage(`วันที่จ่ายหมายต้องก่อนวันที่ส่งหมาย (${L.thaiDateShort(first)})`); return false; }
