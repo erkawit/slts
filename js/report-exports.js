@@ -24,7 +24,7 @@
     const base = { size: 15 }; const bold = { size: 15, bold: true };
     ws.cell('B1', 'ศาลจังหวัดอุดรธานี', Object.assign({ align: 'center' }, bold)).merge('B1:S1');
     ws.cell('B2', 'บัญชีขอเบิกจ่ายค่านำส่งคำคู่ความ', Object.assign({ align: 'center' }, bold)).merge('B2:S2');
-    const rec = L.thaiDateText(memo.receipt_date);
+    const rec = L.thaiDateText(memo.receipt_date || L.receiptFriday(memo.period_start)); // ว่าง → วันศุกร์สัปดาห์ที่ 3 ของรอบ
     ws.cell('J4', rec ? `                    วันที่  ${rec}` : '                    วันที่.........เดือน...........................พ.ศ..................', base).merge('J4:S4');
     const repName = (memo.reporter_name || '').trim();
     const repAddr = (memo.reporter_address || '2 ถ.อธิบดี ตำบลหมากแข้ง อำเภอเมือง จังหวัดอุดรธานี').trim();
@@ -182,7 +182,7 @@ th{background:#f4f6fa;font-weight:700}.nob td{border:none}
       const b = Number(it.base_rate) || 0; const c = Number(it.claim_rate) || 0; sumB += b; sumC += c;
       return `<tr><td class="c">${i + 1}</td><td>${esc((it.case_prefix || 'คดีดำ') + ' ' + (it.case_no || ''))}</td><td class="c">${esc(L.thaiDateShort(it.issue_date))}</td><td class="c">${esc(L.thaiDateShort(it.serve_date))}</td><td>${esc(it.summon_type)}</td><td>${esc(it.recipient_role)}</td><td>เลขที่ ${esc(it.house_no || '-')} หมู่ ${esc(it.moo || '-')} ต.${esc(L.cleanSubdistrict(it.subdistrict))} อ.${esc(L.cleanDistrict(it.district))} ${esc(it.province || 'จ.อุดรธานี')}</td><td class="r">${L.money2(b)}</td><td class="r">${L.money2(c)}</td></tr>`;
     }).join('');
-    const rec = L.thaiDateText(memo.receipt_date);
+    const rec = L.thaiDateText(memo.receipt_date || L.receiptFriday(memo.period_start)); // ว่าง → วันศุกร์สัปดาห์ที่ 3 ของรอบ
     const body = `<h2 class="c">ศาลจังหวัดอุดรธานี</h2><h2 class="c">บัญชีขอเบิกจ่ายค่านำส่งคำคู่ความ</h2>
 <p class="r" style="margin:4px 30px 6px 0">${rec ? 'วันที่ ' + esc(rec) : 'วันที่.........เดือน...........................พ.ศ..................'}</p>
 <p style="margin:0">นามผู้รับเงิน&nbsp;&nbsp; ${esc(memo.reporter_name)}</p><p style="margin:0">ที่อยู่&nbsp;&nbsp; ${esc(memo.reporter_address || '2 ถ.อธิบดี ตำบลหมากแข้ง อำเภอเมือง จังหวัดอุดรธานี')}</p>

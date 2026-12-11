@@ -2094,7 +2094,7 @@
     const off = defaultSigner('officer') || {}; const dir = defaultSigner('director') || {}; const pay = defaultPayer(type) || {};
     const prof = profile(); const mi = meInfo();
     const data = {
-      id: 0, report_type: type, round_label: `รอบ ${thDay(L.parseIso(start))} – ${thDay(L.parseIso(end))}`, doc_no: '', doc_date: L.todayIso(), receipt_date: '',
+      id: 0, report_type: type, round_label: `รอบ ${thDay(L.parseIso(start))} – ${thDay(L.parseIso(end))}`, doc_no: '', doc_date: L.todayIso(), receipt_date: type === 'paid' ? '' : L.receiptFriday(start),
       period_start: start, period_end: end,
       reporter_name: mi.full || prof.name || myName(), reporter_position: mi.position || prof.position || '', reporter_address: settings().reporter_address || '',
       officer_name: off.full_name || '', officer_position: off.position || '', director_name: dir.full_name || '', director_acting: dir.acting ? (dir.acting_title || 'รักษาราชการแทน') : '',
@@ -3519,7 +3519,7 @@
           <div class="sr-field"><label>ชื่อรอบ</label><input class="sr-input" id="mf_round_label" value="${esc(val('round_label', ''))}" placeholder="เช่น รอบ 19 พ.ศ. 2569"></div>
           <div class="sr-field"><label>เลขที่ (ที่ ...)</label><input class="sr-input" id="mf_doc_no" value="${esc(val('doc_no', ''))}"></div>
           <div class="sr-field"><label>วันที่</label><input class="sr-input" type="date" id="mf_doc_date" value="${esc(val('doc_date', L.todayIso()))}"></div>
-          <div class="sr-field"><label>วันที่รับเงิน (ใบสำคัญ)</label><input class="sr-input" type="date" id="mf_receipt_date" value="${esc(val('receipt_date', ''))}"></div>
+          <div class="sr-field"><label>วันที่รับเงิน (ใบสำคัญ)</label><input class="sr-input" type="date" id="mf_receipt_date" value="${esc(val('receipt_date', type === 'paid' ? '' : L.receiptFriday(val('period_start', (R.batches[0] || {}).period_start || ''))))}" title="หมายฟรี: ตั้งต้นวันศุกร์ของสัปดาห์ที่ 3 ของรอบ (สัปดาห์รายงานหมาย)"></div>
           <div class="sr-field"><label>ตั้งแต่วันที่</label><input class="sr-input" type="date" id="mf_period_start" value="${esc(val('period_start', (R.batches[0] || {}).period_start || ''))}"></div>
           <div class="sr-field"><label>ถึงวันที่</label><input class="sr-input" type="date" id="mf_period_end" value="${esc(val('period_end', (R.batches[0] || {}).period_end || ''))}"></div>
           ${type === 'paid' ? `<div class="sr-field"><label>จำนวนเรื่อง</label><input class="sr-input" type="number" id="mf_item_count" value="${esc(val('item_count', ''))}"></div>
@@ -3543,6 +3543,12 @@
     document.body.appendChild(wrap); document.body.style.overflow = 'hidden';
     const close = () => { wrap.remove(); document.body.style.overflow = ''; };
     const g = (k) => wrap.querySelector('#mf_' + k);
+    // v2.11.7: หมายฟรี — วันที่ใบสำคัญตามวันศุกร์สัปดาห์ที่ 3 ของรอบ (เปลี่ยนตาม "ตั้งแต่วันที่" จนกว่าผู้ใช้แก้เอง)
+    if (type !== 'paid' && g('receipt_date') && g('period_start')) {
+      let rdTouched = Boolean(m.receipt_date);
+      g('receipt_date').addEventListener('input', () => { rdTouched = true; });
+      g('period_start').addEventListener('change', () => { if (!rdTouched) g('receipt_date').value = L.receiptFriday(g('period_start').value); });
+    }
     let dup = [];
     const ITEM_COLS = [['case_no', 'หมายเลขคดี', 110], ['issue_date', 'วันที่จ่าย', 125, 'date'], ['serve_date', 'วันที่ส่ง', 125, 'date'], ['summon_type', 'หมายอะไร', 140], ['recipient_role', 'ส่งให้ใคร', 90],
       ['house_no', 'บ้านเลขที่', 70], ['moo', 'หมู่', 45], ['subdistrict', 'ตำบล', 100], ['district', 'อำเภอ', 110], ['base_rate', 'ราคาหมาย', 80, 'number']];

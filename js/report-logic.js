@@ -182,6 +182,20 @@
     ['court', 'เห็นควรเสนอศาลเพื่อมีคำสั่ง'],
   ];
 
+  /**
+   * v2.11.7: วันที่ในบัญชีขอเบิกจ่ายค่านำส่งคำคู่ความ (หมายฟรี) = วันศุกร์ของสัปดาห์ที่ 3 ของรอบ
+   * (รอบจ่ายหมาย 2 สัปดาห์ + สัปดาห์ที่ 3 รายงานหมาย = สัปดาห์แรกของโซนใหม่)
+   * เช่น รอบ 30 พ.ย. 2569 – 11 ธ.ค. 2569 → 18 ธ.ค. 2569 · คิดจากวันจันทร์ของสัปดาห์ที่เริ่มรอบ + 18 วัน
+   */
+  function receiptFriday(periodStart) {
+    const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(periodStart || ''));
+    if (!m) return '';
+    const d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]));
+    const dow = (d.getUTCDay() + 6) % 7; // จันทร์ = 0
+    d.setUTCDate(d.getUTCDate() - dow + 18);
+    return d.toISOString().slice(0, 10);
+  }
+
   /** ผลการส่งที่ต้องเสนอศาลมีคำสั่ง: "ส่งไม่ได้..." ทุกกรณี และ "อื่นๆ" */
   function needsCourtOrder(code) {
     const c = String(code || '');
@@ -1173,7 +1187,7 @@
 
   const api = {
     parsePhotoDateText,
-    otherFromResult, isSignedResult, page2Mode, needsCourtOrder, effectiveFileType, thNorm, THAI_MONTHS, THAI_MONTHS_SHORT, RESULT_CODES, FILE_TYPES, POSTING_CHOICES, SEND_METHODS, UDON_POSTCODES, TEMPLATE_LABELS,
+    otherFromResult, isSignedResult, page2Mode, needsCourtOrder, effectiveFileType, receiptFriday, thNorm, THAI_MONTHS, THAI_MONTHS_SHORT, RESULT_CODES, FILE_TYPES, POSTING_CHOICES, SEND_METHODS, UDON_POSTCODES, TEMPLATE_LABELS,
     toThaiDigits, toArabicDigits, ymd, toIso, todayIso, parseThaiTextDate, thaiDateLong, thaiDateParts, thaiDateText, thaiDateShort,
     bahtText, money2, moneyShort, parseMoney, resultText, resultCodeOf, isNoticeResult, cleanDistrict, cleanSubdistrict,
     districtKey, subKey, postcodeFor, caseKindOf, parseAddress, isTNo, receiptText, fiscalYearBE, isEfilingCase, normReceipt, receiptDocText, parseReceiptRef, nextReceiptNo,

@@ -277,3 +277,10 @@ test('เกณฑ์เบิกหมายฟรี v2.11.1: คนละห�
   const plan2 = L.freeClaimPlan(items.slice(0, 2), () => 800);
   assert.deepStrictEqual([1, 2].map((id) => { const p = plan2.get(id); return p.mode === 'none' ? 'none' : p.eff; }), ['full', 'none']);
 });
+
+test('วันที่บัญชีขอเบิกจ่ายค่านำส่งคำคู่ความ (หมายฟรี) = วันศุกร์สัปดาห์ที่ 3 ของรอบ', () => {
+  assert.strictEqual(L.receiptFriday('2026-11-30'), '2026-12-18'); // รอบ 30 พ.ย. – 11 ธ.ค. 2569
+  assert.strictEqual(L.receiptFriday('2026-11-16'), '2026-12-04');
+  assert.strictEqual(L.receiptFriday('2026-12-02'), '2026-12-18'); // เริ่มกลางสัปดาห์ → นับจากวันจันทร์ของสัปดาห์นั้น
+  assert.strictEqual(L.receiptFriday(''), '');
+});
