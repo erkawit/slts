@@ -389,7 +389,33 @@
     return { mode: 'full', at: '~auto', auto: true };
   };
   /** หมายฟรีในรอบเดียวกัน (ผู้ส่งคนเดียวกัน + ช่วงวันที่บัญชีจ่ายหมายเดียวกัน) */
-  const claimScope = (it) => R.issued.filter((x) => x.money_type !== 'paid' && x.owner === it.owner && (x.period_start || '') === (it.period_start || '') && (x.period_end || '') === (it.period_end || ''));
+  /**
+   * ขอบเขตการคิดเกณฑ์เบิกหมายฟรี = หมายฟรีของเจ้าของเดียวกันใน "รอบ" เดียวกัน
+   * v2.11.9: รอบ = ช่วงวันที่ที่ซ้อนกัน (รวมหลายไฟล์ของรอบเดียวกัน) — เดิมเทียบช่วงวันที่ตรงกันพอดี ทำให้คิดครึ่งหมู่บ้านแยกตามไฟล์
+   */
+  let scopeCache = { src: null, map: null };
+  const claimScope = (it) => {
+    if (scopeCache.src !== R.issued) {
+      const groups = new Map(); // owner → [{start,end,items}]
+      R.issued.filter((x) => x.money_type !== 'paid').forEach((x) => {
+        const o = x.owner || ''; if (!groups.has(o)) groups.set(o, []);
+        groups.get(o).push(x);
+      });
+      const map = new Map();
+      groups.forEach((list) => {
+        const withP = list.filter((x) => x.period_start || x.period_end).sort((a, b) => String(a.period_start || a.period_end).localeCompare(String(b.period_start || b.period_end)));
+        let cur = null; const rounds = [];
+        withP.forEach((x) => {
+          const a = x.period_start || x.period_end; const b = x.period_end || x.period_start;
+          if (cur && a <= cur.end) { cur.items.push(x); if (b > cur.end) cur.end = b; } else { cur = { end: b, items: [x] }; rounds.push(cur); }
+        });
+        rounds.forEach((r) => r.items.forEach((x) => map.set(x.id, r.items)));
+        const noP = list.filter((x) => !x.period_start && !x.period_end); noP.forEach((x) => map.set(x.id, noP));
+      });
+      scopeCache = { src: R.issued, map };
+    }
+    return scopeCache.map.get(it.id) || [it];
+  };
   const claimPlan = (scope, override) => L.freeClaimPlan(scope.map((x) => ({ ...x, province: 'อุดรธานี', free_claim: override && override.id === x.id ? override.fc : claimChoice(x) })), freeRateFor);
   const claimLabel = (x) => `ที่ ${x.seq || '-'} ${x.kind === 'T' ? x.t_no : x.black_no} (${x.recipient || ''})`;
   /**
@@ -2052,14 +2078,19 @@
     const { start, end } = D.per;
     const items = D.per.items;
     const out = [];
-    const paid = paidItemsFor(start, end).filter((it) => items.some((x) => x.id === it.id));
+    const paid = items.filter((it) => it.money_type === 'paid'); // v2.11.9: หมายเงินทุกรายการของรอบ (ทุกไฟล์ที่นำเข้า)
+    void paidItemsFor;
     if (paid.length) {
       out.push({ type: 'paid', label: 'หมายเงิน', list: paid, n: paid.length, sum: paid.reduce((a, it) => a + (Number((it.report && it.report.amount) || it.price) || 0), 0),
         memo: (R.memos || []).find((m) => m.report_type === 'paid' && memoOverlaps(m, start, end)) || null });
     }
-    const free = items.filter((it) => it.money_type !== 'paid').filter((it) => { const p = claimPlan(claimScope(it)).get(it.id); return p && p.mode !== 'none' && !p.blockedBy; });
+    const allFree = items.filter((it) => it.money_type !== 'paid');
+    const fp = new Map(); allFree.forEach((it) => { if (!fp.has(it.id)) { const plan = claimPlan(claimScope(it)); claimScope(it).forEach((x) => { if (plan.get(x.id)) fp.set(x.id, plan.get(x.id)); }); } });
+    const free = allFree.filter((it) => { const p = fp.get(it.id); return p && p.mode !== 'none' && !p.blockedBy; });
+    const fb = { all: allFree.length, full: 0, half: 0, house: 0, none: 0 };
+    allFree.forEach((it) => { const p = fp.get(it.id) || {}; if (p.blockedBy) fb.house += 1; else if (p.mode === 'none') fb.none += 1; else if (p.eff === 'half') fb.half += 1; else fb.full += 1; });
     if (free.length) {
-      out.push({ type: 'free', label: 'หมายฟรี', list: free, n: free.length, sum: free.reduce((a, it) => a + ((claimPlan(claimScope(it)).get(it.id) || {}).amount || 0), 0),
+      out.push({ type: 'free', label: 'หมายฟรี', list: free, n: free.length, fb, sum: free.reduce((a, it) => a + ((fp.get(it.id) || {}).amount || 0), 0),
         memo: (R.memos || []).find((m) => m.report_type !== 'paid' && memoOverlaps(m, start, end)) || null });
     }
     return out;
@@ -2082,7 +2113,9 @@
           : c.repDone ? `<button class="sr-btn primary" data-p3-make="${t.type}"><i class="fa-solid fa-wand-magic-sparkles"></i> จัดทำบันทึกข้อความ${t.label}</button>`
             : `<div class="sr-muted">รอรายงานหมายให้ครบ (${D.reported.length}/${c.nIss}) แล้วระบบจะจัดทำให้อัตโนมัติ</div><button class="sr-btn sm" data-p3-make="${t.type}" style="margin-top:6px">จัดทำตอนนี้</button>`;
         return `<div class="sr-p3 ${t.type}"><h4><i class="fa-solid ${t.type === 'paid' ? 'fa-coins' : 'fa-hand-holding-dollar'}"></i> ${t.label}</h4>
-          <div class="sr-p3-sum"><b>${t.n}</b> เรื่อง · รวม <b>${L.money2(t.sum)}</b> บาท <span class="sr-muted">(${esc(L.bahtText(t.sum))})</span></div>${docs}</div>`;
+          <div class="sr-p3-sum"><b>${t.n}</b> เรื่อง · รวม <b>${L.money2(t.sum)}</b> บาท <span class="sr-muted">(${esc(L.bahtText(t.sum))})</span></div>
+          <div class="sr-muted" style="margin:-4px 0 8px">${t.type === 'paid' ? `หมายเงินทั้งหมดในรอบ ${t.n} รายการ (จากรายการจ่ายหมาย ${D.per.items.length} รายการของรอบนี้)`
+            : `หมายฟรีในรอบ ${t.fb.all} รายการ — เบิกเต็ม ${t.fb.full} · เบิกครึ่ง ${t.fb.half} · ไม่เบิก: บ้านเดียวกัน ${t.fb.house}${t.fb.none ? ` · เลือกไม่เบิก ${t.fb.none}` : ''}`}</div>${docs}</div>`;
       }).join('')}</div>`;
     }
     return `<div class="sr-card sr-step sr-phase ${c.curPhase === 3 ? 'current' : ''}" id="flPhase3">${head}${inner}</div>`;
@@ -3457,7 +3490,9 @@
       const lo = Math.max(a, from ? day(from) : a); const hi = Math.min(b, to ? day(to) : b);
       return hi >= lo && (hi - lo + 1) / (b - a + 1) >= 0.5;
     };
-    const inRound = exact.length ? exact : mine.filter((it) => ps(it) && mostlyIn(it));
+    // v2.11.9: รอบที่นำเข้าหลายไฟล์ (ช่วงวันที่ต่างกัน) → รวมทุกไฟล์ของรอบ (เดิมถ้ามีไฟล์ที่ตรงพอดีจะเอาเฉพาะไฟล์นั้น)
+    const inRound = mine.filter((it) => ps(it) && ((ps(it) === from && pe(it) === to) || mostlyIn(it)));
+    void exact;
     const noRound = mine.filter((it) => !ps(it)).filter((it) => {
       const d = iso(it.report && it.report.serve_date) || iso(it.entry_date);
       return d && (!from || d >= from) && (!to || d <= to);
