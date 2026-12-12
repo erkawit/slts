@@ -509,3 +509,27 @@ html.slts-need-login, html.slts-need-login body { overflow: hidden !important; }
 .slts-mpinbox .mp-row .swal2-input { flex: 1 1 240px; margin: 0; height: 40px; font-size: 13px; }
 .slts-mpinbox .mp-gps { flex: none; border: 1px solid #2563eb; color: #1d4ed8; background: #eff6ff; border-radius: 8px; padding: 0 10px; font-weight: 700; font-size: 12px; }
 .slts-mpinbox .mp-msg { font-size: 11px; color: #b45309; min-height: 14px; margin-top: 4px; }
+
+/* v2.13.0: แถบซูม / แฟลช / เพิ่มแสง (หน้ากล้อง) */
+.slts-zoombar { position: relative; z-index: 15; display: flex; align-items: center; gap: 8px; padding: 6px 12px 2px; background: rgba(0,0,0,.92); color: #fff; user-select: none; -webkit-user-select: none; touch-action: manipulation; }
+.slts-zoombar button { flex: none; display: inline-flex; align-items: center; justify-content: center; gap: 3px; height: 34px; min-width: 34px; border-radius: 999px; border: 1px solid rgba(255,255,255,.28); background: rgba(255,255,255,.1); color: #fff; font-size: 13px; padding: 0 8px; }
+.slts-zoombar button:active { transform: scale(.94); background: rgba(255,255,255,.22); }
+.slts-zoombar button b { font-size: 10px; font-weight: 800; }
+.slts-zoombar .zb-step { width: 34px; padding: 0; font-size: 20px; font-weight: 700; line-height: 1; }
+.slts-zoombar .zb-flash.on { color: #fde047; border-color: rgba(253,224,71,.6); }
+.slts-zoombar .zb-flash.lit { background: #facc15; color: #111; border-color: #facc15; }
+.slts-zoombar .zb-flash.na { opacity: .45; }
+.slts-zoombar .zb-low { color: rgba(255,255,255,.6); }
+.slts-zoombar .zb-low.on { color: #fbbf24; border-color: rgba(251,191,36,.6); }
+.slts-zoombar .zb-low.active { background: rgba(251,191,36,.25); }
+.slts-zoombar .zb-track { position: relative; flex: 1 1 auto; min-width: 80px; height: 34px; display: flex; align-items: center; }
+.slts-zoombar .zb-range { -webkit-appearance: none; appearance: none; width: 100%; height: 34px; background: transparent; margin: 0; }
+.slts-zoombar .zb-range::-webkit-slider-runnable-track { height: 4px; border-radius: 4px; background: repeating-linear-gradient(90deg, rgba(255,255,255,.75) 0 2px, rgba(255,255,255,.25) 2px 10%); }
+.slts-zoombar .zb-range::-moz-range-track { height: 4px; border-radius: 4px; background: rgba(255,255,255,.4); }
+.slts-zoombar .zb-range::-webkit-slider-thumb { -webkit-appearance: none; width: 22px; height: 22px; margin-top: -9px; border-radius: 50%; background: #facc15; border: 2px solid #fff; box-shadow: 0 1px 4px rgba(0,0,0,.6); }
+.slts-zoombar .zb-range::-moz-range-thumb { width: 20px; height: 20px; border-radius: 50%; background: #facc15; border: 2px solid #fff; }
+.slts-zoombar .zb-val { position: absolute; left: 50%; top: -9px; transform: translateX(-50%); font: 800 11px/1 ui-monospace, monospace; color: #fde047; text-shadow: 0 1px 2px #000; pointer-events: auto; padding: 2px 4px; }
+.slts-zoombar:not(.zoomed) .zb-val { color: #fff; }
+/* จอใหญ่ (แถบปุ่มลอยทับภาพ) / แนวนอนจริง → แถบซูมลอยกลางจอ */
+@media (min-width: 769px) { .slts-zoombar { position: absolute; left: 50%; bottom: 118px; transform: translateX(-50%); width: min(520px, 70vw); border-radius: 999px; padding: 4px 10px; background: rgba(0,0,0,.6); } }
+body.hardware-landscape .slts-zoombar { position: fixed; left: 50%; top: max(8px, env(safe-area-inset-top, 0px)); bottom: auto; transform: translateX(-50%); width: min(460px, 56vw); border-radius: 999px; padding: 4px 10px; background: rgba(0,0,0,.55); }

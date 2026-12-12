@@ -16345,12 +16345,20 @@ async function captureAndProcessPhoto() {
       : (state.deviceAngle || 0);
     rotationDeg = computeCaptureRotationDeg(state.captureOrientation, isHardwareLandscape,
       (typeof getEffectiveGyroOrientation === 'function') ? getEffectiveGyroOrientation() : 0, currentDeviceAngle);
-    const hiResStill = await sltsGrabHiResStill(elements.videoPreview, state.cameraStream);
+    // v2.13.0: ซูม/แฟลช/เพิ่มแสง (ทุกขั้นล้มเหลวได้โดยไม่กระทบการถ่ายภาพ)
+    const CZ = window.SLTS && SLTS.camzoom;
+    let hiResStill = null;
     let result;
     try {
-      result = await WatermarkEngine.renderWatermark(hiResStill || elements.videoPreview, payloadData, state.captureOrientation, rotationDeg);
+      if (CZ) { try { await CZ.beforeCapture(); } catch (_) {} }
+      let skipHi = false; try { skipHi = Boolean(CZ && CZ.skipHiRes()); } catch (_) {}
+      hiResStill = skipHi ? null : await sltsGrabHiResStill(elements.videoPreview, state.cameraStream);
+      let src = hiResStill || elements.videoPreview;
+      if (CZ) { try { const p = CZ.prepareSource(src); if (p) src = p; } catch (_) {} }
+      result = await WatermarkEngine.renderWatermark(src, payloadData, state.captureOrientation, rotationDeg);
     } finally {
       if (hiResStill && hiResStill.close) hiResStill.close();
+      if (CZ) { try { CZ.afterCapture(); } catch (_) {} }
     }
     const baseFilename = caseNumber.replace(/\//g, '-');
     const imageFilename = baseFilename + '.jpg';

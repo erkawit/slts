@@ -2,6 +2,11 @@
 
 สร้างอัตโนมัติจาก `version.json` ด้วย `npm run version:bump`
 
+## [2.13.0] - 2026-12-12
+### เพิ่ม
+- `js/slts-camzoom.js`: แถบซูม (track zoom / ซูมดิจิทัล CSS `scale` + ตัดภาพตอนบันทึก), torch ปิด/เปิด/อัตโนมัติ, เพิ่มแสง (exposureCompensation หรือ brightness พรีวิว+ภาพ)
+- `captureAndProcessPhoto`: `beforeCapture` / `skipHiRes` / `prepareSource` / `afterCapture` (ห่อ try/catch ทุกขั้น)
+
 ## [2.12.3] - 2026-12-12
 ### แก้ไข
 - `slts-issued-route.js`: `computeServed` / `servedRow` / `markServed` — หมายรอบนี้ที่พบภาพในประวัติ คงไว้/เพิ่มกลับในเส้นทางเป็น `uploaded` พร้อม capturedPhotoUrl/driveFileId (เดิม reconcile/mergeInto ตัดทิ้ง)
