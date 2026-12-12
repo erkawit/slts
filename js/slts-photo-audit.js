@@ -68,8 +68,9 @@
       // บันทึกบนเซิร์ฟเวอร์ของภาพนี้: ตามไฟล์ภาพก่อน แล้วค่อยตามตัวตนของหมาย
       let rec = fid && byFile.get(fid) ? byFile.get(fid)[byFile.get(fid).length - 1] : null;
       if (!rec && st === 'uploaded') {
-        for (let i = rows.length - 1; i >= 0; i--) {
-          const r = rows[i];
+        const cand = typeof window.sltsCandidateRows === 'function' ? window.sltsCandidateRows(rows, s.caseNumber) : rows; // v2.12.2
+        for (let i = cand.length - 1; i >= 0; i--) {
+          const r = cand[i];
           if (rowFile(r) && typeof matchStopWithSheetRow === 'function' && matchStopWithSheetRow(s, r)) { rec = r; break; }
         }
       }

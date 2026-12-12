@@ -740,7 +740,59 @@ window.sltsActiveStop = sltsActiveStop;
 
 // v2.9.5: ภาพที่ผู้ใช้ "เอาออกจากหมายนี้" แล้ว — ไม่ให้ระบบจับคู่ภาพนั้นกลับมาใส่หมายนี้อีก
 const SLTS_DETACH_KEY = 'slts_photo_detached_v1';
-function sltsDetachedMap() { try { return JSON.parse(localStorage.getItem(SLTS_DETACH_KEY) || '{}'); } catch (_) { return {}; } }
+// v2.12.2: เดิมอ่าน + แปลง JSON จาก localStorage ทุกครั้งที่เทียบประวัติ 1 แถว (หลายแสนครั้งต่อการวาดรายการ) → จำไว้ในหน่วยความจำ
+let __sltsDetached = null;
+function sltsDetachedMap() {
+  if (__sltsDetached === null) { try { __sltsDetached = JSON.parse(localStorage.getItem(SLTS_DETACH_KEY) || '{}') || {}; } catch (_) { __sltsDetached = {}; } }
+  return __sltsDetached;
+}
+window.addEventListener('storage', (e) => { if (!e || e.key === SLTS_DETACH_KEY) __sltsDetached = null; });
+
+/**
+ * v2.12.2: ดัชนีประวัติส่งหมายตามเลขคดี — จับคู่จุดส่งหมายกับประวัติเฉพาะแถวที่เลขคดีเดียวกัน (+ แถวที่ไม่มีเลขคดี)
+ * เดิมวนเทียบทุกแถว (หลายหมื่นแถว) ต่อจุด ต่อการวาดรายการ/แผนที่ 1 ครั้ง → เครื่องค้างหลายสิบวินาที
+ * กุญแจเท่ากับเงื่อนไขของ matchCaseNumbers: เลข/ปี (sltsCaseParts) หรือเลขคดีที่ปรับรูปแล้ว
+ */
+const SLTS_GENERIC_CASES = new Set(['', 'หมายส่ง', '-', 'undefined']);
+function sltsRowCaseRaw(row) {
+  return String((row && (row['เลขคดี'] || row['หมายเลขคดี'] || row['หมายเลขคดีดำ'] || row['เลขคดีดำ'] || row['caseNumber'])) || '').trim();
+}
+function sltsCaseBucketKey(raw) {
+  const t = String(raw || '').trim();
+  if (SLTS_GENERIC_CASES.has(t)) return null;
+  const norm = normalizeCaseForMatching(t);
+  if (!norm) return '';
+  const pa = sltsCaseParts(norm);
+  return pa ? 'P' + pa.n + '/' + pa.y : 'N' + norm;
+}
+let __sltsRowIdx = { rows: null, n: -1, last: null, map: null, generic: null };
+function sltsRowCaseIndex(rows) {
+  const last = rows.length ? rows[rows.length - 1] : null;
+  const c = __sltsRowIdx;
+  if (c.rows === rows && c.n === rows.length && c.last === last && c.map) return c;
+  const map = new Map(); const generic = [];
+  for (let i = 0; i < rows.length; i++) {
+    const k = sltsCaseBucketKey(sltsRowCaseRaw(rows[i]));
+    if (k === null) { generic.push(i); continue; }
+    if (k === '') continue; // เลขคดีที่อ่านไม่ได้ → ไม่ตรงกับหมายใดเลย (sltsCaseSame = false)
+    const a = map.get(k); if (a) a.push(i); else map.set(k, [i]);
+  }
+  __sltsRowIdx = { rows, n: rows.length, last, map, generic };
+  return __sltsRowIdx;
+}
+/** แถวประวัติที่อาจตรงกับเลขคดีนี้ (เรียงตามลำดับเดิมในประวัติ) — เลขคดีว่าง → ทุกแถว */
+function sltsCandidateRows(rows, caseNumber) {
+  if (!Array.isArray(rows) || !rows.length) return [];
+  const k = sltsCaseBucketKey(caseNumber);
+  if (!k) return rows;
+  const idx = sltsRowCaseIndex(rows);
+  const a = idx.map.get(k) || [];
+  if (!idx.generic.length) return a.map((i) => rows[i]);
+  const out = []; let i = 0; let j = 0; const g = idx.generic;
+  while (i < a.length || j < g.length) out.push(rows[(j >= g.length || (i < a.length && a[i] < g[j])) ? a[i++] : g[j++]]);
+  return out;
+}
+window.sltsCandidateRows = sltsCandidateRows;
 function sltsRowFileId(row) {
   const f = String((row && row['Drive File ID']) || '').trim();
   if (f) return f;
@@ -790,6 +842,7 @@ window.sltsDetachStopPhoto = function(stop, opts = {}) {
   const fid = String(stop.driveFileId || '').trim() || (window.sltsRowFileId ? sltsRowFileId({ 'ลิงก์รูปภาพใน Google Drive': stop.capturedPhotoUrl || '' }) : '');
   if (stop.id && fid) {
     const m = sltsDetachedMap(); m[stop.id] = Array.from(new Set([...(m[stop.id] || []), fid])).slice(-20);
+    __sltsDetached = m;
     try { localStorage.setItem(SLTS_DETACH_KEY, JSON.stringify(m)); } catch (_) {}
   }
   // v2.10: หมายจากบัญชีจ่ายหมาย → แจ้งเซิร์ฟเวอร์ว่าภาพนี้ "ไม่ใช่ของหมายนี้" (หน้ารายงานหมายจะไม่นับภาพนี้ให้หมายนี้)
@@ -8335,7 +8388,8 @@ window.openMobileCaseSearchModal = async function(initialQuery = '', forceLock =
       };
       const issuedStopCache = new Map();
       const issuedCardsHtml = (hits) => hits.map((it) => {
-        if (!issuedStopCache.has(it.id)) issuedStopCache.set(it.id, IRs.stopFromIssued(it));
+        // v2.12.2: ใช้จุดในเส้นทางที่คำนวณพิกัดไว้แล้ว (เดิมค้นประวัติทั้งหมดใหม่ทุกรายการที่พบ ระหว่างพิมพ์ค้นหา)
+        if (!issuedStopCache.has(it.id)) issuedStopCache.set(it.id, (state.currentRouteStops || []).find((x) => x && x.issuedId === it.id) || IRs.stopFromIssued(it));
         const st = issuedStopCache.get(it.id);
         const caseNo = (it.kind === 'T' && it.t_no ? it.t_no : it.black_no) || '-';
         const pin = st.lat && st.lng;
@@ -17362,8 +17416,9 @@ function getStopDisplayPhotoData(stop) {
   if (Array.isArray(allRows) && allRows.length > 0) {
     let matchedRow = null;
     // 3.1 ตรวจสอบความตรงกันผ่าน matchStopWithSheetRow
-    for (let i = allRows.length - 1; i >= 0; i--) {
-      const row = allRows[i];
+    const candRows = sltsCandidateRows(allRows, stop.caseNumber); // v2.12.2
+    for (let i = candRows.length - 1; i >= 0; i--) {
+      const row = candRows[i];
       if (sltsRowDetachedFor(stop, row)) continue;
       if (typeof matchStopWithSheetRow === 'function' ? matchStopWithSheetRow(stop, row) : false) {
         const rImg = typeof extractRowImageUrl === 'function' ? extractRowImageUrl(row) : '';
@@ -17378,8 +17433,8 @@ function getStopDisplayPhotoData(stop) {
     if (!matchedRow && stop.caseNumber && !sltsCaseShared(stop.caseNumber)) {
       const sCase = String(stop.caseNumber).trim();
       if (sCase && sCase !== 'หมายส่ง' && sCase !== '-' && sCase !== 'undefined') {
-        for (let i = allRows.length - 1; i >= 0; i--) {
-          const row = allRows[i];
+        for (let i = candRows.length - 1; i >= 0; i--) {
+          const row = candRows[i];
           const rCase = String(row['เลขคดี'] || row['หมายเลขคดี'] || row['หมายเลขคดีดำ'] || row['เลขคดีดำ'] || row['caseNumber'] || '').trim();
           if (rCase && (typeof matchCaseNumbers === 'function' ? matchCaseNumbers(rCase, sCase) : rCase.replace(/\s+/g, '') === sCase.replace(/\s+/g, ''))) {
             const rImg = typeof extractRowImageUrl === 'function' ? extractRowImageUrl(row) : '';
@@ -17560,7 +17615,7 @@ function matchSingleCaseWithHistory(caseNumber, houseNo, subdistrict, district, 
   // 1. ตรวจสอบเลขคดีตรงกัน (Exact Case Match) ภายใต้ขอบเขตพื้นที่ที่ระบุ
   if (cleanC) {
     matched = allRows.find(r => {
-      const rProv = getRowProvince(r);
+      const rProv = r._resolvedProvince || (r._resolvedProvince = getRowProvince(r));
       if (province && rProv && rProv !== province) return false;
       const rDist = (r['อำเภอ'] || '').trim();
       if (district && rDist && rDist !== district) return false;
@@ -17580,7 +17635,7 @@ function matchSingleCaseWithHistory(caseNumber, houseNo, subdistrict, district, 
   // 2. ถ้าไม่พบเลขคดี ให้ตรวจสอบจาก บ้านเลขที่ + หมู่ + ตำบล + อำเภอ (Exact Address Match)
   if (!matched && subdistrict && houseNo) {
     matched = allRows.find(r => {
-      const rProv = getRowProvince(r);
+      const rProv = r._resolvedProvince || (r._resolvedProvince = getRowProvince(r));
       if (province && rProv && rProv !== province) return false;
       const rDist = (r['อำเภอ'] || '').trim();
       if (district && rDist && rDist !== district) return false;
@@ -17607,7 +17662,7 @@ function matchSingleCaseWithHistory(caseNumber, houseNo, subdistrict, district, 
   // (อย่างน้อยต้องอยู่ในอำเภอ ตำบล และหมู่บ้านเดียวกันเท่านั้น หากไม่พบไม่ต้องแสดงผลและไม่เลือกหมุดใดๆ ให้)
   if (!matched && subdistrict && moo) {
     matched = allRows.find(r => {
-      const rProv = getRowProvince(r);
+      const rProv = r._resolvedProvince || (r._resolvedProvince = getRowProvince(r));
       if (province && rProv && rProv !== province) return false;
       const rDist = (r['อำเภอ'] || '').trim();
       if (district && rDist && rDist !== district) return false;
@@ -17632,7 +17687,7 @@ function matchSingleCaseWithHistory(caseNumber, houseNo, subdistrict, district, 
     const isLocalAdminSearch = locationText.includes('อบต') || locationText.includes('เทศบาล') || locationText.includes('ที่ว่าการ') || locationText.includes('ที่ทำการ') || locationText.includes('กำนัน') || locationText.includes('ผู้ใหญ่บ้าน');
     if (isLocalAdminSearch) {
       matched = allRows.find(r => {
-        const rProv = getRowProvince(r);
+        const rProv = r._resolvedProvince || (r._resolvedProvince = getRowProvince(r));
         if (province && rProv && rProv !== province) return false;
         const rDist = (r['อำเภอ'] || '').trim();
         if (district && rDist && rDist !== district) return false;
@@ -26039,8 +26094,9 @@ window.getNewlyUploadedPhotoForStop = function(stop) {
   // 3. ตรวจสอบจากฐานข้อมูล Google Sheet (allSheetRows) ที่ Mobile อัปโหลดขึ้น Server ไปแล้ว
   if (Array.isArray(state.allSheetRows) && state.allSheetRows.length > 0) {
     const routeStartTime = typeof getRouteStartTime === 'function' ? getRouteStartTime() : 0;
-    for (let i = state.allSheetRows.length - 1; i >= 0; i--) {
-      const row = state.allSheetRows[i];
+    const candRows = sltsCandidateRows(state.allSheetRows, stop.caseNumber); // v2.12.2
+    for (let i = candRows.length - 1; i >= 0; i--) {
+      const row = candRows[i];
       if (sltsRowDetachedFor(stop, row)) continue;
       if (typeof matchStopWithSheetRow === 'function' ? matchStopWithSheetRow(stop, row) : false) {
         const driveFileId = String(row['Drive File ID'] || '').trim() || (row['ลิงก์รูปภาพใน Google Drive'] ? extractDriveIdFromUrl(row['ลิงก์รูปภาพใน Google Drive']) : '');
@@ -26203,8 +26259,9 @@ window.syncStopsWithDeliveryStatus = function(stops) {
     // 1. ตรวจสอบจากฐานข้อมูล Google Sheet (allSheetRows) ที่ Mobile อัปโหลดขึ้น Server
     let sheetMatchedRow = null;
     if (allRows.length > 0) {
-      for (let rIdx = allRows.length - 1; rIdx >= 0; rIdx--) {
-        const row = allRows[rIdx];
+      const candRows = sltsCandidateRows(allRows, stop.caseNumber); // v2.12.2
+      for (let rIdx = candRows.length - 1; rIdx >= 0; rIdx--) {
+        const row = candRows[rIdx];
         if (sltsRowDetachedFor(stop, row)) continue; // v2.9.5: ภาพที่ผู้ใช้เอาออกจากหมายนี้แล้ว
         if (typeof matchStopWithSheetRow === 'function' ? matchStopWithSheetRow(stop, row) : false) {
           const hasImg = Boolean(row['ลิงก์รูปภาพใน Google Drive'] || row['Drive File ID'] || row['ชื่อไฟล์รูปภาพ'] || row['fileName']);
