@@ -15524,6 +15524,7 @@ window.resumeCameraStream = async function() {
     }
   }
   if (elements.cameraModal && !elements.cameraModal.classList.contains('hidden')) {
+    if (document.hidden || cameraCoveredByPage()) return; // v2.12.1: ยังมีหน้าอื่นบังกล้อง → ไม่เปิดกล้อง
     state.isCameraStreamPaused = false;
     if (elements.videoPreview) {
       elements.videoPreview.style.display = '';
@@ -15534,6 +15535,8 @@ window.resumeCameraStream = async function() {
     if (typeof fetchCurrentLocation === 'function') {
       fetchCurrentLocation(true);
     }
+    try { if (window.SLTS && SLTS.gps && !SLTS.gps.watching()) SLTS.gps.start(); } catch (_) {}
+    if (!state.locationIntervalId && sltsMobileLogic()) startLocationInterval();
   }
 };
 
@@ -15890,8 +15893,34 @@ function cameraBlockedByOverlay() {
   }
   if (elements.loginModal && !elements.loginModal.classList.contains('hidden')) return true;
   if (elements.previewModal && !elements.previewModal.classList.contains('hidden')) return true;
+  return cameraCoveredByPage();
+}
+/**
+ * v2.12.1: หน้าเต็มจออื่น (แผนที่และเส้นทาง / หน้าล็อกอิน / หน้าอื่นที่ไม่ใช่ SweetAlert) บังหน้ากล้องอยู่
+ * เดิมตัวเฝ้าระวังกล้องเห็นว่า "กล้องถูกพัก" แล้วเปิดกล้องกลับขึ้นมาเองทุก 1.5 วิ ขณะผู้ใช้อยู่หน้าแผนที่
+ * → กล้อง + HUD ทำงานซ่อนอยู่ข้างใต้ตลอดเวลา เครื่องร้อน/พิมพ์ค้นหาค้าง
+ */
+function cameraCoveredByPage() {
+  if (typeof window.sltsRouteScreenVisible === 'function' && window.sltsRouteScreenVisible()) return true;
+  const de = document.documentElement;
+  if (de.classList.contains('slts-rs-open') || de.classList.contains('slts-need-login')) return true;
+  // จุดกลางจอเป็นหน้าเต็มจออื่น (ไม่ใช่หน้ากล้อง ไม่ใช่หน้าต่าง SweetAlert/แจ้งเตือน) = มีหน้าอื่นทับอยู่
+  try {
+    const cm = elements.cameraModal;
+    if (!cm || cm.classList.contains('hidden')) return false;
+    if (typeof Swal !== 'undefined' && Swal.isVisible()) return false; // หน้าต่าง SweetAlert ใช้ระบบพักกล้องเดิม
+    const W = window.innerWidth; const H = window.innerHeight;
+    const el = document.elementFromPoint(Math.round(W / 2), Math.round(H * 0.45));
+    if (!el || cm.contains(el) || (el.closest && el.closest('.swal2-container, .slts-toast-host, .slts-dlg-c'))) return false;
+    for (let n = el; n && n !== document.body && n !== document.documentElement; n = n.parentElement) {
+      if (n.contains(cm)) break;
+      const r = n.getBoundingClientRect();
+      if (r.width >= W * 0.9 && r.height >= H * 0.8) return true; // หน้าเต็มจอทับกล้อง
+    }
+  } catch (_) {}
   return false;
 }
+window.sltsCameraCovered = cameraCoveredByPage;
 function stopStreamTracks(stream) {
   try { stream && stream.getTracks().forEach((t) => { try { t.stop(); } catch (_) {} }); } catch (_) {}
 }
@@ -15990,6 +16019,19 @@ function stopCameraWatchdog() {
 }
 async function cameraWatchTick() {
   if (!cameraViewVisible()) return stopCameraWatchdog();
+  // v2.12.1: มีหน้าเต็มจอทับกล้อง → ปิดฮาร์ดแวร์กล้อง/HUD (ไม่เปิดกล้องซ่อนไว้ข้างใต้)
+  if (!document.hidden && !isCaptureInProgress && cameraCoveredByPage()) {
+    _camWatchState.stuck = 0;
+    _camWatchState.covered = (_camWatchState.covered || 0) + 1;
+    if (_camWatchState.covered >= 2) {
+      if (state.cameraStream || !state.isCameraStreamPaused) { console.warn('[Camera] covered by page → release camera'); window.pauseCameraStream(); }
+      // GPS ความแม่นยำสูงต่อเนื่องใช้เฉพาะตอนอยู่หน้ากล้อง (กลับหน้ากล้องแล้วเปิดใหม่)
+      try { if (window.SLTS && SLTS.gps && SLTS.gps.watching()) SLTS.gps.stop(); } catch (_) {}
+      if (state.locationIntervalId) { clearInterval(state.locationIntervalId); state.locationIntervalId = null; }
+    }
+    return;
+  }
+  _camWatchState.covered = 0;
   if (document.hidden || cameraBlockedByOverlay() || _camWatchState.healing || isCaptureInProgress) { _camWatchState.stuck = 0; return; }
   const v = elements.videoPreview;
   const tracks = state.cameraStream ? state.cameraStream.getVideoTracks() : [];
@@ -16012,6 +16054,8 @@ async function cameraWatchTick() {
     if (v) v.style.display = '';
     await startCameraStream();
     startLiveCameraHUD();
+    try { if (window.SLTS && SLTS.gps && !SLTS.gps.watching()) SLTS.gps.start(); } catch (_) {}
+    if (!state.locationIntervalId && sltsMobileLogic()) startLocationInterval();
   } catch (e) { console.warn('[Camera] heal failed', e); }
   finally { _camWatchState.healing = false; }
 }

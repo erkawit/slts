@@ -2,6 +2,10 @@
 
 สร้างอัตโนมัติจาก `version.json` ด้วย `npm run version:bump`
 
+## [2.12.1] - 2026-12-12
+### แก้ไข
+- `cameraWatchTick` เปิดกล้องกลับ (auto-heal 'paused') ขณะหน้าแผนที่/หน้าเต็มจออื่นบังกล้อง → เพิ่ม `cameraCoveredByPage` (หน้าแผนที่, หน้าล็อกอิน, หน้าเต็มจอที่ทับกลางจอ) ปล่อยกล้อง + หยุด `SLTS.gps` watch / `locationIntervalId`; `resumeCameraStream` ไม่เปิดกล้องขณะยังถูกบัง
+
 ## [2.12.0] - 2026-12-11
 ### เพิ่ม
 - `sr_issued.pin_lat/pin_lng/pin_by/pin_at` + API `sr_issued_pin` (เจ้าของ/แอดมิน, ว่าง = ล้าง); `js/slts-manual-pin.js` หน้าต่างระบุพิกัด (วางพิกัด/ลิงก์ Google Maps, แตะ/ลากหมุด, GPS)
