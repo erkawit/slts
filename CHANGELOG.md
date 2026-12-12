@@ -2,6 +2,10 @@
 
 สร้างอัตโนมัติจาก `version.json` ด้วย `npm run version:bump`
 
+## [2.12.3] - 2026-12-12
+### แก้ไข
+- `slts-issued-route.js`: `computeServed` / `servedRow` / `markServed` — หมายรอบนี้ที่พบภาพในประวัติ คงไว้/เพิ่มกลับในเส้นทางเป็น `uploaded` พร้อม capturedPhotoUrl/driveFileId (เดิม reconcile/mergeInto ตัดทิ้ง)
+
 ## [2.12.2] - 2026-12-12
 ### แก้ไข
 - `sltsCandidateRows` / `sltsRowCaseIndex`: ดัชนีประวัติตามเลขคดี (เลข/ปี) ใช้ใน `getStopDisplayPhotoData`, `getNewlyUploadedPhotoForStop`, `syncStopsWithDeliveryStatus`, photo audit — เดิม O(จุด × แถวประวัติ) ทุกการซิงค์ 10 วิ

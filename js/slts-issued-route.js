@@ -87,14 +87,21 @@
     idxRows = rows; idxLen = rows.length;
     return idx;
   }
-  function servedInHistory(it, rows) {
-    const ck = caseKey(caseOf(it)); if (!ck) return false;
+  function servedInHistory(it, rows) { return Boolean(servedRow(it, rows)); }
+  /** แถวประวัติ (ภาพส่งหมาย) ล่าสุดของหมายนี้ในรอบนี้ หรือ null */
+  function servedRow(it, rows) {
+    const ck = caseKey(caseOf(it)); if (!ck) return null;
     const from = isoDay(it.entry_date) || isoDay(it.period_start);
     const h = house(it.house_no);
     // v2.9.5: ภาพที่ผู้ใช้ "เอาออกจากหมายนี้" แล้ว ไม่นับว่าหมายนี้ส่งแล้ว
     let det = null; try { det = (JSON.parse(localStorage.getItem('slts_photo_detached_v1') || '{}') || {})['issued_' + it.id] || null; } catch (_) {}
     const rf = (r) => (typeof window.sltsRowFileId === 'function' ? window.sltsRowFileId(r) : String(r['Drive File ID'] || ''));
-    return (historyIndex(rows).get(ck) || []).some((r) => {
+    const list = historyIndex(rows).get(ck) || [];
+    for (let i = list.length - 1; i >= 0; i--) if (servedMatch(it, list[i], from, h, det, rf)) return list[i];
+    return null;
+  }
+  function servedMatch(it, r, from, h, det, rf) {
+    return ((r) => {
       if (det && det.length && det.includes(rf(r))) return false;
       const link = Number(r['รหัสหมาย (บัญชีจ่ายหมาย)'] || 0);
       if (link > 0) return link === it.id; // ภาพผูกกับหมายแล้ว → นับเฉพาะหมายนั้น
@@ -104,7 +111,7 @@
       if (h) { const rh = house(r['บ้านเลขที่'] || '') || house(String(r['ที่ตั้งส่งหมาย (เต็ม)'] || r['ที่ตั้งส่งหมาย'] || '').split(/\s/)[0]); if (rh && rh !== h) return false; }
       if (!from) return true;
       const d = rowDate(r); return !d || d >= new Date(from.getTime() - 864e5);
-    });
+    })(r);
   }
 
   const cache = { items: null, at: 0, pending: null, round: null };
@@ -155,7 +162,33 @@
     const rows = (APP() && Array.isArray(APP().allSheetRows)) ? APP().allSheetRows : [];
     cache.pending = (cache.items || []).filter((it) => (!it.report_status || it.report_status === 'none') && roundOk(it) && !servedInHistory(it, rows));
     pendingSig = sig;
+    cache.served = null;
     return cache.pending;
+  }
+  /**
+   * v2.12.3: หมายของรอบนี้ที่ถ่ายภาพส่งแล้ว (ยังไม่รายงาน) — ยังแสดงในแผนที่และหมุดเป็น "ส่งแล้ว"
+   * ให้ค้นหาเจอและถ่ายภาพใหม่ได้ (เดิมถูกตัดออกจากเส้นทางทันทีเมื่อพบภาพในประวัติ)
+   */
+  /** ตั้งจุดเป็น "ส่งแล้ว" พร้อมหลักฐานภาพจากประวัติ (ระบบตรวจสถานะจะไม่ย้อนกลับเป็นยังไม่ส่ง) */
+  function markServed(stop, it) {
+    const rows = (APP() && Array.isArray(APP().allSheetRows)) ? APP().allSheetRows : [];
+    const r = servedRow(it, rows);
+    stop.deliveryStatus = 'uploaded';
+    if (r) {
+      const fid = typeof window.sltsRowFileId === 'function' ? window.sltsRowFileId(r) : String(r['Drive File ID'] || '');
+      const link = r['ลิงก์รูปภาพใน Google Drive'] || r['ลิงก์รูปภาพ'] || '';
+      stop.uploadedAt = r['วัน-เวลาบันทึก'] || stop.uploadedAt || new Date().toISOString();
+      if (link) stop.capturedPhotoUrl = link;
+      if (fid) stop.driveFileId = fid;
+    } else if (!stop.uploadedAt) stop.uploadedAt = new Date().toISOString();
+    return stop;
+  }
+  function computeServed() {
+    computePending();
+    if (cache.served) return cache.served;
+    const pend = new Set((cache.pending || []).map((it) => it.id));
+    cache.served = (cache.items || []).filter((it) => (!it.report_status || it.report_status === 'none') && roundOk(it) && !pend.has(it.id));
+    return cache.served;
   }
 
   /** แปลงรายการจ่ายหมาย → จุดส่งหมายบนแผนที่ (แคชผลจับคู่ประวัติ — การค้นประวัติทั้งหมดหนักมาก) */
@@ -312,12 +345,15 @@
     if (!cache.items && !pendingItems) return { stops: list, changed: false, removed: 0 };
     const pend = pendingItems || cache.pending || computePending();
     const byId = new Map(pend.map((it) => [it.id, it]));
+    const servedById = new Map((cache.items ? computeServed() : []).map((it) => [it.id, it])); // v2.12.3
     const allById = new Map((cache.items || pendingItems || []).map((it) => [it.id, it]));
     const seen = new Set(); const out = []; let changed = false; let removed = 0;
     for (const s of list) {
       if (!s || s.source !== 'issued' || !s.issuedId) { out.push(s); continue; }
       if (seen.has(s.issuedId)) { changed = true; removed++; continue; }
       seen.add(s.issuedId);
+      // v2.12.3: ถ่ายภาพส่งแล้ว (พบในประวัติ) → คงไว้ในเส้นทางเป็น "ส่งแล้ว" ไม่ตัดทิ้ง
+      if (!byId.has(s.issuedId) && servedById.has(s.issuedId) && (!s.deliveryStatus || s.deliveryStatus === 'pending')) { markServed(s, servedById.get(s.issuedId)); changed = true; }
       const done = s.deliveryStatus && s.deliveryStatus !== 'pending';
       const it = byId.get(s.issuedId) || (done ? allById.get(s.issuedId) : null);
       if (!it) { if (done) out.push(s); else { changed = true; removed++; } continue; }
@@ -350,7 +386,11 @@
     const kept = rc.stops.filter((s) => !(s.source === 'issued' && s.issuedId && !pendingIds.has(s.issuedId) && (!s.deliveryStatus || s.deliveryStatus === 'pending')));
     const removed = rc.removed + (rc.stops.length - kept.length);
     const have = new Set(kept.map(stopKey));
-    const fresh = buildStops((pendingItems || [])).filter((s) => !have.has(stopKey(s)) && !have.has('c' + caseKey(s.caseNumber) + '|' + house(s.houseNo)));
+    const notHave = (s) => !have.has(stopKey(s)) && !have.has('c' + caseKey(s.caseNumber) + '|' + house(s.houseNo));
+    const fresh = buildStops((pendingItems || [])).filter(notHave);
+    // v2.12.3: หมายที่ถ่ายภาพส่งแล้วแต่ไม่มีในเส้นทาง → เพิ่มเป็นจุด "ส่งแล้ว" (ค้นหาเจอ / ถ่ายภาพใหม่ได้)
+    const servedStops = (cache.items ? computeServed() : []).filter((it) => !pendingIds.has(it.id)).map((it) => markServed(stopFromIssued(it), it)).filter(notHave);
+    fresh.push(...servedStops);
     // จุดที่ยังปักหมุดไม่ได้ไว้ท้ายสุด
     const isPin = (s) => Boolean(s.lat && s.lng && Number(s.lat) > 0 && Number(s.lng) > 0);
     const stops = [...kept.filter(isPin), ...fresh.filter(isPin), ...kept.filter((s) => !isPin(s)), ...fresh.filter((s) => !isPin(s))];
