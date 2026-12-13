@@ -533,3 +533,18 @@ html.slts-need-login, html.slts-need-login body { overflow: hidden !important; }
 /* จอใหญ่ (แถบปุ่มลอยทับภาพ) / แนวนอนจริง → แถบซูมลอยกลางจอ */
 @media (min-width: 769px) { .slts-zoombar { position: absolute; left: 50%; bottom: 118px; transform: translateX(-50%); width: min(520px, 70vw); border-radius: 999px; padding: 4px 10px; background: rgba(0,0,0,.6); } }
 body.hardware-landscape .slts-zoombar { position: fixed; left: 50%; top: max(8px, env(safe-area-inset-top, 0px)); bottom: auto; transform: translateX(-50%); width: min(460px, 56vw); border-radius: 999px; padding: 4px 10px; background: rgba(0,0,0,.55); }
+
+/* v2.14.0: รายงานผลหมาย (ไม่มีภาพ) จากแอป */
+.slts-mfr { display: flex; gap: 5px; align-items: flex-start; margin-top: 2px; font-size: 11px; font-weight: 700; color: #7c2d12; background: #ffedd5; border-radius: 6px; padding: 2px 6px; }
+.slts-mfr i { margin-top: 2px; color: #ea580c; }
+.slts-fr-popup { width: min(520px, 96vw) !important; }
+.slts-frbox { text-align: left; font-size: 13px; }
+.slts-frbox > label { display: block; font-weight: 800; margin: 10px 0 4px; color: #334155; }
+.slts-frbox .fr-head { background: #f1f5f9; border-radius: 10px; padding: 8px 10px; line-height: 1.5; }
+.slts-frbox .fr-head div { color: #475569; font-size: 12px; }
+.slts-frbox .fr-note { margin-top: 6px; background: #ecfdf5; color: #065f46; border-radius: 8px; padding: 6px 8px; font-size: 12px; }
+.slts-frbox .fr-reasons { display: grid; gap: 4px; }
+.slts-frbox .fr-r { display: flex; gap: 8px; align-items: center; border: 1px solid #e2e8f0; border-radius: 10px; padding: 7px 10px; font-weight: 600; }
+.slts-frbox .fr-r:has(input:checked) { border-color: #f97316; background: #fff7ed; }
+.slts-frbox .swal2-input, .slts-frbox .swal2-select { width: 100%; margin: 4px 0 0; height: 40px; font-size: 13px; box-sizing: border-box; }
+.slts-frbox .swal2-select { padding: 0 8px; }

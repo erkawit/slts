@@ -769,6 +769,22 @@ actions.sr_issued_prefill = async (d, u) => {
     const pf = Object.assign({}, r.prefill && typeof r.prefill === 'object' ? r.prefill : {});
     if (x.letter_no !== undefined) pf.letter_no = s(x.letter_no, 120);
     if (x.letter_date !== undefined) pf.letter_date = /^\d{4}-\d{2}-\d{2}$/.test(str(x.letter_date)) ? str(x.letter_date) : '';
+    // v2.14.0: ผลการส่งหมายที่รายงานจากแอป (ไม่มีภาพ) — ใช้เป็นค่าเริ่มต้นของแบบรายงานหน้าเว็บ
+    if (x.field_result !== undefined) {
+      const fr = x.field_result && typeof x.field_result === 'object' ? x.field_result : null;
+      if (!fr) delete pf.field_result;
+      else {
+        const code = /^\d{3}$/.test(str(fr.code)) ? str(fr.code) : '';
+        if (!code) throw new HttpError(422, 'ผลการส่งหมายไม่ถูกต้อง');
+        const iso = (v) => (/^\d{4}-\d{2}-\d{2}$/.test(str(v)) ? str(v) : '');
+        const n = (v) => (Number.isFinite(Number(v)) && v !== '' && v !== null ? Number(v) : null);
+        pf.field_result = {
+          code, extra: s(fr.extra, 300), reason_type: ['unserved', 'signed', 'db', 'other'].includes(str(fr.reason_type)) ? str(fr.reason_type) : 'other',
+          reason: s(fr.reason, 300), serve_date: iso(fr.serve_date), note: s(fr.note, 500), has_photo: fr.has_photo === true,
+          lat: n(fr.lat), lng: n(fr.lng), by: u.username, at: new Date().toISOString(),
+        };
+      }
+    }
     pf.at = new Date().toISOString(); pf.by = u.username;
     // v2.11.3: วันที่จ่ายหมาย (ผู้ใช้ระบุเอง) → entry_date และ issue_date ของแบบรายงานที่บันทึกแล้ว
     const ed = x.entry_date !== undefined ? (/^\d{4}-\d{2}-\d{2}$/.test(str(x.entry_date)) ? str(x.entry_date) : '') : null;

@@ -180,6 +180,8 @@
       stop.uploadedAt = r['วัน-เวลาบันทึก'] || stop.uploadedAt || new Date().toISOString();
       if (link) stop.capturedPhotoUrl = link;
       if (fid) stop.driveFileId = fid;
+      const np = String(r['ไม่มีภาพ (เหตุผล)'] || '').trim(); // v2.14.0: รายงานผลแบบไม่มีภาพ
+      if (np && !fid && !link) stop.noPhotoReason = np; else delete stop.noPhotoReason;
     } else if (!stop.uploadedAt) stop.uploadedAt = new Date().toISOString();
     return stop;
   }
@@ -460,7 +462,7 @@
     invalidate();
     return r;
   }
-  SLTS.issuedRoute = { setPin, approxCoord, invalidate, checkVersion, syncInfo: () => ({ at: cache.syncedAt || cache.at || 0, count: (cache.items || []).length, pending: (cache.pending || []).length }), roundOf: () => cache.round, roundStatus, importBannerHtml, fetchPending, computePending, buildStops, stopFromIssued, mergeInto, reconcile, addrText, placeOf, summary, summaryText, unpinnedBannerHtml, caseKey, issuedLocText, cache };
+  SLTS.issuedRoute = { setPin, approxCoord, invalidate, checkVersion, syncInfo: () => ({ at: cache.syncedAt || cache.at || 0, count: (cache.items || []).length, pending: (cache.pending || []).length }), roundOf: () => cache.round, roundStatus, importBannerHtml, fetchPending, computePending, buildStops, stopFromIssued, mergeInto, reconcile, addrText, placeOf, summary, summaryText, unpinnedBannerHtml, caseKey, issuedLocText, cache, caseOf, servedRow };
 })();
 
 /**

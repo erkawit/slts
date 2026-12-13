@@ -2,6 +2,12 @@
 
 สร้างอัตโนมัติจาก `version.json` ด้วย `npm run version:bump`
 
+## [2.14.0] - 2026-12-13
+### เพิ่ม
+- `sr_issued_prefill` รับ `field_result` (code/extra/reason_type/reason/serve_date/note/has_photo) เก็บใน `prefill.field_result`
+- `js/slts-field-report.js`: ปุ่ม/หน้าต่างรายงานผลหมายแบบไม่มีภาพในแอป (+ แถวประวัติ `no_photo_reason` เมื่อยังไม่มีภาพ, ล้างผลได้)
+- `slts-report.js`: `fieldResultOf` / `frBadge` — ค่าเริ่มต้นแบบรายงาน, ป้ายในตาราง, `photoNotNeeded`
+
 ## [2.13.0] - 2026-12-12
 ### เพิ่ม
 - `js/slts-camzoom.js`: แถบซูม (track zoom / ซูมดิจิทัล CSS `scale` + ตัดภาพตอนบันทึก), torch ปิด/เปิด/อัตโนมัติ, เพิ่มแสง (exposureCompensation หรือ brightness พรีวิว+ภาพ)

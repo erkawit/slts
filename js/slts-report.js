@@ -519,7 +519,17 @@
     if (code && !PHOTO_RESULTS.includes(code)) return true;
     return NOPHOTO_WORDS.test(String(r.result_extra || ''));
   }
-  const photoNotNeeded = (it) => Boolean(it && it.report && it.report_status && it.report_status !== 'none' && photoWaived(it.report));
+  const photoNotNeeded = (it) => Boolean(it && ((it.report && it.report_status && it.report_status !== 'none' && photoWaived(it.report)) || (fieldResultOf(it) && !fieldResultOf(it).has_photo)));
+  /** v2.14.0: ผลการส่งหมายที่รายงานจากแอป (ไม่มีภาพ) */
+  function fieldResultOf(it) { const fr = it && it.prefill && it.prefill.field_result; return fr && fr.code ? fr : null; }
+  const FR_REASON = { unserved: 'ส่งไม่ได้', signed: 'ผู้รับเซ็นรับหมาย/มารับเอง', db: 'รายงานตามข้อมูลในระบบ', other: 'อื่น ๆ' };
+  function frBadge(it) {
+    const fr = fieldResultOf(it); if (!fr) return '';
+    const t = `${L.resultText(fr.code) || fr.code}${fr.extra ? ' ' + fr.extra : ''}`;
+    const why = fr.has_photo ? 'มีภาพ' : fr.reason_type === 'unserved' ? 'ไม่มีภาพ' : `ไม่มีภาพ: ${fr.reason || FR_REASON[fr.reason_type] || ''}`;
+    const tip = `รายงานจากแอปโดย ${fr.by || '-'}${fr.at ? ' · ' + new Date(fr.at).toLocaleString('th-TH') : ''}${fr.serve_date ? ' · วันที่ส่ง ' + L.thaiDateShort(fr.serve_date) : ''}${fr.note ? ' · ' + fr.note : ''}`;
+    return `<div class="sr-fr" title="${esc(tip)}"><i class="fa-solid fa-mobile-screen"></i> ${esc(t)}<span>${esc(why)}</span></div>`;
+  }
   const recipKey = (v) => L.toArabicDigits(String(v || '')).replace(/\(.*?\)/g, '').replace(/[\s.]+/g, '');
   const recipSame = (a, b) => { const x = recipKey(a); const y = recipKey(b); return !x || !y || x === y; };
   /**
@@ -880,7 +890,7 @@
         <td>${esc(it.address_raw || [it.house_no, it.moo && 'ม.' + it.moo].filter(Boolean).join(' '))}<div class="sr-muted">ต.${esc(it.subdistrict)} อ.${esc(it.district)}</div></td>
         <td><span class="sr-chip ${it.kind === 'T' ? 't' : ''}">${it.kind === 'T' ? 'หมาย ต.' : 'หมายศาล'}</span><br><span class="sr-chip ${it.money_type === 'paid' ? 'paid' : ''}" style="margin-top:3px">${it.money_type === 'paid' ? 'หมายเงิน' : 'หมายฟรี'}</span></td>
         <td class="num">${rate}${it.receipt_ref ? `<div class="sr-muted">${esc(it.receipt_ref)}</div>` : ''}</td>
-        <td>${thumb}</td><td>${st}</td>
+        <td>${thumb}</td><td>${st}${frBadge(it)}</td>
         <td class="ctr" style="white-space:nowrap"><button class="sr-btn primary sm" data-report="${it.id}"><i class="fa-solid fa-file-pen"></i> รายงานหมาย</button>
           ${it.report_status !== 'none' ? `<button class="sr-btn sm" data-word="${it.id}" title="ดาวน์โหลด Word"><i class="fa-solid fa-file-word"></i></button>` : ''}
           <button class="sr-btn sm" data-edit="${it.id}" title="แก้ไขข้อมูลหมาย"><i class="fa-solid fa-pen"></i></button></td></tr>`;
@@ -1194,6 +1204,14 @@
       plaintiff: it.plaintiff, petitioner: '', defendant: it.defendant, summon_type: it.summon_type,
       photo_ids: (opt && opt.photoIds) || photos.slice(0, 1).map((p) => p.id),
     };
+    // v2.14.0: ผลที่รายงานจากแอป (ไม่มีภาพ / ส่งไม่ได้ / ตามข้อมูลในระบบ) เป็นค่าเริ่มต้น
+    const fres = fieldResultOf(it);
+    if (fres) {
+      d.result_code = fres.code; d.result_text = L.resultText(fres.code); d.result_extra = fres.extra || '';
+      if (fres.serve_date) d.serve_date = fres.serve_date;
+      if (fres.note) d.note = fres.note;
+      if (!fres.has_photo) { d.no_photo_ok = true; if (!(opt && opt.photoIds && opt.photoIds.length)) d.photo_ids = photos.filter((p) => !p.noPhoto).slice(0, 1).map((p) => p.id); }
+    }
     // ค่าที่เคยบันทึกไว้ทับค่าเริ่มต้น (ยกเว้นกด "ล้าง")
     if (!(opt && opt.reset)) Object.keys(rep).forEach((k) => { if (rep[k] !== undefined && rep[k] !== null) d[k] = rep[k]; });
     // v2.11.0: ภาพในแบบรายงาน = ภาพที่เลือกไว้ (ที่ยังอยู่) — ไม่มี → ภาพล่าสุดภาพเดียว (กันแบบรายงานมีหลายภาพโดยไม่ได้ตั้งใจ)
@@ -2376,7 +2394,7 @@
         <td>${claimCell(it)}</td>
         <td class="sr-rc-cell">${rcptCell(it, hl)}</td>
         <td><div style="display:flex;align-items:center;gap:6px;white-space:nowrap">${ph.length ? `<img class="sr-thumb" src="${esc(ph[0].thumb)}" data-view="${esc(ph[0].id)}" referrerpolicy="no-referrer" loading="lazy" alt="">${ph.length > 1 ? ` <span class="sr-muted">+${ph.length - 1}</span>` : ''} ` : (photoNotNeeded(it) ? '<span class="sr-chip ok" title="รายงานแล้วว่าไม่มีภาพประกอบ (เช่น รับหมายด้วยตนเอง / ส่งไม่ได้) — ไม่ต้องตรวจภาพ">ไม่ต้องมีภาพ</span> ' : '')}<button class="sr-btn sm sr-ico" data-fl-attach="${it.id}" title="${ph.length ? 'แนบภาพใหม่ (แทนภาพเดิม)' : 'แนบภาพส่งหมาย / บันทึกหมายเซ็นรับ'} (บันทึกเข้าตารางประวัติ)" aria-label="แนบรูป"><i class="fa-solid ${ph.length ? 'fa-camera-rotate' : 'fa-camera'}"></i></button></div></td>
-        <td>${st}</td>
+        <td>${st}${frBadge(it)}</td>
         <td class="ctr" style="white-space:nowrap">${it.report_status && it.report_status !== 'none'
           ? `<button class="sr-btn sm sr-ico" data-fl-rep="${it.id}" title="แก้ไขรายงานหมาย" aria-label="แก้ไขรายงานหมาย"><i class="fa-solid fa-pen-to-square"></i></button>`
           : `<button class="sr-btn sm primary sr-ico" data-fl-rep="${it.id}" title="รายงานหมาย (กรอกผลการส่ง)" aria-label="รายงานหมาย"><i class="fa-solid fa-file-pen"></i></button>`}

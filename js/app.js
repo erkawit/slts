@@ -27992,6 +27992,7 @@ window.renderMobileRouteList = function() {
       : delStatus === 'captured_offline' ? '<i class="fa-solid fa-clock slts-mst wait" title="ถ่ายแล้ว (รอส่ง)"></i>' : '';
     const pinIcon = stop.manualPin ? '<i class="fa-solid fa-map-pin slts-mpin manual" title="พิกัดที่ระบุเอง"></i>' : isApprox ? '<i class="fa-regular fa-circle-dot slts-mpin approx" title="' + escapeHtml(stop.matchNote || 'พิกัดโดยประมาณ') + '"></i>' : isExact ? '<i class="fa-solid fa-location-dot slts-mpin exact" title="มีพิกัดตรง"></i>' : (isNear ? '<i class="fa-solid fa-location-dot slts-mpin near" title="' + escapeHtml(stop.matchNote || 'พิกัดใกล้เคียง') + '"></i>' : '<i class="fa-regular fa-circle slts-mpin none" title="ยังไม่มีหมุด"></i>');
     const searchText = [stop.caseNumber, stop.recipient, stop.summonType, displayLoc, stop.houseNo, stop.moo ? 'ม.' + stop.moo : '', stop.subdistrict, stop.district].filter(Boolean).join(' ').toLowerCase().replace(/"/g, '');
+    const frText = stop.source === 'issued' && typeof window.sltsFieldResultText === 'function' ? window.sltsFieldResultText(stop) : ''; // v2.14.0
     const B = (act, icon, title, cls) => `<button type="button" class="slts-mib ${cls || ''}" data-sd-act="${act}" onclick="event.stopPropagation(); sltsStopAction('${act}', sltsIdxFor(this, ${index}))" title="${title}" aria-label="${title}"><i class="fa-solid ${icon}"></i></button>`;
     // v2.10.11: รายการแบบ list view — ปุ่มเป็นสัญลักษณ์ · แตะรายการเพื่อดูรายละเอียด/คำสั่งทั้งหมด
     return `
@@ -28001,6 +28002,7 @@ window.renderMobileRouteList = function() {
           <div class="slts-mrow1"><b class="slts-mcase">${escapeHtml(stop.caseNumber || '')}</b>${stIcon}<span class="slts-mdist">${hasPin ? (stop.legDistanceKm || 0).toFixed(1) + ' กม.' : ''}</span></div>
           ${stop.recipient ? `<div class="slts-mrecip"><i class="fa-solid fa-user"></i>${sltsRoleOf(stop.recipient) ? `<b class="slts-role">${escapeHtml(sltsRoleOf(stop.recipient))}</b>` : ''}<span>${escapeHtml(sltsNameOf(stop.recipient))}</span></div>` : ''}
           <div class="slts-mloc">${pinIcon}<span>${escapeHtml(displayLoc)}</span></div>
+          ${frText ? `<div class="slts-mfr"><i class="fa-solid fa-clipboard-check"></i><span>${escapeHtml(frText)}</span></div>` : ''}
           <div class="slts-mact">
             ${B('cam', camIcon, camTitle, 'primary ' + camCls)}
             ${B('attach', 'fa-paperclip', 'แนบภาพ')}
@@ -28108,6 +28110,7 @@ window.sltsOpenStopDetail = function(index) {
       ${row('fa-file-lines', 'หมาย', e(stop.summonType))}
       ${row('fa-house', 'ที่ตั้ง', e(loc))}
       ${row('fa-location-dot', 'พิกัด', `${e(pinTxt)}${hasPin ? ` · ${Number(stop.lat).toFixed(5)}, ${Number(stop.lng).toFixed(5)}` : ''}${hasPin && stop.legDistanceKm ? ` · +${Number(stop.legDistanceKm).toFixed(1)} กม.` : ''}`)}
+      ${typeof window.sltsFieldResultText === 'function' && window.sltsFieldResultText(stop) ? row('fa-clipboard-check', 'ผลที่รายงานจากแอป', e(window.sltsFieldResultText(stop))) : ''}
       ${stop.uploadedAt || stop.capturedAt ? row('fa-clock', 'บันทึกภาพ', e(new Date(stop.uploadedAt || stop.capturedAt).toLocaleString('th-TH'))) : ''}
     </div>
     <div class="sd-grid">
@@ -28117,6 +28120,7 @@ window.sltsOpenStopDetail = function(index) {
       ${del === 'captured_offline' ? btn('retry', 'fa-cloud-arrow-up', 'อัพโหลดอีกครั้ง', 'warn') : ''}
       ${del !== 'uploaded' ? btn('done', 'fa-check-double', 'แจ้งส่งแล้ว') : ''}
       ${del === 'uploaded' || del === 'captured_offline' ? btn('delphoto', 'fa-image', 'ลบภาพ', 'danger') : ''}
+      ${stop.source === 'issued' && stop.issuedId ? btn('report', 'fa-clipboard-check', typeof window.sltsFieldResultText === 'function' && window.sltsFieldResultText(stop) ? 'แก้ผลที่รายงาน' : 'รายงานผล (ไม่มีภาพ)', 'warn') : ''}
       ${stop.source === 'issued' && stop.issuedId && del === 'pending' ? btn('pin', 'fa-map-pin', stop.manualPin ? 'แก้พิกัดที่ระบุ' : 'ระบุพิกัด') : ''}
       ${btn('edit', 'fa-pen-to-square', 'แก้ไขข้อมูล')}
       ${btn('del', 'fa-trash-can', 'ลบจุดนี้', 'danger')}
@@ -28133,6 +28137,7 @@ window.sltsOpenStopDetail = function(index) {
         if (act === 'photo') return window.sltsStopAction('photo', idx()); // ซ้อนบนหน้ารายละเอียด
         if (act === 'nav') return window.sltsStopAction('nav', idx());
         if (act === 'pin') { Swal.close(); return setTimeout(() => window.sltsOpenManualPin(idx()), 60); }
+        if (act === 'report') { Swal.close(); return setTimeout(() => window.sltsOpenFieldReport(idx()), 60); }
         Swal.close();
         setTimeout(() => window.sltsStopAction(act, idx()), 60);
       });
