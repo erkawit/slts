@@ -195,7 +195,8 @@
       screen.removeAttribute('aria-hidden');
       screen.classList.remove('slts-rs-off');
       document.documentElement.classList.add('slts-rs-open');
-      if (!isNative()) { try { history.pushState({ sltsRouteScreen: 1 }, ''); histPushed = true; } catch (_) {} }
+      // v2.15.0: เว็บที่มีตัวจัดการปุ่มย้อนกลับกลาง (slts-web-parity) ปิดหน้านี้ผ่าน sltsHandleBack แล้ว — ไม่เพิ่มประวัติซ้อน
+      if (!isNative() && !window.sltsBackGuard) { try { history.pushState({ sltsRouteScreen: 1 }, ''); histPushed = true; } catch (_) {} }
     }
     if (fresh && !document.querySelector('#mobileMapRouteStopsList > *')) {
       const box = document.getElementById('mobileMapRouteStopsList');

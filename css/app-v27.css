@@ -548,3 +548,13 @@ body.hardware-landscape .slts-zoombar { position: fixed; left: 50%; top: max(8px
 .slts-frbox .fr-r:has(input:checked) { border-color: #f97316; background: #fff7ed; }
 .slts-frbox .swal2-input, .slts-frbox .swal2-select { width: 100%; margin: 4px 0 0; height: 40px; font-size: 13px; box-sizing: border-box; }
 .slts-frbox .swal2-select { padding: 0 8px; }
+
+/* v2.15.0: เว็บบนมือถือให้ใกล้เคียงแอป */
+.slts-wp-install { position: fixed; left: 10px; right: 10px; bottom: calc(10px + env(safe-area-inset-bottom, 0px)); z-index: 99990; display: flex; align-items: center; gap: 8px; background: #1e3a5f; color: #fff; border-radius: 14px; padding: 10px 10px 10px 14px; box-shadow: 0 8px 24px rgba(0,0,0,.35); font-size: 13px; }
+.slts-wp-install > i { font-size: 18px; color: #93c5fd; }
+.slts-wp-install span { flex: 1; line-height: 1.35; }
+.slts-wp-install button { border: 0; border-radius: 10px; padding: 7px 12px; font-weight: 800; background: #fff; color: #1e3a5f; }
+.slts-wp-install button[data-a="no"] { background: transparent; color: #cbd5e1; padding: 7px 8px; }
+.slts-wp-steps { text-align: left; font-size: 14px; line-height: 1.6; }
+.slts-wp-steps ol { padding-left: 22px; margin: 8px 0 0; }
+.slts-wp-fix { display: block; margin-top: 3px; color: #b45309; font-size: 12px; font-weight: 600; }

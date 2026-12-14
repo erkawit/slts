@@ -2,6 +2,11 @@
 
 สร้างอัตโนมัติจาก `version.json` ด้วย `npm run version:bump`
 
+## [2.15.0] - 2026-12-14
+### เพิ่ม
+- `js/slts-web-parity.js` (เฉพาะเว็บ): ตัวจัดการปุ่มย้อนกลับกลาง (history guard → `sltsHandleBack`), ติดตั้ง PWA (`beforeinstallprompt` + คำแนะนำ iOS/Samsung), หน้าตรวจความพร้อมเครื่อง, `navigator.storage.persist()`
+- `slts-route-screen.js`: ไม่ push history ซ้อนเมื่อมีตัวจัดการกลาง
+
 ## [2.14.0] - 2026-12-13
 ### เพิ่ม
 - `sr_issued_prefill` รับ `field_result` (code/extra/reason_type/reason/serve_date/note/has_photo) เก็บใน `prefill.field_result`

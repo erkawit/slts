@@ -862,6 +862,8 @@
       { id: 'google', icon: 'fa-user-shield', color: '#dc2626', title: 'บัญชี Google', sub: (me() && me().googleEmail) ? me().googleEmail : 'เชื่อมเพื่อเข้าสู่ระบบด้วย Google' },
       { id: 'wm', icon: 'fa-stamp', color: '#111827', title: 'ตั้งค่าลายน้ำ', sub: 'ขนาดตัวอักษร • แบบอักษร • แผนที่ย่อ • เข็มทิศ' },
       { id: 'lite', icon: 'fa-gauge-simple', color: '#0d9488', title: UI.isLite() ? 'ปิดโหมดประหยัดทรัพยากร' : 'เปิดโหมดประหยัดทรัพยากร', sub: UI.isLite() ? 'กำลังใช้: ลดเอฟเฟกต์/ความละเอียดพรีวิวกล้อง' : 'สำหรับมือถือสเปกต่ำ (เปิดอัตโนมัติเมื่อเครื่องแรมน้อย)' },
+      ...(SLTS.webParity ? [{ id: 'devcheck', icon: 'fa-stethoscope', color: '#0f766e', title: 'ตรวจความพร้อมเครื่อง', sub: 'กล้อง • ตำแหน่ง • GPS • พื้นที่เก็บภาพ' }] : []),
+      ...(SLTS.webParity && SLTS.webParity.canInstall() ? [{ id: 'install', icon: 'fa-mobile-screen-button', color: '#1d4ed8', title: 'ติดตั้งเป็นแอปบนหน้าจอหลัก', sub: 'เปิดเต็มจอเหมือนแอป Android' }] : []),
       { id: 'about', icon: 'fa-circle-info', color: '#64748b', title: `เวอร์ชัน ${SLTS.version}`, sub: 'ประวัติการอัปเดตระบบ' },
     ];
     if (isAdmin()) items.push({ id: 'admin', icon: 'fa-shield-halved', color: '#7c3aed', title: 'ศูนย์ผู้ดูแลระบบ', sub: 'บันทึกจุดบกพร่อง • ประวัติใช้งาน • สถานะระบบ' });
@@ -886,6 +888,8 @@
       case 'google': return UI.linkGoogleAccount();
       case 'lite': UI.setLite(!UI.isLite(), true); return UI.toast(UI.isLite() ? 'เปิดโหมดประหยัดทรัพยากรแล้ว' : 'ปิดโหมดประหยัดทรัพยากรแล้ว');
       case 'wm': return UI.openWatermarkSettings();
+      case 'devcheck': return SLTS.webParity && SLTS.webParity.openPermCheck();
+      case 'install': return SLTS.webParity && SLTS.webParity.install();
       case 'about': return UI.openAbout();
       case 'admin': return UI.openAdminCenter();
       default:
