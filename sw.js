@@ -45,6 +45,7 @@ const STATIC_ASSETS = [
   'js/report-exports.js',
   'js/slts-report.js',
   'js/pc-sidebar.js',
+  'js/slts-apk-download.js',
   'js/app.js',
   'js/data.js',
   'js/watermark.js',
