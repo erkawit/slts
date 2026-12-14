@@ -274,6 +274,7 @@ html.slts-dlg-open, html.slts-dlg-open body { overflow: hidden; }
 .slts-perm-t span { font-size: 12px; color: #6b7280; }
 .slts-perm-t em { color: #b45309; font-style: normal; }
 .slts-perm-st { flex: none; color: #059669; font-weight: 700; font-size: 12.5px; }
+.slts-perm-row.no .slts-perm-st { color: #b45309; }
 .slts-perm-fix { flex: none; border: 0; border-radius: 10px; background: #2563eb; color: #fff; font-weight: 700; font-size: 13px; padding: 8px 12px; min-height: 38px; }
 .slts-perm-note { margin: 6px 0 0; font-size: 12px; color: #64748b; line-height: 1.45; }
 
