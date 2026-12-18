@@ -129,8 +129,52 @@
         sub.querySelectorAll('[data-sb-sub]').forEach((b) => b.classList.toggle('active', open && b.dataset.sbSub === cur));
       }
       updateTitle();
+      savePage();
     } finally { syncing = false; }
   }
+
+  // v2.17.3: จำหน้าที่ใช้งานล่าสุด (ต่อผู้ใช้) — รีเฟรชแล้วกลับมาหน้าเดิม · เข้าสู่ระบบใหม่ยังเปิด "รายงานหมาย" ก่อน
+  const PAGE_KEY = 'slts_pc_last_page_';
+  const PAGE_MAX_AGE = 12 * 3600 * 1000; // เกิน 12 ชั่วโมง กลับไปหน้าแรก
+  const curUser = () => { try { const u = (typeof state !== 'undefined' && state && state.currentUser) || null; return u && u.username && u.role !== 'guest' ? String(u.username).toLowerCase() : ''; } catch (_) { return ''; } };
+  const PAGES = {
+    tabBtnRouteBatch: () => window.switchTab('route_batch'),
+    tabBtnReport: (sub) => window.SltsReportUI && window.SltsReportUI.openSub(['issued', 'issued_table', 'memos'].includes(sub) ? sub : 'issued'),
+    tabBtnZones: () => window.SltsReportUI && window.SltsReportUI.openSub('zones'),
+    tabBtnRates: () => window.SltsReportUI && window.SltsReportUI.openSub('rates'),
+    tabBtnSrSettings: () => window.SltsReportUI && window.SltsReportUI.openSub('settings'),
+    tabBtnForm: () => window.switchTab('form'),
+    tabBtnTable: () => window.switchTab('table'),
+    tabBtnMap: () => window.switchTab('map'),
+    tabBtnUsers: () => window.switchTab('users'),
+  };
+  let lastSaved = '';
+  function savePage() {
+    if (!aside || html.classList.contains('slts-manual-open') || !window.__sltsPageRestored) return; // คู่มือจำผ่านลิงก์ #manual เอง
+    const u = curUser(); if (!u) return;
+    const act = aside.querySelector('.tab-nav-btn.active');
+    if (!act || !PAGES[act.id]) return;
+    const sub = act.id === 'tabBtnReport' ? ((window.SltsReportUI && window.SltsReportUI.R && window.SltsReportUI.R.sub) || '') : '';
+    const key = act.id + '|' + sub;
+    if (key === lastSaved) return;
+    lastSaved = key;
+    try { localStorage.setItem(PAGE_KEY + u, JSON.stringify({ btn: act.id, sub, at: Date.now() })); } catch (_) {}
+  }
+  /** เปิดหน้าที่ใช้ล่าสุด (ไม่มี/หมดอายุ/ไม่มีสิทธิ์ → หน้าแรก "รายงานหมาย") */
+  window.sltsRestorePcPage = function (tries = 0) {
+    if (typeof window.switchTab !== 'function') return;
+    if ((!window.switchTab.__srHooked || !window.SltsReportUI) && tries < 50) { setTimeout(() => window.sltsRestorePcPage(tries + 1), 100); return; }
+    let saved = null;
+    try { saved = JSON.parse(localStorage.getItem(PAGE_KEY + curUser()) || 'null'); } catch (_) {}
+    const btn = saved && document.getElementById(saved.btn);
+    const ok = saved && PAGES[saved.btn] && btn && !btn.classList.contains('hidden') && Date.now() - (saved.at || 0) < PAGE_MAX_AGE;
+    try {
+      if (ok) PAGES[saved.btn](saved.sub);
+      else if (window.sltsOpenPcHome) window.sltsOpenPcHome();
+    } catch (_) { if (window.sltsOpenPcHome) window.sltsOpenPcHome(); }
+    window.__sltsPageRestored = true;
+    setTimeout(sync, 60);
+  };
 
   function apply() {
     const on = isPcMode() && window.innerWidth >= MIN_WIDTH;

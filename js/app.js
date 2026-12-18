@@ -2128,7 +2128,8 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   } else {
     // จอคอมพิวเตอร์ หรือ Tablet โหมด PC: v2.17.0 ล็อกอินแล้วเปิดหน้า "รายงานหมาย" เป็นหน้าแรกเสมอ ยังไม่ล็อกอินแสดงแบบฟอร์มหลังหน้าล็อกอิน
-    if (isLoggedIn) window.sltsOpenPcHome(); else switchTab('form');
+    // v2.17.3: รีเฟรช → กลับหน้าที่ใช้ล่าสุด (js/pc-sidebar.js)
+    if (isLoggedIn) { if (typeof window.sltsRestorePcPage === 'function') window.sltsRestorePcPage(); else window.sltsOpenPcHome(); } else switchTab('form');
 
     // ตรวจสอบการเข้าสู่ระบบ: หากยังไม่ได้ล็อกอิน ให้แสดงหน้าล็อกอินทันที เพื่อป้องกันบุคคลภายนอกเข้าใช้งานระบบ
     if (!isLoggedIn) {
@@ -2871,7 +2872,7 @@ window.openLoginModal = function(isForced = false) {
  */
 window.sltsOpenPcHome = function (tries = 0) {
   if (typeof window.switchTab !== 'function') return;
-  if (window.switchTab.__srHooked || tries >= 50) { window.switchTab('route_batch'); return; }
+  if (window.switchTab.__srHooked || tries >= 50) { window.switchTab('route_batch'); window.__sltsPageRestored = true; return; }
   setTimeout(() => window.sltsOpenPcHome(tries + 1), 100);
 };
 
