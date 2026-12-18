@@ -164,7 +164,7 @@
     closeLoginModal();
     updateAuthUI();
     // v2.17.0: เว็บบนคอมพิวเตอร์ (โหมด PC) — หลังล็อกอินเปิดหน้า "รายงานหมาย" เป็นหน้าแรกเสมอ
-    if (deviceMode !== 'mobile' && typeof window.switchTab === 'function') { try { window.switchTab('route_batch'); } catch (_) {} }
+    if (deviceMode !== 'mobile' && typeof window.sltsOpenPcHome === 'function') { try { window.sltsOpenPcHome(); } catch (_) {} }
     if (typeof initMobileHandoffReceiver === 'function') initMobileHandoffReceiver();
     if (deviceMode === 'mobile') {
       if (elements.cameraModal && elements.cameraModal.classList.contains('hidden')) openCameraModal().catch(() => {});

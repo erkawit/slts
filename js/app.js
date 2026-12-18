@@ -2128,7 +2128,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   } else {
     // จอคอมพิวเตอร์ หรือ Tablet โหมด PC: v2.17.0 ล็อกอินแล้วเปิดหน้า "รายงานหมาย" เป็นหน้าแรกเสมอ ยังไม่ล็อกอินแสดงแบบฟอร์มหลังหน้าล็อกอิน
-    switchTab(isLoggedIn ? 'route_batch' : 'form');
+    if (isLoggedIn) window.sltsOpenPcHome(); else switchTab('form');
 
     // ตรวจสอบการเข้าสู่ระบบ: หากยังไม่ได้ล็อกอิน ให้แสดงหน้าล็อกอินทันที เพื่อป้องกันบุคคลภายนอกเข้าใช้งานระบบ
     if (!isLoggedIn) {
@@ -2863,6 +2863,16 @@ window.openLoginModal = function(isForced = false) {
   }
   const uInput = document.getElementById('loginUsername');
   if (uInput) uInput.focus();
+};
+
+/**
+ * v2.17.1: หน้าแรกบนคอมพิวเตอร์ = "รายงานหมาย" (หน้าทีละขั้นตอนของระบบรายงานผลหมาย)
+ * รอให้โมดูลรายงานหมาย (slts-report.js) เชื่อมเมนูก่อน — ถ้าเรียกเร็วเกินไปจะได้หน้า "รายการส่งหมายรอบนี้" แบบเดิมแทน
+ */
+window.sltsOpenPcHome = function (tries = 0) {
+  if (typeof window.switchTab !== 'function') return;
+  if (window.switchTab.__srHooked || tries >= 50) { window.switchTab('route_batch'); return; }
+  setTimeout(() => window.sltsOpenPcHome(tries + 1), 100);
 };
 
 window.closeLoginModal = function() {

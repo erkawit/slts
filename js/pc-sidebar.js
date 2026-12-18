@@ -77,7 +77,7 @@
     aside.querySelector('.sb-brand').addEventListener('click', () => {
       if (!window.switchTab) return;
       const rb = document.getElementById('tabBtnRouteBatch');
-      window.switchTab(rb && !rb.classList.contains('hidden') ? 'route_batch' : 'form');
+      if (rb && !rb.classList.contains('hidden') && window.sltsOpenPcHome) window.sltsOpenPcHome(); else window.switchTab('form');
     });
     aside.querySelector('#pcSidebarCollapse').addEventListener('click', () => {
       const v = !html.classList.contains('pc-sidebar-collapsed');
