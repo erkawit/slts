@@ -11609,7 +11609,7 @@ window.showMobileSummonsFormModal = function(isEditing = false, allowLandscape =
               </div>
               <div class="slts-field-col">
                 <label class="slts-label">หมู่ที่</label>
-                <input type="text" id="m_moo" value="${curMoo}" placeholder="เลขหมู่" inputmode="numeric" class="slts-input">
+                <input type="text" id="m_moo" value="${curMoo}" placeholder="เลขหมู่" inputmode="numeric" class="slts-input" oninput="var x=document.getElementById('m_adminMoo'); if (x) x.value=this.value">
               </div>
             </div>
 
@@ -11625,6 +11625,10 @@ window.showMobileSummonsFormModal = function(isEditing = false, allowLandscape =
                 <div class="slts-prefix-chips-wrap" id="m_adminChips">
                   ${adminChipsHtml}
                 </div>
+              </div>
+              <div class="slts-field-col" style="margin-top:6px;max-width:160px">
+                <label class="slts-label">หมู่ที่ <span class="text-gray-400 font-normal">(แสดงในลายน้ำ)</span></label>
+                <input type="text" id="m_adminMoo" value="${curMoo}" placeholder="เลขหมู่" inputmode="numeric" class="slts-input" oninput="var x=document.getElementById('m_moo'); if (x) x.value=this.value">
               </div>
             </div>
 
@@ -11992,6 +11996,8 @@ window.handleModalLocTypeChange = function(locType) {
     houseBox?.classList.remove('hidden');
   } else if (locType === 'ที่ทำการปกครองส่วนท้องถิ่น') {
     adminBox?.classList.remove('hidden');
+    const mm = document.getElementById('m_moo'); const am = document.getElementById('m_adminMoo'); // v2.18.1
+    if (mm && am) am.value = mm.value;
   } else {
     otherBox?.classList.remove('hidden');
   }
@@ -12174,6 +12180,7 @@ function applyModalFormValues(val) {
     elements.customOtherAddressFields?.classList.add('hidden');
     if (elements.localAdminNameInput) elements.localAdminNameInput.value = val.adminName || '';
     if (val.adminName) saveLocalAdminName(val.adminName);
+    if (elements.mooInput) elements.mooInput.value = val.moo || ''; // v2.18.1: หมู่ที่ของที่ทำการปกครองฯ
   } else {
     elements.houseAddressFields?.classList.add('hidden');
     elements.localAdminAddressFields?.classList.add('hidden');
@@ -13235,6 +13242,7 @@ window.applySimilarRecordToDesktopForm = function(idx) {
     if (elements.localAdminNameInput) {
       elements.localAdminNameInput.value = rec['ที่ทำการปกครองส่วนท้องถิ่น'] || rec['ที่ตั้งส่งหมาย (เต็ม)'] || 'ที่ทำการปกครองส่วนท้องถิ่น';
     }
+    if (elements.mooInput) elements.mooInput.value = (rec['หมู่'] || '').replace(/\D/g, ''); // v2.18.1
   } else {
     if (elements.customOtherLocationName) {
       elements.customOtherLocationName.value = rec['สถานที่อื่นๆ'] || rec['ที่ตั้งส่งหมาย (เต็ม)'] || 'อื่นๆ';
@@ -13264,6 +13272,13 @@ window.applySimilarRecordToDesktopForm = function(idx) {
   }
 };
 
+/** v2.18.1: ชื่อที่ทำการปกครองส่วนท้องถิ่น + " หมู่ที่ N" (ถ้ามีเลขหมู่ และชื่อยังไม่มีหมู่) */
+function withAdminMoo(name, moo) {
+  name = String(name || '').trim();
+  const m = String(moo || '').replace(/^(?:หมู่ที่|หมู่|ม\.)\s*/, '').trim();
+  if (!m || /หมู่(?:ที่)?\s*\S|ม\.\s*\d/.test(name)) return name;
+  return `${name} หมู่ที่ ${m}`;
+}
 function stripAdministrativeSuffixes(text) {
   if (!text) return '';
   return text
@@ -13287,7 +13302,8 @@ function getFullLocationText() {
 
   let addressPart = '';
   if (locationType === 'ที่ทำการปกครองส่วนท้องถิ่น') {
-    addressPart = (elements.localAdminNameInput?.value || 'ที่ทำการปกครองส่วนท้องถิ่น').trim();
+    // v2.18.1: ต่อท้าย "หมู่ที่" ด้วย (ลายน้ำ/ข้อความที่ตั้ง) — ไม่ซ้ำถ้าชื่อมีหมู่อยู่แล้ว
+    addressPart = withAdminMoo((elements.localAdminNameInput?.value || 'ที่ทำการปกครองส่วนท้องถิ่น').trim(), elements.mooInput ? elements.mooInput.value : '');
   } else if (locationType === 'อื่นๆ') {
     addressPart = (elements.customOtherLocationName?.value || 'อื่นๆ').trim();
   } else {
@@ -17793,7 +17809,7 @@ function buildFullLocationText(locationType, houseNo, moo, localAdminName, custo
     if (moo) parts.push(`ม.${moo}`);
     main = parts.join(' ');
   } else if (locationType === 'ที่ทำการปกครองส่วนท้องถิ่น') {
-    main = localAdminName || 'ที่ทำการปกครองส่วนท้องถิ่น';
+    main = withAdminMoo(localAdminName || 'ที่ทำการปกครองส่วนท้องถิ่น', moo); // v2.18.1
   } else {
     main = customOtherLocationName || 'สถานที่อื่นๆ';
   }

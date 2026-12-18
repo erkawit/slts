@@ -769,6 +769,18 @@
    * @param r  ข้อมูลรายงาน (รวมข้อมูลหมายจาก Excel + ค่าที่กรอกในฟอร์ม)
    * @param opt {arabic:boolean} ใช้เลขอารบิกแทนเลขไทย
    */
+  /** v2.18.1: หมายที่ส่งถึงที่ทำการปกครองส่วนท้องถิ่น (อบต./เทศบาล/ที่ทำการฝ่ายปกครองท้องถิ่น) */
+  const LOCAL_ADMIN_RE = /ที่ทำการ\s*(?:ฝ่าย)?\s*ปกครอง|ปกครองส่วนท้องถิ่น|องค์การบริหารส่วน|อบต\.?|เทศบาล/;
+  function isLocalAdminSummons(r) {
+    r = r || {};
+    return [r.recipient, r.house_no, r.address_raw, r.notice_place, r.location_type].some((v) => LOCAL_ADMIN_RE.test(String(v || '')));
+  }
+  /** ชื่อคู่ความในแบบรายงาน — หมายที่ทำการปกครองส่วนท้องถิ่น: ชื่อในช่องโจทก์ไปแสดงที่ "ผู้ร้อง" (ไม่มีชื่อ → ชื่อผู้วางเงิน) ช่องโจทก์/จำเลยว่าง */
+  function partyNames(r) {
+    const real = (v) => { const t = String(v || '').replace(/\s+/g, ' ').trim(); return /^[-–—.\s]*$/.test(t) ? '' : t; };
+    if (!isLocalAdminSummons(r)) return { plaintiff: r.plaintiff || '', petitioner: r.petitioner || '', defendant: r.defendant || '' };
+    return { plaintiff: '', petitioner: real(r.petitioner) || real(r.plaintiff) || real(r.payer_court), defendant: real(r.defendant) };
+  }
   function buildDocData(r, opt) {
     opt = opt || {};
     const A = !!opt.arabic;
@@ -788,7 +800,7 @@
       black_no2: T(blackNo), red_no2: T(r.red_no || ''),
       doc_d: doc.d, doc_m: doc.m, doc_y: doc.y,
       case_kind: r.case_kind || caseKindOf(blackNo),
-      plaintiff: r.plaintiff || '', petitioner: r.petitioner || '', defendant: r.defendant || '',
+      ...partyNames(r),
       reporter_name: r.reporter_name || '', reporter_position: r.reporter_position || '',
       issue_date: thaiDateLong(r.issue_date, { arabic: A }),
       summon_type: r.summon_type || '',
@@ -1210,7 +1222,7 @@
     bahtText, money2, moneyShort, parseMoney, resultText, resultCodeOf, isNoticeResult, cleanDistrict, cleanSubdistrict,
     districtKey, subKey, postcodeFor, caseKindOf, parseAddress, isTNo, receiptText, fiscalYearBE, isEfilingCase, normReceipt, receiptDocText, parseReceiptRef, nextReceiptNo,
     parseIssuedSheet, parseAccExpenseSheet, parseCourtExcel, matchReceipts, normName, normCase, caseNos, caseKey,
-    findRate, exceptionMoos, evaluateFreeSummonItems, freeClaimPlan, claimKeys, parseRateRows, parseRatesWorkbook, parseRatePdfLines,
+    findRate, exceptionMoos, evaluateFreeSummonItems, isLocalAdminSummons, partyNames, freeClaimPlan, claimKeys, parseRateRows, parseRatesWorkbook, parseRatePdfLines,
     templateFor, computeMoney, buildDocData, docFileName,
     muangOf, provinceAreas, autoZoneName, presetZones, validatePreset, zoneFor, firstName, matchStaff, parseZoneAreaText, parseZoneSheet, shiftRoster, rosterStatus, userZoneAt, mondayOf, reportWindow, currentZone, inZone, dIso, parseIso,
   };
