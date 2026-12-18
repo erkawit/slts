@@ -9,11 +9,17 @@
   'use strict';
   const MIN_WIDTH = 850;
   const KEY = 'slts_sidebar_collapsed';
+  // v2.17.0: เรียงตามลำดับงาน — เตรียมข้อมูลส่งหมาย (หน้าแรก) → งานส่งหมาย → ผู้ดูแลระบบ → ช่วยเหลือ
   const GROUPS = [
-    { label: 'งานส่งหมาย', ids: ['tabBtnForm', 'tabBtnTable', 'tabBtnMap'] },
-    { label: 'งานรายงานผลหมาย', ids: ['tabBtnRouteBatch', 'tabBtnReport', 'tabBtnZones', 'tabBtnRates'], sub: true },
-    { label: 'ผู้ดูแลระบบ', ids: ['tabBtnUsers', 'tabBtnSrSettings'] },
+    { label: 'เตรียมข้อมูลส่งหมาย', icon: 'fa-folder-open', ids: ['tabBtnRouteBatch', 'tabBtnReport', 'tabBtnZones', 'tabBtnRates'], sub: true },
+    { label: 'งานส่งหมาย', icon: 'fa-paper-plane', ids: ['tabBtnForm', 'tabBtnTable', 'tabBtnMap'] },
+    { label: 'ผู้ดูแลระบบ', icon: 'fa-user-shield', ids: ['tabBtnUsers', 'tabBtnSrSettings'] },
+    { label: 'ช่วยเหลือ', icon: 'fa-circle-question', extras: [
+      { id: 'sbManual', icon: 'fa-solid fa-book-open', text: 'คู่มือการใช้งาน', run: () => window.SltsManual && window.SltsManual.open() },
+      { id: 'pcSidebarApk', icon: 'fa-brands fa-android', text: 'ดาวน์โหลดแอป Android', webOnly: true, run: () => window.SltsApk && window.SltsApk.open() },
+    ] },
   ];
+  const isNative = () => Boolean(window.Capacitor && typeof window.Capacitor.isNativePlatform === 'function' && window.Capacitor.isNativePlatform());
   // v2.11.0: โซนจ่ายหมาย (ทุกคน) / ผู้ลงนามและตั้งค่า + อัตราค่านำหมาย (ผู้ดูแลระบบ) แยกเป็นเมนูหลัก
   const REPORT_SUBS = [
     ['issued', 'fa-clock-rotate-left', 'ประวัติรายงานหมาย'],
@@ -30,10 +36,11 @@
     aside.id = 'pcSidebar';
     aside.setAttribute('aria-label', 'เมนูหลัก');
     aside.innerHTML = `
-      <div class="sb-brand" role="button" tabindex="0" title="หน้าบันทึกส่งหมาย">
+      <div class="sb-brand" role="button" tabindex="0" title="หน้าแรก (รายงานหมาย)">
         <img src="img/logo.png" alt="">
-        <div class="sb-brand-text"><b>ระบบพิกัดส่งหมาย</b><span>ศาลจังหวัดอุดรธานี</span></div>
+        <div class="sb-brand-text"><b>ระบบจัดเก็บพิกัดและรายงานผลการส่งหมาย</b><em>Summons Location Tracking System</em></div>
       </div>
+      <div class="sb-court">ศาลจังหวัดอุดรธานี</div>
       <div class="sb-scroll" id="pcSidebarScroll"></div>
       <div class="sb-foot">
         <button type="button" class="sb-collapse" id="pcSidebarCollapse" title="ย่อ/ขยายเมนู"><i class="fa-solid fa-angles-left"></i><span>ย่อเมนู</span></button>
@@ -42,23 +49,36 @@
     GROUPS.forEach((g) => {
       const sec = document.createElement('div');
       sec.className = 'sb-group';
-      sec.innerHTML = `<div class="sb-label">${g.label}</div>`;
-      g.ids.forEach((id) => {
+      sec.innerHTML = `<div class="sb-label" title="${g.label}"><i class="fa-solid ${g.icon}"></i><span>${g.label}</span></div><div class="sb-card"></div>`;
+      const card = sec.querySelector('.sb-card');
+      (g.ids || []).forEach((id) => {
         const btn = document.getElementById(id);
         if (!btn) return;
-        sec.appendChild(btn); // ย้ายปุ่มเดิม — onclick และการซ่อนตามสิทธิ์ยังทำงานเหมือนเดิม
+        card.appendChild(btn); // ย้ายปุ่มเดิม — onclick และการซ่อนตามสิทธิ์ยังทำงานเหมือนเดิม
         if (g.sub && id === 'tabBtnReport') {
           const ul = document.createElement('div');
           ul.className = 'sb-sub'; ul.id = 'pcSidebarReportSub';
           ul.innerHTML = REPORT_SUBS.map(([k, ic, t]) => `<button type="button" data-sb-sub="${k}" title="${t}"><i class="fa-solid ${ic}"></i><span>${t}</span></button>`).join('');
-          sec.appendChild(ul);
+          card.appendChild(ul);
         }
+      });
+      (g.extras || []).forEach((x) => {
+        if (x.webOnly && isNative()) return;
+        const b = document.createElement('button');
+        b.type = 'button'; b.id = x.id; b.className = 'sb-extra'; b.title = x.text;
+        b.innerHTML = `<i class="${x.icon}"></i><span class="tab-label-text">${x.text}</span>`;
+        b.addEventListener('click', x.run);
+        card.appendChild(b);
       });
       scroll.appendChild(sec);
     });
     document.body.appendChild(aside);
 
-    aside.querySelector('.sb-brand').addEventListener('click', () => window.switchTab && window.switchTab('form'));
+    aside.querySelector('.sb-brand').addEventListener('click', () => {
+      if (!window.switchTab) return;
+      const rb = document.getElementById('tabBtnRouteBatch');
+      window.switchTab(rb && !rb.classList.contains('hidden') ? 'route_batch' : 'form');
+    });
     aside.querySelector('#pcSidebarCollapse').addEventListener('click', () => {
       const v = !html.classList.contains('pc-sidebar-collapsed');
       try { localStorage.setItem(KEY, v ? '1' : '0'); } catch (_) {}
@@ -79,13 +99,14 @@
   }
 
   function updateTitle() {
+    if (html.classList.contains('slts-manual-open')) return; // หน้าคู่มือกำหนดหัวเรื่องเอง
     const act = aside.querySelector('.tab-nav-btn.active');
     const tEl = document.getElementById('pcPageTitle');
     if (tEl && act) {
       const lbl = (act.querySelector('.tab-label-text') || act).textContent.trim();
       const subB = act.id === 'tabBtnReport' ? aside.querySelector('[data-sb-sub].active span') : null;
       const sec = act.closest('.sb-group') && act.closest('.sb-group').querySelector('.sb-label');
-      const html2 = `<span class="pt-sec">${sec ? sec.textContent : ''}</span><b>${lbl}${subB ? ' <i class="fa-solid fa-angle-right"></i> ' + subB.textContent : ''}</b>`;
+      const html2 = `<span class="pt-sec">ระบบจัดเก็บพิกัดและรายงานผลการส่งหมาย${sec ? ' · ' + sec.textContent : ''}</span><b>${lbl}${subB ? ' <i class="fa-solid fa-angle-right"></i> ' + subB.textContent : ''}</b>`;
       if (tEl.innerHTML !== html2) tEl.innerHTML = html2;
     }
   }
@@ -96,7 +117,7 @@
     syncing = true;
     try {
       aside.querySelectorAll('.sb-group').forEach((sec) => {
-        const any = Array.from(sec.querySelectorAll('.tab-nav-btn')).some((b) => !b.classList.contains('hidden'));
+        const any = Array.from(sec.querySelectorAll('.tab-nav-btn, .sb-extra')).some((b) => !b.classList.contains('hidden'));
         sec.classList.toggle('sb-empty', !any);
       });
       const rep = document.getElementById('tabBtnReport');
@@ -154,8 +175,25 @@
     window.updateDesktopNavCompactState = w;
   }
 
+  // v2.17.0: แถบหัว — บทบาทเป็นภาษาไทย + อักษรแรกของชื่อในวงกลม (เฉพาะโหมด PC)
+  const ROLE_TH = { admin: 'แอดมินกลาง', local_advisor: 'แอดมินของศาล', user: 'ผู้ส่งหมาย', guest: 'ผู้เยี่ยมชม' };
+  function polishUserChip() {
+    const r = document.getElementById('authUserRole');
+    if (r) { const k = r.textContent.trim().toLowerCase().replace(/\s+/g, '_'); if (ROLE_TH[k] && html.getAttribute('data-device-mode') === 'pc') r.textContent = ROLE_TH[k]; }
+    const n = document.getElementById('authUserName');
+    const av = document.querySelector('#userProfileBtn > div:first-child');
+    if (n && av && html.getAttribute('data-device-mode') === 'pc') {
+      const name = n.textContent.trim().replace(/^(นาย|นางสาว|นาง|น\.ส\.|ว่าที่ร้อยตรี|ว่าที่ ร\.ต\.)\s*/, '');
+      const m = /[ก-ฮA-Za-z0-9]/.exec(name); const ch = m ? m[0] : ''; // ข้ามสระหน้า เ แ โ ใ ไ
+      if (ch && av.dataset.initial !== ch) { av.dataset.initial = ch; av.textContent = ch; }
+    }
+  }
+
   function init() {
     hookSwitch(); hookCompact(); apply();
+    polishUserChip();
+    const chip = document.getElementById('userProfileBtn');
+    if (chip && window.MutationObserver) new MutationObserver(() => { clearTimeout(polishUserChip.t); polishUserChip.t = setTimeout(polishUserChip, 30); }).observe(chip, { subtree: true, childList: true, characterData: true });
     let t = null;
     window.addEventListener('resize', () => { clearTimeout(t); t = setTimeout(apply, 120); });
     // สลับโหมด PC/มือถือ (แท็บเล็ต) เปลี่ยน attribute data-device-mode

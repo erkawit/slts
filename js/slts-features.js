@@ -163,6 +163,8 @@
 
     closeLoginModal();
     updateAuthUI();
+    // v2.17.0: เว็บบนคอมพิวเตอร์ (โหมด PC) — หลังล็อกอินเปิดหน้า "รายงานหมาย" เป็นหน้าแรกเสมอ
+    if (deviceMode !== 'mobile' && typeof window.switchTab === 'function') { try { window.switchTab('route_batch'); } catch (_) {} }
     if (typeof initMobileHandoffReceiver === 'function') initMobileHandoffReceiver();
     if (deviceMode === 'mobile') {
       if (elements.cameraModal && elements.cameraModal.classList.contains('hidden')) openCameraModal().catch(() => {});
@@ -864,6 +866,7 @@
       { id: 'lite', icon: 'fa-gauge-simple', color: '#0d9488', title: UI.isLite() ? 'ปิดโหมดประหยัดทรัพยากร' : 'เปิดโหมดประหยัดทรัพยากร', sub: UI.isLite() ? 'กำลังใช้: ลดเอฟเฟกต์/ความละเอียดพรีวิวกล้อง' : 'สำหรับมือถือสเปกต่ำ (เปิดอัตโนมัติเมื่อเครื่องแรมน้อย)' },
       ...(SLTS.webParity ? [{ id: 'devcheck', icon: 'fa-stethoscope', color: '#0f766e', title: 'ตรวจความพร้อมเครื่อง', sub: 'กล้อง • ตำแหน่ง • GPS • พื้นที่เก็บภาพ' }] : []),
       ...(SLTS.webParity && SLTS.webParity.canInstall() ? [{ id: 'install', icon: 'fa-mobile-screen-button', color: '#1d4ed8', title: 'ติดตั้งเป็นแอปบนหน้าจอหลัก', sub: 'เปิดเต็มจอเหมือนแอป Android' }] : []),
+      { id: 'manual', icon: 'fa-book-open', color: '#0b2a5e', title: 'คู่มือการใช้งาน', sub: 'คู่มือทุกบทบาท · ค้นหาได้ · ดาวน์โหลด PDF/Word' },
       ...(window.SltsApk && window.SltsApk.available() ? [{ id: 'apk', icon: 'fa-download', color: '#15803d', title: 'ดาวน์โหลดแอป Android', sub: 'ไฟล์ APK รุ่นล่าสุด • ประวัติการอัปเดตทั้งหมด' }] : []),
       { id: 'about', icon: 'fa-circle-info', color: '#64748b', title: `เวอร์ชัน ${SLTS.version}`, sub: 'ประวัติการอัปเดตระบบ' },
     ];
@@ -893,6 +896,7 @@
       case 'install': return SLTS.webParity && SLTS.webParity.install();
       case 'about': return UI.openAbout();
       case 'apk': return window.SltsApk && window.SltsApk.open();
+      case 'manual': return window.SltsManual && window.SltsManual.open();
       case 'admin': return UI.openAdminCenter();
       default:
     }

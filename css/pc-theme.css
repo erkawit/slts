@@ -1,0 +1,92 @@
+/* =====================================================================
+   pc-theme.css — v2.17.0 หน้าตาเว็บบนคอมพิวเตอร์ (โหมด PC) แบบเดียวกับระบบบริหารครุภัณฑ์ของศาล
+   แถบเมนูกรมท่าเข้ม + กลุ่มเมนูเป็นการ์ดสีขาว · แถบหัวสีขาว (ชื่อระบบ + หัวเรื่อง + ผู้ใช้)
+   พื้นหลังเทาอ่อน · การ์ดขาวขอบบาง · หัวตารางกรมท่าเส้นใต้สีทอง
+   โหลดหลัง official.css · มีผลเฉพาะโหมด PC (มือถือ/แอปคงหน้าตาเดิม)
+   ===================================================================== */
+html[data-device-mode="pc"] {
+  --c-primary: #0b2a5e;
+  --c-primary-600: #14397a;
+  --c-primary-700: #071f47;
+  --c-primary-50: #eaf0f8;
+  --c-accent: #b8862b;
+  --c-accent-50: #fbf6ec;
+  --c-line: #e1e6ef;
+  --c-bg: #f4f6fa;
+  --sb-w: 264px;
+}
+html[data-device-mode="pc"] body { background: var(--c-bg) !important; }
+
+/* ---------- แถบเมนูด้านซ้าย ---------- */
+html.pc-sidebar #pcSidebar { background: #0b2a5e; border-right: 0; color: #fff; box-shadow: 2px 0 8px rgba(11, 42, 94, .18); }
+#pcSidebar .sb-brand { align-items: center; gap: 12px; padding: 16px 14px 14px; border-bottom: 0; min-height: 0; }
+#pcSidebar .sb-brand img { width: 54px; height: 54px; padding: 3px; background: #fff; border-radius: 50%; box-shadow: 0 0 0 2px rgba(217, 178, 94, .7); }
+#pcSidebar .sb-brand-text b { white-space: normal; font-size: 14.5px; line-height: 1.3; font-weight: 700; color: #fff; overflow: visible; }
+#pcSidebar .sb-brand-text em { font-style: normal; color: #d9b25e; font-size: 9.5px; letter-spacing: .09em; text-transform: uppercase; font-weight: 700; line-height: 1.35; margin-top: 4px; }
+#pcSidebar .sb-court { color: #c9d5e8; font-size: 12.5px; padding: 8px 16px; border-top: 1px solid rgba(255, 255, 255, .12); border-bottom: 1px solid rgba(255, 255, 255, .12); white-space: nowrap; }
+#pcSidebar .sb-scroll { padding: 4px 12px 16px; }
+#pcSidebar .sb-group { margin-top: 14px; }
+#pcSidebar .sb-label { display: flex; align-items: center; gap: 9px; color: #fff; font-size: 14px; font-weight: 700; padding: 0 4px 8px; letter-spacing: 0; }
+#pcSidebar .sb-label i { width: 16px; text-align: center; font-size: 13px; color: #fff; }
+#pcSidebar .sb-card { background: #fff; border-radius: 10px; padding: 6px; display: flex; flex-direction: column; gap: 2px; box-shadow: 0 1px 3px rgba(0, 0, 0, .18); }
+html.pc-sidebar #pcSidebar .tab-nav-btn:not(.hidden),
+#pcSidebar .sb-extra {
+  display: flex !important; align-items: center; gap: 10px; width: 100%; margin: 0;
+  padding: 7px 10px !important; border: 0 !important; border-left: 0 !important; border-radius: 7px !important;
+  background: transparent !important; color: #0b2a5e !important; box-shadow: none !important;
+  font-size: 14px; font-weight: 600; text-align: left; white-space: nowrap; cursor: pointer; line-height: 1.35;
+}
+html.pc-sidebar #pcSidebar .tab-nav-btn i, #pcSidebar .sb-extra i { width: 18px; text-align: center; font-size: 14px; color: #0b2a5e !important; opacity: 1; }
+html.pc-sidebar #pcSidebar .tab-nav-btn:hover, #pcSidebar .sb-extra:hover { background: #eef2f8 !important; color: #0b2a5e !important; }
+html.pc-sidebar #pcSidebar .tab-nav-btn.active, #pcSidebar .sb-extra.active { background: #0b2a5e !important; color: #fff !important; font-weight: 700; }
+html.pc-sidebar #pcSidebar .tab-nav-btn.active i, #pcSidebar .sb-extra.active i { color: #fff !important; }
+html.pc-sidebar #pcSidebar #routeBatchBadgeCount { margin-left: auto; background: #b8862b !important; color: #fff !important; }
+html.pc-sidebar #pcSidebar .tab-nav-btn.active #routeBatchBadgeCount { background: #d9b25e !important; color: #0b2a5e !important; }
+#pcSidebar .sb-sub { margin: 2px 0 4px 18px; padding-left: 8px; border-left: 2px solid #e1e6ef; }
+#pcSidebar .sb-sub button { color: #334a6e; font-size: 13px; padding: 5px 8px; font-weight: 500; }
+#pcSidebar .sb-sub button i { color: #7a8aa3; }
+#pcSidebar .sb-sub button:hover { color: #0b2a5e; background: #eef2f8; }
+#pcSidebar .sb-sub button.active { color: #0b2a5e; font-weight: 700; background: #fbf6ec; }
+#pcSidebar .sb-sub button.active i { color: #b8862b; }
+#pcSidebar .sb-foot { border-top: 1px solid rgba(255, 255, 255, .12); padding: 8px 12px; }
+#pcSidebar .sb-collapse { color: #c9d5e8; }
+#pcSidebar .sb-collapse:hover { background: rgba(255, 255, 255, .08); color: #fff; }
+/* ย่อเหลือไอคอน */
+html.pc-sidebar-collapsed #pcSidebar .sb-court,
+html.pc-sidebar-collapsed #pcSidebar .sb-label span,
+html.pc-sidebar-collapsed #pcSidebar .sb-extra .tab-label-text { display: none !important; }
+html.pc-sidebar-collapsed #pcSidebar .sb-brand img { width: 44px; height: 44px; }
+html.pc-sidebar-collapsed #pcSidebar .sb-label { justify-content: center; padding: 0 0 6px; }
+html.pc-sidebar-collapsed #pcSidebar .sb-group { border-top: 0; padding-top: 0; }
+html.pc-sidebar-collapsed #pcSidebar .sb-card { padding: 4px; }
+html.pc-sidebar-collapsed #pcSidebar .sb-extra { justify-content: center; padding-left: 0 !important; padding-right: 0 !important; }
+html.pc-sidebar-collapsed #pcSidebar .sb-sub { margin-left: 0; border-left: 0; padding-left: 0; }
+
+/* ---------- แถบหัว: ชื่อระบบ (เล็ก) + หัวเรื่องหน้า + ผู้ใช้ ---------- */
+html.pc-sidebar body > header { border-top: 0 !important; border-bottom: 1px solid var(--c-line) !important; background: #fff !important; box-shadow: 0 1px 2px rgba(15, 23, 42, .04) !important; }
+html.pc-sidebar .pc-page-title .pt-sec { font-size: 12px; color: #6b7a90; font-weight: 500; }
+html.pc-sidebar .pc-page-title b { font-size: 20px; color: #0b2a5e; font-weight: 700; }
+html.pc-sidebar #userProfileBtn { background: #fff !important; border: 1px solid var(--c-line) !important; border-radius: 999px !important; padding: 4px 12px 4px 4px !important; box-shadow: none !important; }
+html.pc-sidebar #userProfileBtn:hover { background: #f4f6fa !important; }
+html.pc-sidebar #userProfileBtn > div:first-child { width: 32px !important; height: 32px !important; background: #eaf0f8 !important; color: #0b2a5e !important; font-size: 14px !important; box-shadow: inset 0 0 0 1px #c9d5e8 !important; }
+html.pc-sidebar #authUserName { font-size: 13px !important; color: #0b2a5e !important; }
+html.pc-sidebar #authUserRole { font-size: 11px !important; color: #6b7a90 !important; text-transform: none !important; letter-spacing: 0 !important; font-weight: 500 !important; }
+
+/* ---------- การ์ด ---------- */
+html[data-device-mode="pc"] .tab-pane .bg-white.rounded-3xl, html[data-device-mode="pc"] .tab-pane .bg-white.rounded-2xl,
+html[data-device-mode="pc"] .tab-pane .bg-white.rounded-xl.border, html[data-device-mode="pc"] .sr-card {
+  border: 1px solid var(--c-line) !important; border-radius: 10px !important; box-shadow: 0 1px 2px rgba(15, 23, 42, .05) !important;
+}
+
+/* ---------- ตาราง: หัวกรมท่า เส้นใต้สีทอง ---------- */
+html[data-device-mode="pc"] .tab-pane table thead tr, html[data-device-mode="pc"] .sr-wrap table thead tr { background: #0b2a5e !important; }
+html[data-device-mode="pc"] .tab-pane table thead th, html[data-device-mode="pc"] .sr-wrap table thead th {
+  background: #0b2a5e !important; color: #fff !important; font-weight: 600 !important; font-size: 13px !important;
+  border-bottom: 3px solid #b8862b !important; border-color: #0b2a5e #0b2a5e #b8862b !important; text-transform: none !important; letter-spacing: 0 !important;
+}
+html[data-device-mode="pc"] .tab-pane table thead th *, html[data-device-mode="pc"] .sr-wrap table thead th * { color: #fff !important; }
+html[data-device-mode="pc"] .tab-pane table tbody tr:hover > td, html[data-device-mode="pc"] .sr-wrap table tbody tr:hover > td { background-color: #f7f9fc; }
+
+/* ---------- ปุ่ม ---------- */
+html[data-device-mode="pc"] .swal2-styled.swal2-confirm { background-color: #0b2a5e !important; border-radius: 8px !important; }
+html[data-device-mode="pc"] .swal2-styled.swal2-cancel { border-radius: 8px !important; }

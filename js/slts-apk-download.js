@@ -151,7 +151,7 @@
   function ensureSidebarButton() {
     if (isNative()) return;
     const foot = document.querySelector('#pcSidebar .sb-foot');
-    if (!foot || foot.querySelector('#pcSidebarApk')) return;
+    if (!foot || document.getElementById('pcSidebarApk')) return; // v2.17.0: อยู่ในกลุ่ม ช่วยเหลือ แล้ว
     const b = document.createElement('button');
     b.type = 'button'; b.id = 'pcSidebarApk'; b.className = 'sb-apk';
     b.title = 'ดาวน์โหลดแอป Android และประวัติการอัปเดต';

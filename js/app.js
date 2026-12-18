@@ -2127,8 +2127,8 @@ document.addEventListener('DOMContentLoaded', () => {
       enforceProvinceBoundaryOnStartup();
     }
   } else {
-    // จอคอมพิวเตอร์ หรือ Tablet โหมด PC: แสดงหน้าแบบฟอร์ม 2 คอลัมน์ตามเดิม
-    switchTab('form');
+    // จอคอมพิวเตอร์ หรือ Tablet โหมด PC: v2.17.0 ล็อกอินแล้วเปิดหน้า "รายงานหมาย" เป็นหน้าแรกเสมอ ยังไม่ล็อกอินแสดงแบบฟอร์มหลังหน้าล็อกอิน
+    switchTab(isLoggedIn ? 'route_batch' : 'form');
 
     // ตรวจสอบการเข้าสู่ระบบ: หากยังไม่ได้ล็อกอิน ให้แสดงหน้าล็อกอินทันที เพื่อป้องกันบุคคลภายนอกเข้าใช้งานระบบ
     if (!isLoggedIn) {

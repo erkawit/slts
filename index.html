@@ -105,6 +105,8 @@
   <link rel="stylesheet" href="css/simple-view.css?v=__APP_VERSION__">
   <!-- ธีมทางการ (โหมด PC) + โมดูลรายงานผลหมาย -->
   <link rel="stylesheet" href="css/official.css?v=__APP_VERSION__">
+  <link rel="stylesheet" href="css/pc-theme.css?v=__APP_VERSION__">
+  <link rel="stylesheet" href="css/manual.css?v=__APP_VERSION__">
   <link rel="stylesheet" href="css/app-v27.css?v=__APP_VERSION__">
 </head>
 <body class="bg-gray-50/90 text-gray-800 antialiased min-h-screen flex flex-col justify-between" onclick="handleGlobalClick(event)">
@@ -133,18 +135,6 @@
 
       <!-- Desktop Nav Tabs (แสดงเมื่อจอ > 768px หรือในโหมด PC) -->
       <nav id="desktopNavTabs" class="hidden md:flex items-center space-x-1.5 bg-gray-100/90 p-1.5 rounded-2xl border border-gray-200/80 text-sm font-medium shadow-inner">
-        <button type="button" id="tabBtnForm" onclick="switchTab('form')" class="tab-nav-btn active px-4 py-2 rounded-xl transition-all flex items-center gap-2" title="บันทึกส่งหมาย">
-          <i class="fa-solid fa-pen-to-square text-blue-600"></i>
-          <span class="tab-label-text">บันทึกส่งหมาย</span>
-        </button>
-        <button type="button" id="tabBtnTable" onclick="switchTab('table')" class="tab-nav-btn px-4 py-2 rounded-xl transition-all flex items-center gap-2" title="ตารางประวัติส่งหมาย">
-          <i class="fa-solid fa-table-list text-emerald-600"></i>
-          <span class="tab-label-text">ตารางประวัติส่งหมาย</span>
-        </button>
-        <button type="button" id="tabBtnMap" onclick="switchTab('map')" class="tab-nav-btn hidden px-4 py-2 rounded-xl transition-all flex items-center gap-2" title="แผนที่และหมุด">
-          <i class="fa-solid fa-map-location-dot text-rose-500"></i>
-          <span class="tab-label-text">แผนที่และหมุด</span>
-        </button>
         <button type="button" id="tabBtnRouteBatch" onclick="switchTab('route_batch')" class="tab-nav-btn hidden px-4 py-2 rounded-xl transition-all flex items-center gap-2" title="รายงานหมาย — ทำทีละขั้นตอนตามโซนจ่ายหมาย">
           <i class="fa-solid fa-list-ol text-indigo-600"></i>
           <span class="tab-label-text">รายงานหมาย</span>
@@ -158,6 +148,22 @@
           <i class="fa-solid fa-map-location-dot text-teal-600"></i>
           <span class="tab-label-text">โซนจ่ายหมาย</span>
         </button>
+        <button type="button" id="tabBtnRates" onclick="window.SltsReportUI && SltsReportUI.openSub('rates')" class="tab-nav-btn hidden px-4 py-2 rounded-xl transition-all flex items-center gap-2" title="อัตราค่านำหมาย (ทุกคนดูได้ · แก้ไข/นำเข้าเฉพาะผู้ดูแลระบบ)">
+          <i class="fa-solid fa-table text-purple-600"></i>
+          <span class="tab-label-text">อัตราค่านำหมาย</span>
+        </button>
+        <button type="button" id="tabBtnForm" onclick="switchTab('form')" class="tab-nav-btn active px-4 py-2 rounded-xl transition-all flex items-center gap-2" title="บันทึกส่งหมาย">
+          <i class="fa-solid fa-pen-to-square text-blue-600"></i>
+          <span class="tab-label-text">บันทึกส่งหมาย</span>
+        </button>
+        <button type="button" id="tabBtnTable" onclick="switchTab('table')" class="tab-nav-btn px-4 py-2 rounded-xl transition-all flex items-center gap-2" title="ตารางประวัติส่งหมาย">
+          <i class="fa-solid fa-table-list text-emerald-600"></i>
+          <span class="tab-label-text">ตารางประวัติส่งหมาย</span>
+        </button>
+        <button type="button" id="tabBtnMap" onclick="switchTab('map')" class="tab-nav-btn hidden px-4 py-2 rounded-xl transition-all flex items-center gap-2" title="แผนที่และหมุด">
+          <i class="fa-solid fa-map-location-dot text-rose-500"></i>
+          <span class="tab-label-text">แผนที่และหมุด</span>
+        </button>
         <button type="button" id="tabBtnUsers" onclick="switchTab('users')" class="tab-nav-btn hidden px-4 py-2 rounded-xl transition-all flex items-center gap-2" title="จัดการผู้ใช้งาน">
           <i class="fa-solid fa-users-gear text-purple-600"></i>
           <span class="tab-label-text">จัดการผู้ใช้งาน</span>
@@ -165,10 +171,6 @@
         <button type="button" id="tabBtnSrSettings" onclick="window.SltsReportUI && SltsReportUI.openSub('settings')" class="tab-nav-btn hidden px-4 py-2 rounded-xl transition-all flex items-center gap-2" title="ผู้ลงนามและตั้งค่า (ผู้ดูแลระบบ)">
           <i class="fa-solid fa-user-pen text-purple-600"></i>
           <span class="tab-label-text">ผู้ลงนามและตั้งค่า</span>
-        </button>
-        <button type="button" id="tabBtnRates" onclick="window.SltsReportUI && SltsReportUI.openSub('rates')" class="tab-nav-btn hidden px-4 py-2 rounded-xl transition-all flex items-center gap-2" title="อัตราค่านำหมาย (ทุกคนดูได้ · แก้ไข/นำเข้าเฉพาะผู้ดูแลระบบ)">
-          <i class="fa-solid fa-table text-purple-600"></i>
-          <span class="tab-label-text">อัตราค่านำหมาย</span>
         </button>
       </nav>
 
@@ -1558,6 +1560,7 @@
   <script src="js/slts-report.js?v=__APP_VERSION__"></script>
   <script src="js/pc-sidebar.js?v=__APP_VERSION__"></script>
   <script src="js/slts-apk-download.js?v=__APP_VERSION__"></script>
+  <script src="js/slts-manual.js?v=__APP_VERSION__"></script>
 
   <!-- PWA Service Worker Registration & Force Update -->
   <script>
