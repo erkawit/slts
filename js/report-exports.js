@@ -297,42 +297,88 @@ th{background:#f4f6fa;font-weight:700}.nob td{border:none}
    * หน้าถัดไป: "หน้าที่ N" (ขวา) + หัวตาราง · หน้าแรก 10 รายการ หน้าถัดไปหน้าละ 12 รายการ (ตามแบบ)
    * หน้าสุดท้าย: ท้ายตาราง "รวมทั้งสิ้น  =  N  หมาย" และ "รวม  x,xxx.xx  บาท"
    */
-  const ACC_COLS = [['ที่', 3.3, 'c'], ['วันที่ลงข้อมูล', 7.8, 'c'], ['เลขคดีที่', 8.8, 'c'], ['เลขแดงที่', 8.8, 'c'], ['หมายอะไร', 8.8, 'l'], ['ส่งหมายให้ใคร', 11.1, 'l'],
-    ['ตำบล', 7.5, 'c'], ['อำเภอ', 7.5, 'c'], ['ราคาหมาย', 6.3, 'r'], ['ผู้ส่งหมาย', 8.9, 'l'], ['ใบเสร็จ จ่ายออก', 10.6, 'c'], ['ใบเสร็จ รับมา', 10.6, 'c']];
-  const ACC_FIRST = 10; const ACC_PER_PAGE = 12;
+  // v2.17.5: ช่องราคาหมายกว้างขึ้น (เดิม 6.3% ตัวเลขหลักพันตัดขึ้นบรรทัดใหม่) — รวม 100%
+  const ACC_COLS = [['ที่', 3.3, 'c'], ['วันที่ลงข้อมูล', 7.6, 'c'], ['เลขคดีที่', 8.6, 'c'], ['เลขแดงที่', 8.2, 'c'], ['หมายอะไร', 9.2, 'l'], ['ส่งหมายให้ใคร', 11.5, 'l'],
+    ['ตำบล', 7.2, 'c'], ['อำเภอ', 7.2, 'c'], ['ราคาหมาย', 7.8, 'r'], ['ผู้ส่งหมาย', 8.8, 'l'], ['ใบเสร็จ จ่ายออก', 10.3, 'c'], ['ใบเสร็จ รับมา', 10.3, 'c']];
+  /**
+   * v2.17.5: ตารางเดียว (หัวตารางซ้ำทุกหน้าเมื่อพิมพ์จากเบราว์เซอร์) — ตอนสร้าง PDF ใช้ accPaginate() แบ่งหน้าตามความสูงจริงของแถว
+   * (เดิมตายตัว 10/12 รายการต่อหน้า แถวที่ตัดหลายบรรทัดล้นหน้า → หน้าว่าง/ข้อมูลไปต่อหน้าถัดไป)
+   */
   function accExpensePrintHtml(meta, rows, base) {
     rows = rows || [];
     const sum = rows.reduce((a, r) => a + (Number(r.price) || 0), 0);
     const colg = `<colgroup>${ACC_COLS.map(([, w]) => `<col style="width:${w}%">`).join('')}</colgroup>`;
     const head = `<thead><tr>${ACC_COLS.map(([h]) => `<th>${esc(h)}</th>`).join('')}</tr></thead>`;
-    const cell = (v, al) => `<td class="${al === 'c' ? 'c' : al === 'r' ? 'r' : ''}">${v}</td>`;
+    const cell = (v, al) => `<td class="${al === 'c' ? 'c' : al === 'r' ? 'r nw' : ''}">${v}</td>`;
+    const caseWrap = (v) => `<span class="cs">${v.replace(/\//g, '/<wbr>')}</span>`; // v2.17.5: เลขคดียาว ตัดบรรทัดหลัง "/" เท่านั้น ไม่ตัดกลางตัวเลข
     const rowHtml = (r, i) => {
       const price = Number(r.price) || 0;
-      const v = [i + 1, esc(accDate(r.entry_date)), esc(accBlack(r)).replace(/\n/g, '<br>'), esc(r.red_no || ''), esc(r.summon_type || ''), esc(r.recipient || ''),
+      const v = [i + 1, esc(accDate(r.entry_date)), caseWrap(esc(accBlack(r))).replace(/\n/g, '<br>'), caseWrap(esc(r.red_no || '')), esc(r.summon_type || ''), esc(r.recipient || ''),
         esc(L.cleanSubdistrict(r.subdistrict || '')), esc(L.cleanDistrict(r.district || '')), L.money2(price), esc(r.server || ''), esc(r.rcpt_out || ''), esc(r.rcpt_in || r.rcpt_out || '')];
       return `<tr>${v.map((x, k) => cell(x, ACC_COLS[k][2])).join('')}</tr>`;
     };
-    const pages = [];
-    for (let i = 0; i < Math.max(1, rows.length);) { const n = pages.length ? ACC_PER_PAGE : ACC_FIRST; pages.push(rows.slice(i, i + n).map((r, k) => rowHtml(r, i + k)).join('')); i += n; }
     const total = `<table class="acc-tot">${colg}<tr><td colspan="5"></td><td colspan="3" class="c b">รวมทั้งสิ้น&nbsp; = &nbsp;${rows.length}&nbsp; หมาย</td><td colspan="3" class="c b">รวม&nbsp; ${L.money2(sum)}&nbsp; บาท</td><td></td></tr></table>`;
-    const html = pages.map((body, p) => `<section class="acc-page"${p ? ' style="page-break-before:always"' : ''}>
-${p === 0 ? `<div class="acc-court">${esc(meta.court || 'ศาลจังหวัดอุดรธานี')}</div><div class="acc-name">บัญชีขอเบิกจ่ายเงิน</div><div class="acc-period">${esc(accTitle(meta))}</div>` : ''}
-<div class="acc-pno">หน้าที่&nbsp; ${p + 1}</div>
-<table class="acc">${colg}${head}<tbody>${body || `<tr><td colspan="12" class="c">ไม่มีรายการ</td></tr>`}</tbody></table>
-${p === pages.length - 1 ? total : ''}</section>`).join('\n') + `
+    const html = `<section class="acc-page">
+<div class="acc-top"><div class="acc-court">${esc(meta.court || 'ศาลจังหวัดอุดรธานี')}</div><div class="acc-name">บัญชีขอเบิกจ่ายเงิน</div><div class="acc-period">${esc(accTitle(meta))}</div></div>
+<div class="acc-pno">หน้าที่&nbsp; 1</div>
+<table class="acc" data-acc="1">${colg}${head}<tbody>${rows.map(rowHtml).join('') || '<tr><td colspan="12" class="c">ไม่มีรายการ</td></tr>'}</tbody></table>
+${total}</section>
 <style>
 .acc-court{text-align:center;font-weight:700;font-size:17pt;line-height:1.2}
 .acc-name{font-weight:700;font-size:16pt;line-height:1.1;margin-left:2px}
 .acc-period{text-align:center;font-weight:700;font-size:17pt;line-height:1.3;margin-top:2px}
-.acc-pno{text-align:right;font-weight:700;font-size:15pt;margin:10px 10px 4px 0}
-table.acc{table-layout:fixed;font-size:14pt}table.acc th{background:#fff;font-weight:700;padding:3px 2px}
-table.acc td{vertical-align:top;padding:2px 4px;line-height:1.2;word-wrap:break-word}table.acc td:first-child{white-space:nowrap;padding:2px 1px}
-table.acc-tot{table-layout:fixed;margin-top:10px;font-size:15pt}table.acc-tot td{border:none;padding:0}
+.acc-pno{text-align:right;font-weight:700;font-size:15pt;padding:8px 10px 4px 0}
+table.acc{table-layout:fixed;font-size:14pt}table.acc th{background:#fff;font-weight:700;padding:3px 2px;line-height:1.15}
+table.acc thead{display:table-header-group}table.acc tr{page-break-inside:avoid;break-inside:avoid}
+table.acc td{vertical-align:top;padding:2px 4px;line-height:1.2;overflow-wrap:break-word}table.acc td:first-child{white-space:nowrap;padding:2px 1px}
+table.acc td.nw{white-space:nowrap;padding:2px 3px}table.acc .cs{overflow-wrap:normal;word-break:keep-all}
+table.acc-tot{table-layout:fixed;font-size:15pt}table.acc-tot td{border:none;padding:10px 0 0}
 </style>`;
     return printHtml('บัญชีขอเบิกจ่ายเงิน', html, { landscape: true, base, margin: '10mm' });
   }
+  /**
+   * v2.17.5: แบ่งหน้าบัญชีเบิก (แบบ 25.) ตามความสูงจริง — เรียกใน iframe ก่อนแปลงเป็น PDF
+   * หน้าแรก: หัวเอกสาร + หน้าที่ 1 + หัวตาราง · หน้าถัดไป: หน้าที่ N + หัวตาราง · ท้ายตารางอยู่หน้าสุดท้ายเสมอ (ไม่แยกไว้หน้าเปล่า)
+   * @returns จำนวนหน้า (0 = ไม่ใช่เอกสารบัญชีเบิก)
+   */
+  function accPaginate(doc, hpx) {
+    const src = doc.querySelector('table.acc[data-acc]'); if (!src || !src.tBodies[0]) return 0;
+    const page0 = src.closest('section'); const tot = page0.querySelector('table.acc-tot');
+    const rows = Array.from(src.tBodies[0].rows);
+    const limit = hpx - 3; // กันปัดเศษ
+    const sections = [];
+    const newPage = () => {
+      const first = !sections.length;
+      const sec = first ? page0 : doc.createElement('section');
+      if (!first) {
+        sec.className = 'acc-page'; sec.setAttribute('style', 'page-break-before:always');
+        sec.innerHTML = `<div class="acc-pno">หน้าที่&nbsp; ${sections.length + 1}</div>`;
+        const t = src.cloneNode(false); t.removeAttribute('data-acc');
+        t.appendChild(src.querySelector('colgroup').cloneNode(true)); t.appendChild(src.tHead.cloneNode(true)); t.appendChild(doc.createElement('tbody'));
+        sec.appendChild(t);
+        sections[sections.length - 1].after(sec);
+      }
+      sections.push(sec);
+      return sec.querySelector('table.acc tbody');
+    };
+    tot.remove(); src.tBodies[0].innerHTML = '';
+    let body = newPage();
+    const tall = (el) => el.getBoundingClientRect().height;
+    rows.forEach((tr) => {
+      body.appendChild(tr);
+      if (tall(sections[sections.length - 1]) > limit && body.rows.length > 1) { tr.remove(); body = newPage(); body.appendChild(tr); }
+    });
+    // ท้ายตาราง: ต้องอยู่หน้าเดียวกับรายการสุดท้าย — ไม่พอให้ย้ายรายการท้ายไปหน้าใหม่พร้อมท้ายตาราง
+    let last = sections[sections.length - 1]; last.appendChild(tot);
+    if (tall(last) > limit && body.rows.length > 1) {
+      const moved = [];
+      while (tall(last) > limit && body.rows.length > 1) { moved.unshift(body.rows[body.rows.length - 1]); moved[0].remove(); }
+      tot.remove(); body = newPage(); moved.forEach((tr) => body.appendChild(tr)); last = sections[sections.length - 1]; last.appendChild(tot);
+    }
+    return sections.length;
+  }
 
-  const api = { accExpenseWorkbook, accExpensePrintHtml, accDate, receiptWorkbook, ratesWorkbook, issuedWorkbook, memoVars, receiptPrintHtml, ratesPrintHtml, memoPrintHtml, printHtml };
+  const api = { accExpenseWorkbook, accExpensePrintHtml, accPaginate, accDate, receiptWorkbook, ratesWorkbook, issuedWorkbook, memoVars, receiptPrintHtml, ratesPrintHtml, memoPrintHtml, printHtml };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.SltsReportExports = api;
 })(typeof window !== 'undefined' ? window : globalThis);

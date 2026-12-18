@@ -8,6 +8,7 @@
  *  จึงไม่ต้องพึ่ง package หนักบน Vercel
  */
 const db = require('../lib/db');
+const ReportLogic = require('../js/report-logic');
 const auth = require('../lib/auth');
 const photos = require('../lib/photos');
 const { REPORT_SCHEMA_SQL, DEFAULT_SETTINGS, DEFAULT_SIGNERS, DEFAULT_ORDER } = require('../lib/report-schema');
@@ -836,6 +837,30 @@ const MEMO_FIELDS = ['round_label', 'doc_no', 'doc_date', 'period_start', 'perio
 const ITEM_FIELDS = ['issued_id', 'case_prefix', 'case_no', 'issue_date', 'serve_date', 'summon_type', 'recipient_role', 'house_no', 'moo',
   'subdistrict', 'district', 'province', 'base_rate', 'claim_rate', 'calc_rule'];
 
+/** v2.17.5: เติม claim_rate/calc_rule ให้รายการที่ยังไม่มี (ไม่ทับค่าที่คำนวณมาแล้ว) — คืน true ถ้ามีการเติม */
+/** v2.17.5: ราคาหมาย (base_rate) ที่เป็น 0 → หาจากตารางอัตราค่านำหมายฟรีในฐานข้อมูล (กรณีหน้าเว็บยังโหลดอัตราไม่เสร็จ) */
+async function fillBaseRates(items) {
+  if (!items.some((it) => !(num(it.base_rate) > 0))) return;
+  const { rows } = await db.query("SELECT rate_type, district, subdistrict, exception_note, rate_amount::float AS rate_amount FROM sr_rates WHERE rate_type = 'free' ORDER BY sort_order, id");
+  items.forEach((it) => {
+    if (num(it.base_rate) > 0) return;
+    const r = ReportLogic.findRate(rows, 'free', it.district, it.subdistrict, it.moo);
+    if (r && num(r.rate_amount) > 0) { it.base_rate = num(r.rate_amount); it.claim_rate = undefined; }
+  });
+}
+function fillClaimRates(items) {
+  const has = (v) => v !== undefined && v !== null && v !== '' && Number.isFinite(Number(v));
+  const miss = items.some((it) => !has(it.claim_rate) || (num(it.claim_rate) === 0 && num(it.base_rate) > 0 && it.calc_rule !== 'duplicate'));
+  if (!miss) return false;
+  const ev = ReportLogic.evaluateFreeSummonItems(items);
+  let changed = false;
+  items.forEach((it, i) => {
+    const e = ev.items[i];
+    const zeroBug = num(it.claim_rate) === 0 && num(it.base_rate) > 0 && it.calc_rule !== 'duplicate';
+    if (!has(it.claim_rate) || zeroBug) { it.claim_rate = e.claim_rate; it.calc_rule = e.calc_rule; changed = true; }
+  });
+  return changed;
+}
 actions.sr_memo_list = async (d, u) => {
   const params = []; let where = '';
   if (!isAdmin(u)) { params.push(u.username); where = 'WHERE created_by = $1'; }
@@ -847,6 +872,16 @@ actions.sr_memo_get = async (d, u) => {
   if (!m) throw new HttpError(404, 'ไม่พบรายงาน');
   if (!isAdmin(u) && m.created_by !== u.username) throw new HttpError(403, 'ไม่มีสิทธิ์เข้าถึงรายงานนี้');
   const { rows: items } = await db.query('SELECT *, base_rate::float AS base_rate, claim_rate::float AS claim_rate FROM sr_memo_items WHERE memo_id = $1 ORDER BY seq, id', [m.id]);
+  // v2.17.5: ซ่อมบันทึกที่จัดทำจากขั้นที่ 3 ก่อนเวอร์ชันนี้ (ราคาเบิกเป็น 0 ทุกแถว) — คำนวณแล้วบันทึกกลับให้เลย
+  if (m.report_type !== 'paid' && items.length && items.some((it) => !(num(it.base_rate) > 0))) await fillBaseRates(items);
+  if (m.report_type !== 'paid' && items.length && (fillClaimRates(items) || items.some((it) => it.claim_rate === undefined))) {
+    const total = Math.round(items.reduce((a, it) => a + num(it.claim_rate), 0) * 100) / 100;
+    await db.tx(async (c) => {
+      for (const it of items) await c.query('UPDATE sr_memo_items SET base_rate = $1, claim_rate = $2, calc_rule = $3 WHERE id = $4', [num(it.base_rate), num(it.claim_rate), it.calc_rule || 'full', it.id]);
+      await c.query('UPDATE sr_memos SET total_amount = $1, amount_text = $2, updated_at = NOW() WHERE id = $3', [total, ReportLogic.bahtText(total), m.id]);
+    });
+    m.total_amount = total; m.amount_text = ReportLogic.bahtText(total);
+  }
   return { status: 'success', memo: m, items };
 };
 actions.sr_memo_save = async (d, u) => {
@@ -866,7 +901,12 @@ actions.sr_memo_save = async (d, u) => {
       if (seen.has(k)) dup.push(i); else seen.set(k, i); // บ้านเดียวกัน: เก็บรายการแรก แจ้งเฉพาะรายการที่ซ้ำ
     });
     if (dup.length) throw Object.assign(new HttpError(422, 'พบรายการที่อยู่ซ้ำ (บ้านเลขที่ หมู่ ตำบล อำเภอ เดียวกัน) เบิกได้เพียงหมายเดียว กรุณาตรวจสอบแถวที่ขึ้นสีแดง'), { extra: { duplicate_indices: Array.from(new Set(dup)) } });
+    // v2.17.5: เติมราคาเบิก (claim_rate) ที่เซิร์ฟเวอร์ — รายการที่ส่งมาโดยไม่มีราคาเบิก คำนวณด้วยเกณฑ์เดียวกับหน้าเว็บ
+    // (เดิมกด "จัดทำบันทึกข้อความ" จากขั้นที่ 3 ส่งมาแค่ราคาหมาย → ยอดรวม/ช่องรับเงิน = 0 จนกว่าจะเปิดแก้ไขแล้วบันทึกซ้ำ)
+    await fillBaseRates(items);
+    fillClaimRates(items);
     count = items.length; total = Math.round(items.reduce((a, it) => a + num(it.claim_rate), 0) * 100) / 100;
+    d.amount_text = ReportLogic.bahtText(total);
   } else {
     count = Math.max(0, parseInt(d.item_count, 10) || 0); total = num(d.total_amount);
     if (!f.period_start || !f.period_end) throw new HttpError(422, 'กรุณาระบุช่วงรอบระหว่างวันที่เริ่มต้นและวันที่สิ้นสุด');

@@ -160,6 +160,7 @@
       await new Promise((res) => { ifr.onload = res; doc.open(); doc.write(clean); doc.close(); setTimeout(res, 1500); });
       try { await doc.fonts.ready; } catch (_) {}
       await new Promise((r) => setTimeout(r, 250));
+      if (typeof opt.paginate === 'function') { try { opt.paginate(doc, hpx); } catch (er) { console.warn('[pdf] paginate', er); } } // v2.17.5
       const body = doc.body;
       const H = Math.ceil(body.scrollHeight);
       // จุดตัดหน้าที่ปลอดภัย (ไม่ตัดกลางบรรทัด/แถวตาราง) + ขึ้นหน้าใหม่ที่กำหนดไว้
@@ -879,7 +880,11 @@
     }
     tb.innerHTML = list.map((it) => {
       const photos = photosForIssued(it);
-      const rate = it.money_type === 'paid' ? `${L.money2(it.price)}` : (() => { const fr = freeRateFor(it); const rep = it.report || {}; return rep.claim === false ? '<span class="sr-muted">ไม่เบิก</span>' : (fr ? `<span class="sr-muted">เบิก</span> ${L.money2(rep.claim_amount || fr)}` : '<span class="sr-chip red">ไม่พบอัตรา</span>'); })();
+      const rate = it.money_type === 'paid' ? `${L.money2(it.price)}` : (() => { // v2.17.5: สถานะการเบิกจากกฎเดียวกับ Word/บันทึกขอเบิก (บ้านเดียวกัน/หมู่บ้านเดียวกัน)
+        const fr = freeRateFor(it); const p = claimPlan(claimScope(it)).get(it.id) || {};
+        if (p.blockedBy) return '<span class="sr-muted" title="บ้านเดียวกับหมายอื่นที่เบิกแล้ว">ไม่เบิก (บ้านซ้ำ)</span>';
+        if (p.mode === 'none') return '<span class="sr-muted">ไม่เบิก</span>';
+        return fr ? `<span class="sr-muted">เบิก${p.eff === 'half' ? 'ครึ่ง' : ''}</span> ${L.money2(p.amount || fr)}` : '<span class="sr-chip red">ไม่พบอัตรา</span>'; })();
       const st = it.report_status === 'printed' ? '<span class="sr-chip ok">พิมพ์แล้ว</span>' : it.report_status === 'saved' ? '<span class="sr-chip warn">บันทึกแล้ว</span>' : '<span class="sr-chip">ยังไม่รายงาน</span>';
       const no = it.kind === 'T' ? `<b>${esc(it.t_no)}</b><div class="sr-muted">${esc(it.black_no)}</div>` : `<b>${esc(it.black_no)}</b>${it.red_no ? `<div class="sr-muted">แดง ${esc(it.red_no)}</div>` : ''}`;
       const thumb = photos[0] ? `<img class="sr-thumb" src="${esc(photos[0].thumb)}" data-view="${esc(photos[0].id)}" referrerpolicy="no-referrer" loading="lazy" alt="">${photos.length > 1 ? `<div class="sr-muted">+${photos.length - 1}</div>` : ''}` : '<span class="sr-muted">-</span>';
@@ -1819,8 +1824,37 @@
     return p;
   }
 
+  /**
+   * v2.17.5: ราคาเบิกหมายฟรีตาม "บันทึกขอเบิก/ใบสำคัญรับเงิน" ที่จัดทำแล้ว → Map(issued_id → claim_rate)
+   * ใช้ให้ใบรายงานหมาย (Word) แสดงยอดตรงกับที่ขอเบิกจริง — เดิมคำนวณใหม่ทุกครั้ง พอสิทธิ์บ้านเดียวกันย้ายไปหมายอื่น หมายที่ขอเบิกไปแล้วกลายเป็นไม่มียอด
+   */
+  async function freeMemoClaims(items) {
+    await loadMemosFresh(60000);
+    const ps = (items || []).filter((x) => x.money_type !== 'paid').flatMap((x) => [x.period_start, x.period_end]).filter(Boolean).sort();
+    const lo = ps[0] || ''; const hi = ps[ps.length - 1] || '';
+    const list = (R.memos || []).filter((m) => m.report_type !== 'paid' && (!lo || memoOverlaps(m, lo, hi)));
+    R.memoItemsCache = R.memoItemsCache || {};
+    const out = new Map();
+    for (const m of list) {
+      const key = `${m.id}|${m.updated_at || ''}|${m.item_count}|${m.total_amount}`;
+      let c = R.memoItemsCache[m.id];
+      if (!c || c.key !== key) {
+        try { const g = await api('sr_memo_get', { id: m.id }); c = { key, items: g.items || [] }; R.memoItemsCache[m.id] = c; } catch (_) { continue; }
+      }
+      c.items.forEach((x) => { if (x.issued_id && Number(x.claim_rate) > 0) out.set(Number(x.issued_id), Number(x.claim_rate)); });
+    }
+    return out;
+  }
+  /** ใส่ยอดเบิกตามบันทึกขอเบิกให้รายงานหมายฟรี (ถ้าหมายนี้อยู่ในบันทึกพร้อมยอด) */
+  function applyMemoClaim(it, r, claims) {
+    if (it.money_type === 'paid' || !claims) return r;
+    const amt = claims.get(Number(it.id));
+    if (!(amt > 0)) return r;
+    return Object.assign({}, r, { claim: true, claim_mode: r.claim_mode && r.claim_mode !== 'none' ? r.claim_mode : 'full', claim_amount: amt });
+  }
   /** สร้างไฟล์ Word จากแม่แบบ + ภาพแนบท้าย แล้วดาวน์โหลด */
-  async function buildWord(it, r, extraFiles) {
+  async function buildWord(it, r, extraFiles, claims) {
+    if (it.money_type !== 'paid') { if (claims === undefined) claims = await freeMemoClaims([it]).catch(() => null); r = applyMemoClaim(it, r, claims); }
     const name = L.templateFor(it.kind, r.result_code);
     const tpl = await template(name);
     const imgs = [];
@@ -1895,9 +1929,10 @@
     busy(`กำลังสร้างไฟล์ Word ${work.length} รายการ...`);
     try {
       const built = [];
+      const memoClaims = work.some((x) => x.money_type !== 'paid') ? await freeMemoClaims(work).catch(() => null) : null; // v2.17.5
       for (let i = 0; i < work.length; i++) {
         Swal.update({ title: `กำลังสร้างไฟล์ Word (${i + 1}/${work.length})...` }); Swal.showLoading();
-        built.push(Object.assign({ it: work[i] }, await buildWord(work[i], defaultsFor(work[i]))));
+        built.push(Object.assign({ it: work[i] }, await buildWord(work[i], defaultsFor(work[i]), null, memoClaims)));
       }
       if (merge) {
         Swal.update({ title: 'กำลังรวมเป็นไฟล์เดียว...' }); Swal.showLoading();
@@ -2009,6 +2044,82 @@
     if (hit) return hit;
     const [a, b] = String(key).split('|');
     return (a && periods.find((p) => p.start <= (b || a) && p.end >= a)) || null;
+  }
+  // ------------------------------------------------------------------
+  // v2.17.5: รายงานหมายที่มีภาพส่งหมายแล้วให้อัตโนมัติ (ปิดหมาย)
+  //  - วันที่ส่งหมาย = วันที่บนภาพที่แนบ · วันที่รายงานหมาย = วันนี้
+  //  - เฉพาะหมายที่ยังไม่รายงาน มีภาพ และไม่มีสถานะอื่นจากแอป (ส่งไม่ได้ / เซ็นรับ / ไม่มีภาพ ฯลฯ)
+  //  - เข้าระบบแล้วพบว่าหมายในรอบมีภาพ > 50% → ถามว่าจะรายงานหมายที่มีภาพเป็นวันนี้เลยไหม (วันละครั้งต่อรอบ)
+  // ------------------------------------------------------------------
+  function autoReportPhoto(it, D) {
+    const list = ((D && D.photoMap && D.photoMap.get(it.id)) || photosForIssued(it)).filter((p) => p && !p.noPhoto && p.time);
+    return list.length ? list.slice().sort((a, b) => a.time - b.time)[list.length - 1] : null; // ภาพล่าสุด (เหมือนฟอร์มรายงาน)
+  }
+  function autoReportCandidates(D) {
+    return (D.issued || []).filter((it) => {
+      if (it.report_status && it.report_status !== 'none') return false; // รายงานแล้ว
+      const fr = fieldResultOf(it);
+      if (fr && !(fr.has_photo && PHOTO_RESULTS.includes(String(fr.code)))) return false; // มีสถานะอื่น (ส่งไม่ได้ / เซ็นรับ ฯลฯ) → ให้ผู้ใช้รายงานเอง
+      return Boolean(autoReportPhoto(it, D));
+    });
+  }
+  function autoReportStats(D) {
+    const n = (D.issued || []).length;
+    const withPh = (D.issued || []).filter((it) => autoReportPhoto(it, D)).length;
+    return { n, withPh, ratio: n ? withPh / n : 0, todo: autoReportCandidates(D) };
+  }
+  async function runAutoReport(D, list, opt) {
+    opt = opt || {};
+    const today = L.todayIso();
+    const ok = []; const bad = [];
+    busy(`กำลังรายงานหมายที่มีภาพ ${list.length} รายการ...`);
+    try {
+      for (let i = 0; i < list.length; i++) {
+        const it = list[i];
+        try { Swal.update({ title: `กำลังรายงานหมาย (${i + 1}/${list.length})...` }); Swal.showLoading(); } catch (_) {}
+        const ph = autoReportPhoto(it, D);
+        const r = defaultsFor(it, { photoIds: ph ? [ph.id] : [] });
+        if (ph) r.serve_date = L.toIso(new Date(ph.time)); // วันที่ส่งหมาย = วันที่บนภาพ
+        if (r.issue_date && r.serve_date && r.issue_date > r.serve_date) r.issue_date = r.serve_date; // วันที่จ่ายหมายต้องไม่หลังวันที่ส่ง
+        r.record_date = today; // วันที่รายงานหมาย = วันนี้
+        r.auto_reported = { at: new Date().toISOString(), by: myUser() || '' };
+        try { await api('sr_report_save', { id: it.id, report: stripReport(r), status: 'saved' }); ok.push(it); } catch (e) { bad.push(`${caseNoOf(it)}: ${e.message || e}`); }
+      }
+    } finally { done(); }
+    await loadIssued().catch(() => {});
+    const paidMiss = ok.filter((it) => it.money_type === 'paid' && !(prefillVals(it).book && prefillVals(it).no)).length;
+    await Swal.fire({ icon: bad.length ? 'warning' : 'success', title: `รายงานหมายแล้ว ${ok.length} รายการ`,
+      html: `<div style="text-align:left;line-height:1.7">วันที่รายงานหมาย: <b>${esc(L.thaiDateText(today))}</b> · วันที่ส่งหมายตามวันที่บนภาพของแต่ละหมาย
+        ${paidMiss ? `<br><span class="sr-chip warn">หมายเงิน ${paidMiss} รายการยังไม่มีเลขใบเสร็จ — นำเข้าใบเสร็จหรือแก้ไขรายงานก่อนพิมพ์</span>` : ''}
+        ${bad.length ? `<br><b>บันทึกไม่สำเร็จ ${bad.length} รายการ</b><div class="sr-muted">${bad.slice(0, 8).map(esc).join('<br>')}</div>` : ''}
+        <div class="sr-muted" style="margin-top:6px">หมายที่ไม่มีภาพ หรือมีสถานะอื่น (เช่น ส่งไม่ได้) ไม่ได้แตะ — กดรายงานผลเองที่ขั้นที่ 2</div></div>`, confirmButtonText: 'ตกลง' });
+    if (opt.after) opt.after();
+    return ok.length;
+  }
+  /** ปุ่มในขั้นที่ 2 / ป๊อปอัปตอนเข้าระบบ */
+  async function askAutoReport(D, opt) {
+    opt = opt || {};
+    const st = autoReportStats(D);
+    if (!st.todo.length) { if (!opt.silent) toast('info', 'ไม่มีหมายที่มีภาพและยังไม่ได้รายงาน'); return 0; }
+    const skipped = st.n - st.withPh;
+    const q = await Swal.fire({ icon: 'question', width: 600, title: 'รายงานหมายที่ถ่ายภาพแล้ว',
+      html: `<div style="text-align:left;line-height:1.75">หมายในรอบนี้มีภาพส่งหมายแล้ว <b>${st.withPh}</b> จาก ${st.n} รายการ (${Math.round(st.ratio * 100)}%)
+        <br>ต้องการให้ระบบ <b>รายงานหมาย ${st.todo.length} รายการ</b> ที่มีภาพและยังไม่ได้รายงาน โดยระบุ<br>
+        • วันที่รายงานหมาย = <b>วันนี้ (${esc(L.thaiDateText(L.todayIso()))})</b><br>• วันที่ส่งหมาย = วันที่บนภาพของแต่ละหมาย
+        <div class="sr-muted" style="margin-top:6px">ไม่แตะหมายที่ยังไม่มีภาพ${skipped ? ` (${skipped} รายการ)` : ''} หรือมีสถานะอื่น เช่น ส่งไม่ได้ / เซ็นรับ — ให้กดรายงานผลเอง · แก้ไขรายงานภายหลังได้ทุกรายการ</div></div>`,
+      showCancelButton: true, confirmButtonText: `<i class="fa-solid fa-check"></i> รายงานเป็นวันนี้ (${st.todo.length})`, cancelButtonText: opt.auto ? 'ยังไม่ต้อง' : 'ยกเลิก' });
+    if (!q.isConfirmed) return 0;
+    return runAutoReport(D, st.todo, opt);
+  }
+  /** ตอนเปิดหน้ารายงานหมาย: หมายในรอบมีภาพ > 50% และมีหมายที่ยังไม่รายงาน → ถาม (วันละครั้งต่อรอบ) */
+  async function maybePromptAutoReport(D, body) {
+    if (!D || !D.per || FL.autoRepPrompting || (FL.all && isAdmin())) return;
+    const st = autoReportStats(D);
+    if (!st.todo.length || st.ratio <= 0.5) return;
+    const key = `slts_sr_autorep_${myUser() || ''}_${D.per.key}`;
+    try { if (localStorage.getItem(key) === L.todayIso()) return; localStorage.setItem(key, L.todayIso()); } catch (_) { if (FL.autoRepAsked) return; }
+    FL.autoRepAsked = true; FL.autoRepPrompting = true;
+    try { await askAutoReport(D, { auto: true, silent: true, after: () => { if (R.sub === 'flow') renderFlow(body); } }); } finally { FL.autoRepPrompting = false; }
   }
   function flowData() {
     const preset = activePreset();
@@ -2152,7 +2263,11 @@
       payer_name: pay.full_name || '', payer_position: pay.position || '', note: '',
     };
     if (type === 'paid') { data.item_count = t.n; data.total_amount = Math.round(t.sum * 100) / 100; data.amount_text = L.bahtText(data.total_amount); }
-    else { const items = t.list.map(freeMemoItemOf); data.items = items; data.amount_text = L.bahtText(L.evaluateFreeSummonItems(items).total_amount); }
+    else {
+      // v2.17.5: คำนวณราคาเบิก (claim_rate) ของแต่ละรายการก่อนบันทึก — เดิมส่งไปแค่ราคาหมาย ทำให้ยอดรวม/ช่องรับเงินเป็น 0 จนกว่าจะเปิดแก้ไขแล้วบันทึกซ้ำ
+      const ev = L.evaluateFreeSummonItems(t.list.map(freeMemoItemOf));
+      data.items = ev.items; data.amount_text = L.bahtText(ev.total_amount);
+    }
     const r = await api('sr_memo_save', data);
     R.memos = (await api('sr_memo_list', {})).memos;
     return r;
@@ -2409,6 +2524,7 @@
     const s4 = `<div class="sr-card sr-step sr-phase ${curPhase === 2 ? 'current' : ''}" id="flPhase2">${stepHead(2, 'รายงานหมาย (แบบรายงาน Word)', p2state, '<i class="fa-solid fa-file-pen"></i> รายงานหมาย · <i class="fa-solid fa-pen-to-square"></i> แก้ไขรายงาน · <i class="fa-solid fa-file-word"></i> ดาวน์โหลด Word · วันที่ส่งหมายตั้งต้นตามวันที่บนลายน้ำของภาพ · หมายฟรีเลือกการเบิกตามเกณฑ์ให้อัตโนมัติ')}
       ${s4state === 'lock' ? '<div class="sr-muted">นำเข้ารายการจ่ายหมาย (Excel) ในขั้นที่ 1 ก่อน</div>' : `${!photoDone ? `<div class="sr-note" style="margin-bottom:8px"><i class="fa-solid fa-circle-info"></i> ภาพส่งหมายยังไม่ครบ (${nIss - D.noPhoto.length}/${nIss}) — รายงานหมายที่มีภาพแล้วได้เลย</div>` : ''}<div class="sr-toolbar"><div class="sr-progress"><div style="width:${pct}%"></div></div><span><b>${D.reported.length}</b> / ${D.issued.length} รายการรายงานแล้ว</span><span class="sr-muted">· เบิกหมายฟรี <b>${claimN}</b> หมาย รวม <b>${L.money2(claimTotal)}</b> บาท</span><span class="grow"></span>
           <button class="sr-btn primary" data-fl="receipts" title="อัปโหลดไฟล์ PDF รวมใบเสร็จ หรือภาพใบเสร็จรายคดี — ระบบอ่านเล่มที่/เลขที่/เลขคดี/วันที่ แล้วบันทึกในรายงานหมายให้"><i class="fa-solid fa-receipt"></i> นำเข้าใบเสร็จ (PDF/ภาพ)</button>
+          ${(() => { const n = autoReportCandidates(D).length; return n ? `<button class="sr-btn primary" data-fl="autorep" title="รายงานหมายที่มีภาพแล้วทั้งหมด: วันที่ส่ง = วันที่บนภาพ · วันที่รายงาน = วันนี้ (ไม่แตะหมายที่ส่งไม่ได้/ไม่มีภาพ)"><i class="fa-solid fa-camera"></i> รายงานหมายที่มีภาพ (${n})</button>` : ''; })()}
           <button class="sr-btn" data-fl="wordall" ${D.reported.length ? '' : 'disabled'}><i class="fa-solid fa-file-zipper"></i> ดาวน์โหลด Word ที่รายงานแล้ว (แยกไฟล์ / รวมไฟล์เดียว)</button></div>
         <div id="flDt" class="sr-dt">${dtShell()}</div>`}
     </div>`;
@@ -2446,6 +2562,7 @@
       if (prevClick) return prevClick.call(body, e);
     };
     dtRender(body);
+    setTimeout(() => { if (R.sub === 'flow' && document.body.contains(body)) maybePromptAutoReport(D, body).catch((e) => console.warn('autorep', e)); }, 700); // v2.17.5
     // รายงานครบแล้ว → จัดทำบันทึกข้อความของรอบให้อัตโนมัติ (ครั้งเดียวต่อรอบ/ประเภท)
     if (repDone && D.per && !(FL.all && isAdmin()) && D.per.end >= isoAdd(L.todayIso(), -35)) {
       FL.autoMade = FL.autoMade || {};
@@ -2897,6 +3014,7 @@
         if (act === 'zip') return zipPhotos(D.uploads, `ภาพส่งหมาย_${D.zone.label}_${D.win.startIso}`);
         if (act === 'import') { FL.periodKey = ''; FL.viewZone = ''; await importExcelFlow(); return; }
         if (act === 'wordall') return bulkWord(D.reported.map((it) => it.id));
+        if (act === 'autorep') return askAutoReport(D, { after: () => renderFlow(body) });
         if (act === 'receipts') return importReceiptsFlow(D.issued);
         if (act === 'memo') { R.sub = 'memos'; return renderSub(); }
         if (act === 'legacy') { openLegacyRouteBatch(); }
@@ -3555,7 +3673,7 @@
     const meta = { court: 'ศาลจังหวัดอุดรธานี', period_start: memo.period_start, period_end: memo.period_end, pay_date: pd };
     const name = `บัญชีขอเบิกจ่ายเงิน-หมายเงิน-${String(memo.round_label || memo.id).replace(/[\\/:*?"<>|]/g, '-')}`;
     if (kind === 'xlsx') { const { wb } = E.accExpenseWorkbook(meta, rows); downloadBlob(await wb.toBlob(), name + '.xlsx'); return; }
-    await openPdf(E.accExpensePrintHtml(meta, rows, baseUrl()), name, { pageNumbers: true });
+    await openPdf(E.accExpensePrintHtml(meta, rows, baseUrl()), name, { paginate: E.accPaginate }); // v2.17.5: แบ่งหน้าตามความสูงจริง · เลขหน้าอยู่ในเอกสารแล้ว
   }
 
   /** วันที่ส่งหมายเร็วที่สุดของรายการ (รายงาน → วันที่บนภาพ) */
