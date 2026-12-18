@@ -173,6 +173,7 @@
       else if (window.sltsOpenPcHome) window.sltsOpenPcHome();
     } catch (_) { if (window.sltsOpenPcHome) window.sltsOpenPcHome(); }
     window.__sltsPageRestored = true;
+    if (window.sltsEndPcBoot) window.sltsEndPcBoot();
     setTimeout(sync, 60);
   };
 
@@ -180,6 +181,7 @@
     const on = isPcMode() && window.innerWidth >= MIN_WIDTH;
     if (on) build();
     html.classList.toggle('pc-sidebar', on);
+    if (!on) html.classList.remove('slts-pc-boot'); // ไม่ใช่โหมด PC → ไม่ซ่อนเนื้อหา
     let collapsed = false;
     try { collapsed = localStorage.getItem(KEY) === '1'; } catch (_) {}
     // จอแคบ (เช่นแท็บเล็ตแนวตั้งโหมด PC) ย่อเหลือไอคอนอัตโนมัติ เว้นแต่ผู้ใช้เลือกขยายไว้

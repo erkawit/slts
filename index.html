@@ -94,6 +94,12 @@
         }
         document.documentElement.setAttribute('data-device-mode', mode);
         document.documentElement.setAttribute('data-device-type', type);
+        // v2.17.4: เว็บบนคอมพิวเตอร์ที่ล็อกอินอยู่ — ซ่อนเนื้อหาระหว่างโหลด ไม่ให้เห็นหน้า "บันทึกส่งหมาย" (ค่าเริ่มต้นของหน้า) แวบขึ้นมาก่อน
+        // จนกว่าจะเปิดหน้า "รายงานหมาย" / หน้าที่ใช้ล่าสุด (js/pc-sidebar.js) · กันค้าง: ปลดเองใน 8 วินาที
+        if (mode === 'pc' && window.innerWidth >= 850 && localStorage.getItem('slts_auth_token') && localStorage.getItem('slts_current_user')) {
+          document.documentElement.classList.add('slts-pc-boot');
+          setTimeout(function () { document.documentElement.classList.remove('slts-pc-boot'); }, 8000);
+        }
       } catch (e) {
         console.warn('[Device Boot] Pre-boot check error:', e);
       }

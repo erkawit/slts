@@ -2119,6 +2119,7 @@ document.addEventListener('DOMContentLoaded', () => {
   const isLoggedIn = !!state.currentUser && state.currentUser.role && state.currentUser.role !== 'guest' && !!state.currentUser.username;
 
   if (isMobileView()) {
+    document.documentElement.classList.remove('slts-pc-boot');
     // v2.9.4: ต้องเข้าสู่ระบบก่อนเสมอ — ยังไม่ล็อกอิน: หน้าล็อกอินเท่านั้น (ไม่เปิดกล้อง/GPS) ล็อกอินแล้วจึงเปิดกล้อง (closeLoginModal)
     if (!isLoggedIn) {
       openLoginModal(true);
@@ -2129,7 +2130,7 @@ document.addEventListener('DOMContentLoaded', () => {
   } else {
     // จอคอมพิวเตอร์ หรือ Tablet โหมด PC: v2.17.0 ล็อกอินแล้วเปิดหน้า "รายงานหมาย" เป็นหน้าแรกเสมอ ยังไม่ล็อกอินแสดงแบบฟอร์มหลังหน้าล็อกอิน
     // v2.17.3: รีเฟรช → กลับหน้าที่ใช้ล่าสุด (js/pc-sidebar.js)
-    if (isLoggedIn) { if (typeof window.sltsRestorePcPage === 'function') window.sltsRestorePcPage(); else window.sltsOpenPcHome(); } else switchTab('form');
+    if (isLoggedIn) { if (typeof window.sltsRestorePcPage === 'function') window.sltsRestorePcPage(); else window.sltsOpenPcHome(); } else { switchTab('form'); window.sltsEndPcBoot(); }
 
     // ตรวจสอบการเข้าสู่ระบบ: หากยังไม่ได้ล็อกอิน ให้แสดงหน้าล็อกอินทันที เพื่อป้องกันบุคคลภายนอกเข้าใช้งานระบบ
     if (!isLoggedIn) {
@@ -2870,9 +2871,10 @@ window.openLoginModal = function(isForced = false) {
  * v2.17.1: หน้าแรกบนคอมพิวเตอร์ = "รายงานหมาย" (หน้าทีละขั้นตอนของระบบรายงานผลหมาย)
  * รอให้โมดูลรายงานหมาย (slts-report.js) เชื่อมเมนูก่อน — ถ้าเรียกเร็วเกินไปจะได้หน้า "รายการส่งหมายรอบนี้" แบบเดิมแทน
  */
+window.sltsEndPcBoot = function () { setTimeout(() => document.documentElement.classList.remove('slts-pc-boot'), 30); };
 window.sltsOpenPcHome = function (tries = 0) {
   if (typeof window.switchTab !== 'function') return;
-  if (window.switchTab.__srHooked || tries >= 50) { window.switchTab('route_batch'); window.__sltsPageRestored = true; return; }
+  if (window.switchTab.__srHooked || tries >= 50) { window.switchTab('route_batch'); window.__sltsPageRestored = true; window.sltsEndPcBoot(); return; }
   setTimeout(() => window.sltsOpenPcHome(tries + 1), 100);
 };
 

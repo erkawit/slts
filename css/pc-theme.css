@@ -90,3 +90,13 @@ html[data-device-mode="pc"] .tab-pane table tbody tr:hover > td, html[data-devic
 /* ---------- ปุ่ม ---------- */
 html[data-device-mode="pc"] .swal2-styled.swal2-confirm { background-color: #0b2a5e !important; border-radius: 8px !important; }
 html[data-device-mode="pc"] .swal2-styled.swal2-cancel { border-radius: 8px !important; }
+
+/* v2.17.4: ระหว่างโหลด (ล็อกอินอยู่) ซ่อนเนื้อหาและหัวเรื่อง — ไม่ให้หน้า "บันทึกส่งหมาย" แวบขึ้นมาก่อนหน้า "รายงานหมาย" */
+html.slts-pc-boot .tab-pane, html.slts-pc-boot #pcPageTitle { visibility: hidden !important; }
+html.slts-pc-boot #pcSidebar .tab-nav-btn.active { background: transparent !important; color: #0b2a5e !important; }
+html.slts-pc-boot #pcSidebar .tab-nav-btn.active i { color: #0b2a5e !important; }
+html.slts-pc-boot body::after {
+  content: 'กำลังเปิดหน้ารายงานหมาย...'; position: fixed; z-index: 20; top: 45%; left: calc(var(--sb-w, 264px) + (100vw - var(--sb-w, 264px)) / 2);
+  transform: translateX(-50%); color: #0b2a5e; font: 600 16px 'Sarabun', sans-serif; padding: 12px 22px; background: #fff;
+  border: 1px solid #e1e6ef; border-radius: 999px; box-shadow: 0 2px 8px rgba(11, 42, 94, .08);
+}
