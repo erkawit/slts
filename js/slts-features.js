@@ -719,7 +719,8 @@
     try {
       const st = await SLTS.vault.stats();
       const dot = document.getElementById('cameraMenuPendingDot');
-      if (dot) dot.classList.toggle('hidden', !st.pending);
+      const bgq = typeof getBackgroundQueue === 'function' ? (getBackgroundQueue() || []).length : 0; // v2.18.0: คิวอัปโหลดย้ายเข้าเมนู → แสดงจุดเตือนที่ปุ่มเมนู
+      if (dot) dot.classList.toggle('hidden', !st.pending && !bgq);
       UI._vaultStats = st;
     } catch (_) {}
   }
@@ -854,7 +855,18 @@
     await refreshPendingIndicators();
     const st = UI._vaultStats || {};
     const stops = (state.currentRouteStops || []).length;
+    // v2.18.0: ปุ่มที่ย้ายออกจากแถบบนหน้ากล้อง → หมวด "งานส่งหมาย" บนสุดของเมนู
+    const bgq = typeof getBackgroundQueue === 'function' ? (getBackgroundQueue() || []).length : 0;
+    const field = mobileLogic() ? [
+      { label: 'งานส่งหมาย' },
+      { id: 'routemap', icon: 'fa-map-location-dot', color: '#0d9488', title: 'แผนที่และเส้นทาง', sub: stops ? `${stops} จุดส่งหมาย · นำทาง` : 'ยังไม่มีเส้นทาง — สแกน QR รับเส้นทาง' },
+      { id: 'form', icon: 'fa-file-pen', color: '#2563eb', title: 'ฟอร์มข้อมูลส่งหมาย', sub: 'เลขคดี • ผู้รับ • ที่อยู่ สำหรับภาพถัดไป' },
+      { id: 'search', icon: 'fa-magnifying-glass', color: '#4f46e5', title: 'ค้นหาข้อมูลส่งหมาย', sub: 'ค้นจากเลขคดี / ชื่อผู้รับ / ที่อยู่' },
+      { id: 'bgqueue', icon: 'fa-cloud-arrow-up', color: bgq ? '#ea580c' : '#64748b', title: 'คิวอัปโหลดภาพ', sub: bgq ? `${bgq} รายการกำลังรอส่งขึ้นระบบ` : 'ไม่มีรายการรออัปโหลด', badge: bgq, disabled: !bgq },
+      { label: 'เส้นทางและภาพ' },
+    ] : [];
     const items = [
+      ...field,
       { id: 'scan', icon: 'fa-qrcode', color: '#d97706', title: 'สแกน QR รับเส้นทาง', sub: 'รับเส้นทางจากเพื่อนร่วมงาน' },
       { id: 'share', icon: 'fa-share-nodes', color: '#4f46e5', title: 'แชร์เส้นทางเป็น QR', sub: stops ? `${stops} จุดส่งหมาย` : 'ยังไม่มีเส้นทาง', disabled: !stops },
       ...(mobileLogic() && stops ? [{ id: 'clearroute', icon: 'fa-trash-can', color: '#e11d48', title: 'ล้างเส้นทางที่ได้รับ', sub: `${stops} จุด (ไม่กระทบภาพที่ถ่ายแล้ว)` }] : []),
@@ -870,10 +882,11 @@
       ...(window.SltsApk && window.SltsApk.available() ? [{ id: 'apk', icon: 'fa-download', color: '#15803d', title: 'ดาวน์โหลดแอป Android', sub: 'ไฟล์ APK รุ่นล่าสุด • ประวัติการอัปเดตทั้งหมด' }] : []),
       { id: 'about', icon: 'fa-circle-info', color: '#64748b', title: `เวอร์ชัน ${SLTS.version}`, sub: 'ประวัติการอัปเดตระบบ' },
     ];
+    { const k = items.findIndex((i) => i.id === 'simple'); if (field.length && k > 0) items.splice(k, 0, { label: 'ตั้งค่าและอื่น ๆ' }); }
     if (isAdmin()) items.push({ id: 'admin', icon: 'fa-shield-halved', color: '#7c3aed', title: 'ศูนย์ผู้ดูแลระบบ', sub: 'บันทึกจุดบกพร่อง • ประวัติใช้งาน • สถานะระบบ' });
     const r = await Swal.fire({
       title: 'เมนู',
-      html: `<div class="slts-menu">${items.map((i) => `
+      html: `<div class="slts-menu">${items.map((i) => i.label ? `<div class="slts-menu-label">${esc(i.label)}</div>` : `
         <button type="button" class="slts-menu-item" data-id="${i.id}" ${i.disabled ? 'disabled' : ''}>
           <span class="slts-menu-icon" style="background:${i.color}"><i class="fa-solid ${i.icon}"></i></span>
           <span class="slts-menu-text"><b>${esc(i.title)}</b><small>${esc(i.sub)}</small></span>
@@ -883,6 +896,10 @@
       didOpen: (pop) => pop.querySelectorAll('.slts-menu-item').forEach((b) => { b.onclick = () => Swal.close({ isConfirmed: true, value: b.dataset.id }); }),
     });
     switch (r.value) {
+      case 'routemap': return typeof window.showMobileRouteMapModal === 'function' ? window.showMobileRouteMapModal() : null;
+      case 'form': return typeof window.showMobileSummonsFormModal === 'function' ? window.showMobileSummonsFormModal(true) : null;
+      case 'search': return typeof window.openMobileCaseSearchModal === 'function' ? window.openMobileCaseSearchModal() : null;
+      case 'bgqueue': return typeof window.openBackgroundQueueModal === 'function' ? window.openBackgroundQueueModal() : null;
       case 'scan': return UI.openScanRouteQR();
       case 'share': return UI.openShareRouteQR();
       case 'vault': return UI.openVault();
