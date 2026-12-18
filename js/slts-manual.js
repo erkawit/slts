@@ -150,6 +150,7 @@
     const inSidebar = html.classList.contains('pc-sidebar');
     root.classList.toggle('mw-inset', inSidebar);
     root.style.top = inSidebar && hdr ? `${hdr.offsetHeight}px` : '';
+    root.style.setProperty('--mw-top', inSidebar && hdr ? `${hdr.offsetHeight}px` : '0px');
   }
 
   function setTitle() {

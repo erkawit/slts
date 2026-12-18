@@ -92,3 +92,15 @@ html.slts-manual-open #pcSidebar .sb-sub { display: none; }
   .mw-banner h2 { font-size: 20px; }
   .mw-btn span { display: inline; }
 }
+
+/* v2.17.2: ใช้พื้นที่เต็มความกว้างเหมือนหน้าอื่น (ไม่จำกัด 1400px) + สารบัญสูงพอดีจอ แถบเลื่อนบาง */
+.mw-toolbar, .mw-body { max-width: none; margin: 0; }
+.mw-toolbar { padding: 18px 28px 6px; }
+.mw-body { grid-template-columns: 320px minmax(0, 1fr); gap: 24px; padding: 12px 28px 40px; }
+.mw.mw-inset .mw-toc { top: 16px; max-height: calc(100vh - var(--mw-top, 72px) - 32px); }
+.mw-toc { scrollbar-width: thin; scrollbar-color: #c9d5e8 transparent; }
+.mw-toc::-webkit-scrollbar { width: 6px; }
+.mw-toc::-webkit-scrollbar-thumb { background: #c9d5e8; border-radius: 3px; }
+.mw-ch-body { padding: 10px 36px 28px; font-size: 16px; }
+.mw-fig img { max-height: 560px; object-fit: contain; }
+@media (min-width: 1700px) { .mw-body { grid-template-columns: 340px minmax(0, 1fr); } }
