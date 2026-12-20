@@ -75,7 +75,7 @@
       ]
     },
     {
-      "source": "/photo-view.html",
+      "source": "/photo-view(.html)?",
       "headers": [
         {
           "key": "Cache-Control",
