@@ -1051,7 +1051,7 @@
         return;
       }
       if (tab === 'system') {
-        const h = await SLTS.nativeFetch(SLTS.healthUrl() + '?_t=' + Date.now(), { cache: 'no-store' }).then((x) => x.json()).catch(() => null);
+        const h = await SLTS.nativeFetch(SLTS.healthUrl() + '?_t=' + Date.now(), { cache: 'no-store', headers: { Authorization: 'Bearer ' + (SLTS.auth.getToken() || '') } }).then((x) => x.json()).catch(() => null); // v2.19: รายละเอียดเฉพาะแอดมิน
         const vs = await SLTS.vault.stats().catch(() => ({}));
         const queue = typeof getBackgroundQueue === 'function' ? getBackgroundQueue() : [];
         const ok = (v) => v ? '<span class="slts-pill ok">พร้อม</span>' : '<span class="slts-pill bad">ยังไม่พร้อม</span>';
@@ -1064,10 +1064,13 @@
             <dt>เวอร์ชัน</dt><dd>เครื่องนี้ v${esc(SLTS.version)} • เซิร์ฟเวอร์ v${esc(h && h.version || '-')}</dd>
             <dt>อุปกรณ์</dt><dd>${esc(SLTS.platform)} • คิวรอส่ง ${queue.length} • คลังภาพรอส่ง ${vs.pending || 0}</dd>
           </dl>
-          ${SLTS.isNative ? `<label class="slts-field">ที่อยู่เซิร์ฟเวอร์ (สำหรับแอปมือถือ)<input id="sltsApiBase" class="swal2-input" value="${esc(SLTS.apiBase())}" placeholder="https://your-app.vercel.app"></label>
+          <h4 style="margin:14px 0 6px"><i class="fa-solid fa-shield-halved"></i> ความปลอดภัยไฟล์ภาพ</h4>
+          <div id="sltsPhotoSec" class="slts-muted">กำลังตรวจสถานะ...</div>
+                    ${SLTS.isNative ? `<label class="slts-field">ที่อยู่เซิร์ฟเวอร์ (สำหรับแอปมือถือ)<input id="sltsApiBase" class="swal2-input" value="${esc(SLTS.apiBase())}" placeholder="https://your-app.vercel.app"></label>
           <button type="button" class="slts-btn" id="sltsSaveApiBase">บันทึก</button>` : ''}`;
         const sb = document.getElementById('sltsSaveApiBase');
         if (sb) sb.onclick = () => { localStorage.setItem('slts_api_base', document.getElementById('sltsApiBase').value.trim()); UI.toast('บันทึกแล้ว'); };
+        renderPhotoSecurity(document.getElementById('sltsPhotoSec'));
         return;
       }
       if (tab === 'releases') {
@@ -1079,6 +1082,40 @@
     } catch (err) {
       body.innerHTML = `<p class="slts-warn">โหลดข้อมูลไม่สำเร็จ: ${esc(err.message)}</p>`;
     }
+  }
+
+  /** v2.19: สถานะการเข้ารหัสภาพ + ปุ่มเข้ารหัสภาพเดิม / ย้ายภาพ Drive / ยกเลิกแชร์สาธารณะ */
+  async function renderPhotoSecurity(el) {
+    if (!el) return;
+    const st = await SLTS.api('photo_security_status').catch(() => null);
+    if (!st || st.status !== 'success') { el.textContent = 'ตรวจสถานะไม่ได้'; return; }
+    const pill = (ok, t) => `<span class="slts-pill ${ok ? 'ok' : 'bad'}">${t}</span>`;
+    const bridgeOk = st.bridgeVersion >= 3;
+    el.innerHTML = `<dl class="slts-dl">
+        <dt>ภาพใน Neon</dt><dd>${pill(!st.neonPlain, st.neonPlain ? `ยังไม่เข้ารหัส ${st.neonPlain}` : 'เข้ารหัสครบ')} <small>ทั้งหมด ${st.neonTotal} ภาพ</small></dd>
+        <dt>ภาพใน Google Drive</dt><dd>${pill(!st.drivePlain, st.drivePlain ? `แบบเดิม ${st.drivePlain}` : 'เข้ารหัสครบ')} <small>เข้ารหัสแล้ว ${st.driveEncrypted}</small></dd>
+        <dt>Apps Script</dt><dd>${st.storage === 'google-drive' || st.drivePlain ? pill(bridgeOk, bridgeOk ? 'รุ่น 3 (รองรับไฟล์เข้ารหัส)' : 'ต้องอัปเดต Code.gs และ Deploy ใหม่') : '<small>ไม่ได้ใช้ (เก็บภาพใน Neon)</small>'}</dd>
+      </dl>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button type="button" class="slts-btn sm" data-ps="photo_encrypt_existing" ${st.neonPlain ? '' : 'disabled'}>เข้ารหัสภาพเดิมใน Neon</button>
+        <button type="button" class="slts-btn sm" data-ps="photo_migrate_drive" ${st.drivePlain && bridgeOk ? '' : 'disabled'}>ย้ายภาพ Drive เป็นไฟล์เข้ารหัส</button>
+        <button type="button" class="slts-btn sm" data-ps="photo_drive_lockdown" ${bridgeOk ? '' : 'disabled'}>ยกเลิกแชร์สาธารณะใน Drive</button>
+      </div>`;
+    el.querySelectorAll('[data-ps]').forEach((b) => {
+      b.onclick = async () => {
+        const action = b.dataset.ps; b.disabled = true; let total = 0; let r;
+        try {
+          do {
+            r = await SLTS.api(action, {}, { timeoutMs: 60000 });
+            if (r.status !== 'success') throw new Error(r.message || 'ไม่สำเร็จ');
+            total += r.done || r.changed || 0;
+            b.textContent = `กำลังทำ... ${total}${r.remaining ? ` (เหลือ ${r.remaining})` : ''}`;
+          } while ((r.remaining > 0 && (r.done || 0) > 0) || r.more);
+          UI.toast(`เรียบร้อย ${total} รายการ`);
+        } catch (e) { UI.toast(e.message || 'ไม่สำเร็จ', 'error'); }
+        renderPhotoSecurity(el);
+      };
+    });
   }
 
   async function renderErrors(body, status = '') {

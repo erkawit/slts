@@ -7213,7 +7213,7 @@ window.openEditSummonsModal = async function(caseNumber, specificRecord = null) 
             <p class="text-[10px] font-bold text-gray-500">รูปภาพปัจจุบัน:</p>
             ${directDisplayUrl ? `
               <div class="relative group rounded-xl overflow-hidden border border-gray-300 max-h-36 min-h-[100px] bg-gray-900 flex items-center justify-center cursor-pointer shadow-sm" onclick="viewPhotoModal('${imgUrl || directDisplayUrl}', '${caseNumber}', '${locationFull}', '${rawTimestamp}', '${lat}', '${lng}')" title="คลิกเพื่อดูภาพขนาดเต็ม">
-                <img src="${directDisplayUrl}" alt="รูปภาพปัจจุบัน" class="max-h-36 w-full object-contain rounded-lg" onerror="this.onerror=null; if('${resolvedFileId}') { this.src='https://drive.google.com/thumbnail?id=${resolvedFileId}&sz=w800'; }">
+                <img src="${directDisplayUrl}" alt="รูปภาพปัจจุบัน" class="max-h-36 w-full object-contain rounded-lg" onerror="this.onerror=null; if('${resolvedFileId}' && window.sltsThumbUrl) { this.src=sltsThumbUrl('${resolvedFileId}', 800); }">
                 <div class="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition flex items-center justify-center text-white text-[11px] font-bold gap-1">
                   <i class="fa-solid fa-up-right-and-down-left-from-center"></i> ดูภาพเต็ม
                 </div>
@@ -17293,8 +17293,8 @@ function getDirectDriveImageUrl(rawUrl, size = 800) {
   if (!trimmed) return '';
   if (trimmed.startsWith('data:image') || trimmed.startsWith('blob:')) return trimmed;
   // v2.0: ภาพที่เก็บใน Neon (/api/photo หรือ fileId แบบ db-...)
-  if (trimmed.includes('/api/photo?')) return trimmed;
-  if (/^db-\d+-/.test(trimmed)) return sltsImgUrl(trimmed, size);
+  if (trimmed.includes('/api/photo?')) return (window.sltsFixPhotoUrl ? sltsFixPhotoUrl(trimmed, '', size) : trimmed); // v2.19: แนบบัตรผ่านดูภาพ
+  if (/^(db-\d+-|gd-)/.test(trimmed)) return sltsImgUrl(trimmed, size);
 
   const match = trimmed.match(/id=([a-zA-Z0-9_-]+)/) ||
                 trimmed.match(/\/d\/([a-zA-Z0-9_-]+)/) ||
@@ -17322,8 +17322,8 @@ function getDriveFallbackThumbnailUrl(rawUrl, size = 800) {
   if (!trimmed) return '';
   if (trimmed.startsWith('data:image') || trimmed.startsWith('blob:')) return trimmed;
   // v2.0: ภาพที่เก็บใน Neon (/api/photo หรือ fileId แบบ db-...)
-  if (trimmed.includes('/api/photo?')) return trimmed;
-  if (/^db-\d+-/.test(trimmed)) return sltsImgUrl(trimmed, size);
+  if (trimmed.includes('/api/photo?')) return (window.sltsFixPhotoUrl ? sltsFixPhotoUrl(trimmed, '', size) : trimmed); // v2.19: แนบบัตรผ่านดูภาพ
+  if (/^(db-\d+-|gd-)/.test(trimmed)) return sltsImgUrl(trimmed, size);
 
   const match = trimmed.match(/id=([a-zA-Z0-9_-]+)/) ||
                 trimmed.match(/\/d\/([a-zA-Z0-9_-]+)/) ||

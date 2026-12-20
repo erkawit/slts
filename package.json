@@ -1,13 +1,13 @@
 {
   "name": "slts",
-  "version": "2.18.1",
+  "version": "2.19.0",
   "description": "ระบบจัดเก็บข้อมูลพิกัดส่งหมาย (SLTS) — ศาลจังหวัดอุดรธานี",
   "private": true,
   "scripts": {
     "build": "node build-public.js",
     "start": "node scripts/dev-server.js",
     "dev": "node build-public.js && node scripts/dev-server.js",
-    "test": "node --test tests/",
+    "test": "node --test tests/*.test.js",
     "test:api": "node --test tests/api.test.js",
     "migrate:sheet": "node scripts/migrate-from-sheet.js",
     "schema:export": "node -e \"const s=require('./lib/schema').SCHEMA_SQL;require('fs').writeFileSync('scripts/schema.sql','-- SLTS v2 schema\\n'+s.trim()+'\\n')\"",

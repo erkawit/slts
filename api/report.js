@@ -278,8 +278,9 @@ actions.sr_zone_preset_delete = async (d, u) => {
 };
 /** เลือก Pre-set ที่ใช้งาน (ทั้งศาล) */
 actions.sr_zone_activate = async (d, u) => {
-  const { rows: [p] } = await db.query('SELECT id FROM sr_zone_presets WHERE id = $1', [Number(d.id)]);
+  const { rows: [p] } = await db.query('SELECT * FROM sr_zone_presets WHERE id = $1', [Number(d.id)]);
   if (!p) throw new HttpError(404, 'ไม่พบ Pre-set');
+  if (!canEditPreset(p, u) && u.role !== 'local_advisor') throw new HttpError(403, 'เปิดใช้ Pre-set ได้เฉพาะผู้สร้าง แอดมินของศาล หรือผู้ดูแลระบบ', 'FORBIDDEN'); // v2.19
   await setActivePreset(p.id);
   await zoneLog(p.id, 'activate', {}, {}, u);
   return { status: 'success', activePresetId: Number(p.id) };
@@ -340,6 +341,7 @@ actions.sr_issued_version = async (d, u) => {
 actions.sr_zone_roster_undo = async (d, u) => {
   const { rows: [p] } = await db.query('SELECT * FROM sr_zone_presets WHERE id = $1', [Number(d.preset_id)]);
   if (!p) throw new HttpError(404, 'ไม่พบ Pre-set');
+  if (!canEditPreset(p, u) && u.role !== 'local_advisor') throw new HttpError(403, 'ย้อนกลับได้เฉพาะผู้สร้าง Pre-set แอดมินของศาล หรือผู้ดูแลระบบ', 'FORBIDDEN'); // v2.19
   const { rows: [lg] } = await db.query("SELECT * FROM sr_zone_log WHERE preset_id = $1 AND action IN ('shift','edit') AND undone IS NOT TRUE ORDER BY id DESC LIMIT 1", [p.id]);
   if (!lg) throw new HttpError(400, 'ไม่มีการเปลี่ยนแปลงให้ย้อนกลับ');
   const before = parseJson(lg.roster_before, {});
@@ -1023,6 +1025,7 @@ async function readBody(req) {
   return b && typeof b === 'object' ? b : {};
 }
 
+const { stripTags, cleanseStored } = require('../lib/sanitize');
 module.exports = async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'POST,OPTIONS');
@@ -1032,12 +1035,13 @@ module.exports = async function handler(req, res) {
   let status = 200; let out; let action = '';
   try {
     if (req.method !== 'POST') throw new HttpError(405, 'ใช้ POST เท่านั้น');
-    const data = await readBody(req);
+    const data = stripTags(await readBody(req)); // v2.19: กัน Stored XSS
     action = s(data.action, 60);
     const fn = Object.prototype.hasOwnProperty.call(actions, action) ? actions[action] : null;
     if (!fn) throw new HttpError(400, `ไม่รู้จักคำสั่ง (action): ${action || '-'}`, 'UNKNOWN_ACTION');
     await db.ensureSchema();
     await ensureReportSchema();
+    await cleanseStored(db);
     const user = await currentUser(req, data);
     if (!user) throw new HttpError(401, 'กรุณาเข้าสู่ระบบใหม่ (เซสชันหมดอายุหรือไม่ถูกต้อง)', 'AUTH_REQUIRED');
     out = await fn(data, user);
@@ -1049,7 +1053,8 @@ module.exports = async function handler(req, res) {
     } else {
       status = err.code === 'NO_DATABASE_URL' ? 503 : 500;
       console.error('[api/report]', action, err);
-      out = { status: 'error', code: err.code || 'SERVER_ERROR', message: err.message || 'เกิดข้อผิดพลาดที่เซิร์ฟเวอร์' };
+      const dbErr = /^[0-9A-Z]{5}$/.test(String(err.code || '')); // v2.19: ไม่เปิดเผยข้อความภายในของฐานข้อมูล
+      out = { status: 'error', code: dbErr ? 'SERVER_ERROR' : (err.code || 'SERVER_ERROR'), message: dbErr ? 'เกิดข้อผิดพลาดที่ฐานข้อมูล กรุณาลองใหม่อีกครั้ง' : (err.message || 'เกิดข้อผิดพลาดที่เซิร์ฟเวอร์') };
     }
   }
   res.statusCode = status;

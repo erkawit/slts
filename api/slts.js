@@ -11,6 +11,8 @@
 const db = require('../lib/db');
 const auth = require('../lib/auth');
 const drive = require('../lib/drive');
+const pc = require('../lib/photo-crypto');
+const { stripTags, cleanseStored } = require('../lib/sanitize');
 const ai = require('../lib/ai');
 const { getVersionInfo } = require('../lib/version');
 
@@ -255,6 +257,28 @@ async function currentUser(req, data) {
   return u;
 }
 
+/** IP ผู้เรียก (Vercel ใส่ x-forwarded-for ให้) */
+function clientIp(ctx) {
+  const h = ctx.headers || {};
+  return String(h['x-real-ip'] || h['x-forwarded-for'] || '').split(',')[0].trim().slice(0, 60);
+}
+/** v2.19: บัตรผ่านดูภาพ — คืนค่าใน JSON (แอป) + ตั้งคุกกี้ HttpOnly (เว็บ) */
+function photoTicketFor(u, ctx) {
+  const t = pc.signTicket(u.username, u.token_version || 1);
+  const secure = /^https:/.test(ctx.origin || '') ? '; Secure' : '';
+  ctx.setCookie = `slts_ph=${encodeURIComponent(t.ticket)}; Path=/api/photo; Max-Age=${pc.TICKET_TTL_SEC}; HttpOnly; SameSite=Lax${secure}`;
+  return { photoTicket: t.ticket, photoTicketExp: t.exp };
+}
+// ผลลัพธ์จาก verifyPassword ใช้เวลาเท่ากันทั้งผู้ใช้ที่มี/ไม่มี (กันเดาชื่อผู้ใช้จากเวลาตอบสนอง)
+const DUMMY_HASH = auth.hashPassword('slts-dummy-' + Math.random());
+// จำกัดคำขอแบบง่ายต่อ IP (ต่อ instance) — กันการยิงคำขอสาธารณะถี่ ๆ
+const hits = new Map();
+function rateLimit(key, max, windowMs) {
+  const now = Date.now(); const h = hits.get(key);
+  if (!h || now - h.t > windowMs) { hits.set(key, { t: now, n: 1 }); if (hits.size > 5000) hits.delete(hits.keys().next().value); return; }
+  if (++h.n > max) throw new HttpError(429, 'มีคำขอถี่เกินไป กรุณารอสักครู่แล้วลองใหม่', 'RATE_LIMITED');
+}
+
 function requireUser(ctx) {
   if (!ctx.user) throw new HttpError(401, 'กรุณาเข้าสู่ระบบใหม่ (เซสชันหมดอายุหรือไม่ถูกต้อง)', 'AUTH_REQUIRED');
   return ctx.user;
@@ -311,7 +335,7 @@ async function upsertError(e) {
 // ------------------------------------------------------------------
 const actions = {};
 
-actions.health = async () => {
+actions.health = async (data, ctx) => {
   let dbOk = false; let dbError = '';
   try { await db.query('SELECT 1'); dbOk = true; } catch (e) { dbError = String((e && e.message) || e).slice(0, 200); }
   // ข้อมูลวินิจฉัย (ไม่มีรหัสผ่าน): ปลายทางฐานข้อมูลที่ deployment นี้ใช้ — ไว้ตรวจว่าตั้ง DATABASE_URL ถูก branch/environment
@@ -321,6 +345,12 @@ actions.health = async () => {
     const u = new URL((found && found.url) || '');
     dbTarget = { env: found.name, user: decodeURIComponent(u.username), endpoint: u.hostname.split('.')[0], pooled: /-pooler/.test(u.hostname), database: u.pathname.replace(/^\//, ''), passwordLength: decodeURIComponent(u.password || '').length, available: db.databaseEnvNames() };
   } catch (_) { dbTarget = { error: db.resolveDatabaseUrl() ? 'invalid-url' : 'not-set', available: db.databaseEnvNames() }; }
+  // v2.19: รายละเอียดฐานข้อมูล/การ deploy แสดงเฉพาะผู้ดูแลระบบ (บุคคลทั่วไปเห็นแค่สถานะ)
+  let viewer = null;
+  try { viewer = ctx && ctx.headers ? await currentUser({ headers: ctx.headers }, data || {}) : null; } catch (_) { viewer = null; }
+  if (!viewer || viewer.role !== 'admin') {
+    return { status: 'success', ok: true, db: dbOk, version: getVersionInfo().version, googleLogin: googleClientIds().length > 0, time: new Date().toISOString() };
+  }
   return {
     status: 'success', ok: true, db: dbOk, dbError, dbTarget,
     deployment: { env: process.env.VERCEL_ENV || '', branch: process.env.VERCEL_GIT_COMMIT_REF || '', commit: String(process.env.VERCEL_GIT_COMMIT_SHA || '').slice(0, 7) },
@@ -345,10 +375,17 @@ async function bootstrapAdminIfEmpty() {
   [auth.hashPassword(pw), thaiDateTimeNow().slice(0, 10)]);
 }
 
-actions.login = async (data) => {
+actions.login = async (data, ctx) => {
   const username = lower(data.username);
   const password = str(data.password);
   if (!username || !password) throw new HttpError(400, 'กรุณากรอกชื่อผู้ใช้และรหัสผ่าน');
+  const ip = clientIp(ctx);
+  rateLimit('login:' + ip, 30, 60_000);
+  if (ip) { // v2.19: จำกัดต่อ IP ด้วย (กันลองรหัสผ่านไล่หลายชื่อผู้ใช้)
+    const { rows: ipf } = await db.query(
+      `SELECT COUNT(*)::int AS n FROM activity_logs WHERE action_type = 'LOGIN_FAILED' AND extra->>'ip' = $1 AND at > NOW() - INTERVAL '15 minutes'`, [ip]);
+    if (ipf[0].n >= 30) throw new HttpError(429, 'ล็อกอินผิดหลายครั้งจากเครือข่ายนี้ กรุณารอ 15 นาทีแล้วลองใหม่', 'RATE_LIMITED');
+  }
 
   const { rows: fails } = await db.query(
     `SELECT COUNT(*)::int AS n FROM activity_logs
@@ -358,12 +395,13 @@ actions.login = async (data) => {
   await bootstrapAdminIfEmpty();
   const { rows } = await db.query('SELECT * FROM app_users WHERE username = $1', [username]);
   const u = rows[0];
-  if (!u || u.disabled || !auth.verifyPassword(password, u.password_hash)) {
-    await logActivity(username, '', 'LOGIN_FAILED', 'ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง');
+  const pwOk = auth.verifyPassword(password, u ? u.password_hash : DUMMY_HASH);
+  if (!u || u.disabled || !pwOk) {
+    await logActivity(username, '', 'LOGIN_FAILED', 'ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง', { ip });
     throw new HttpError(401, 'ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง', 'BAD_CREDENTIALS');
   }
-  await logActivity(u.username, u.role, 'LOGIN', `เข้าสู่ระบบ (${str(data.deviceMode) || '-'})`);
-  return { status: 'success', token: auth.signToken(u), user: publicUser(u), expiresInSec: auth.TOKEN_TTL_SEC };
+  await logActivity(u.username, u.role, 'LOGIN', `เข้าสู่ระบบ (${str(data.deviceMode) || '-'})`, { ip });
+  return { status: 'success', token: auth.signToken(u), user: publicUser(u), expiresInSec: auth.TOKEN_TTL_SEC, ...photoTicketFor(u, ctx) };
 };
 
 // ---------- เข้าสู่ระบบด้วยบัญชี Google ----------
@@ -393,7 +431,7 @@ async function verifyGoogleIdToken(idToken) {
 
 actions.public_config = async () => ({ status: 'success', googleClientId: googleClientIds()[0] || '' });
 
-actions.google_login = async (data) => {
+actions.google_login = async (data, ctx) => {
   const g = await verifyGoogleIdToken(data.idToken || data.credential);
   const { rows } = await db.query('SELECT * FROM app_users WHERE lower(google_email) = $1', [g.email]);
   const u = rows[0];
@@ -403,7 +441,7 @@ actions.google_login = async (data) => {
   }
   if (u.disabled) throw new HttpError(403, 'บัญชีผู้ใช้นี้ถูกระงับ', 'DISABLED');
   await logActivity(u.username, u.role, 'LOGIN', `เข้าสู่ระบบด้วย Google ${g.email} (${str(data.deviceMode) || '-'})`);
-  return { status: 'success', token: auth.signToken(u), user: publicUser(u), expiresInSec: auth.TOKEN_TTL_SEC };
+  return { status: 'success', token: auth.signToken(u), user: publicUser(u), expiresInSec: auth.TOKEN_TTL_SEC, ...photoTicketFor(u, ctx) };
 };
 
 actions.link_google = async (data, ctx) => {
@@ -423,9 +461,70 @@ actions.link_google = async (data, ctx) => {
 
 actions.me = async (data, ctx) => ({ status: 'success', user: publicUser(requireUser(ctx)) });
 
+/** v2.19: ต่ออายุบัตรผ่านดูภาพ (เรียกตอนเปิดแอป / ใกล้หมดอายุ) */
+actions.photo_ticket = async (data, ctx) => {
+  const me = requireUser(ctx);
+  return { status: 'success', ...photoTicketFor(me, ctx) };
+};
+
 actions.logout = async (data, ctx) => {
+  ctx.setCookie = 'slts_ph=; Path=/api/photo; Max-Age=0; HttpOnly; SameSite=Lax';
   if (ctx.user) await logActivity(ctx.user.username, ctx.user.role, 'LOGOUT', 'ออกจากระบบ');
   return { status: 'success' };
+};
+
+// ---------- v2.19: ความปลอดภัยไฟล์ภาพ (ผู้ดูแลระบบ) ----------
+/** สถานะ: จำนวนภาพที่ยังไม่เข้ารหัส / ยังอยู่ใน Drive แบบเดิม */
+actions.photo_security_status = async (data, ctx) => {
+  requireAdmin(ctx);
+  const { rows: [n] } = await db.query(`SELECT
+      COUNT(*) FILTER (WHERE substring(data from 1 for 8) <> $1)::int AS neon_plain,
+      COUNT(*)::int AS neon_total FROM photo_files`, [pc.MAGIC]);
+  const { rows: [d] } = await db.query(`SELECT
+      COUNT(*) FILTER (WHERE drive_file_id ~ '^[A-Za-z0-9_-]{20,}$')::int AS drive_plain,
+      COUNT(*) FILTER (WHERE drive_file_id LIKE 'gd-%')::int AS drive_encrypted
+      FROM summons WHERE deleted_at IS NULL`);
+  return { status: 'success', storage: drive.storageMode(), bridgeVersion: drive.bridgeConfigured() ? await drive.bridgeVersion() : 0,
+    neonPlain: n.neon_plain, neonTotal: n.neon_total, drivePlain: d.drive_plain, driveEncrypted: d.drive_encrypted };
+};
+/** เข้ารหัสภาพเดิมใน Neon ทีละชุด (เรียกซ้ำจน remaining = 0) */
+actions.photo_encrypt_existing = async (data, ctx) => {
+  const me = requireAdmin(ctx);
+  const limit = Math.min(Math.max(num(data.limit) || 40, 1), 100);
+  const { rows } = await db.query('SELECT id, data FROM photo_files WHERE substring(data from 1 for 8) <> $1 ORDER BY id LIMIT $2', [pc.MAGIC, limit]);
+  for (const r of rows) await db.query('UPDATE photo_files SET data = $1 WHERE id = $2', [pc.encrypt(Buffer.from(r.data)), r.id]);
+  const { rows: [left] } = await db.query('SELECT COUNT(*)::int AS n FROM photo_files WHERE substring(data from 1 for 8) <> $1', [pc.MAGIC]);
+  if (rows.length) await logActivity(me.username, me.role, 'PHOTO_ENCRYPT', `เข้ารหัสภาพเดิมใน Neon ${rows.length} ภาพ (เหลือ ${left.n})`);
+  return { status: 'success', done: rows.length, remaining: left.n };
+};
+/** ย้ายภาพ Drive แบบเดิม → ไฟล์เข้ารหัสแบบส่วนตัว (ต้องใช้ Apps Script รุ่น 3) ทีละชุด */
+actions.photo_migrate_drive = async (data, ctx) => {
+  const me = requireAdmin(ctx);
+  if (!drive.bridgeConfigured() || (await drive.bridgeVersion()) < 3) throw new HttpError(409, 'ต้องอัปเดต Apps Script (Code.gs รุ่น 3) และ Deploy ใหม่ก่อน', 'BRIDGE_OUTDATED');
+  const limit = Math.min(Math.max(num(data.limit) || 8, 1), 20);
+  const { rows } = await db.query(`SELECT DISTINCT drive_file_id FROM summons WHERE deleted_at IS NULL AND drive_file_id ~ '^[A-Za-z0-9_-]{20,}$' LIMIT $1`, [limit]);
+  let done = 0; const failed = [];
+  for (const r of rows) {
+    try {
+      const buf = await drive.readDriveImage(r.drive_file_id);
+      if (!buf) throw new Error('อ่านไฟล์ไม่ได้');
+      const up = await drive.uploadImage({ fileName: `migrated-${r.drive_file_id.slice(0, 12)}.jpg`, imageBase64: buf.toString('base64'), origin: ctx.origin });
+      await db.query('UPDATE summons SET drive_file_id = $1, drive_url = $2, updated_at = NOW() WHERE drive_file_id = $3', [up.fileId, up.fileUrl, r.drive_file_id]);
+      await drive.trashFile(r.drive_file_id);
+      done++;
+    } catch (e) { failed.push(`${r.drive_file_id.slice(0, 10)}…: ${str(e.message).slice(0, 80)}`); }
+  }
+  const { rows: [left] } = await db.query(`SELECT COUNT(DISTINCT drive_file_id)::int AS n FROM summons WHERE deleted_at IS NULL AND drive_file_id ~ '^[A-Za-z0-9_-]{20,}$'`);
+  if (done) await logActivity(me.username, me.role, 'PHOTO_MIGRATE', `ย้ายภาพ Drive เป็นไฟล์เข้ารหัส ${done} ภาพ (เหลือ ${left.n})`);
+  return { status: 'success', done, failed, remaining: left.n };
+};
+/** ยกเลิกการแชร์สาธารณะของไฟล์ในโฟลเดอร์ภาพ Drive (ทีละชุด) */
+actions.photo_drive_lockdown = async (data, ctx) => {
+  const me = requireAdmin(ctx);
+  if (!drive.bridgeConfigured() || (await drive.bridgeVersion()) < 3) throw new HttpError(409, 'ต้องอัปเดต Apps Script (Code.gs รุ่น 3) และ Deploy ใหม่ก่อน', 'BRIDGE_OUTDATED');
+  const r = await drive.lockdown();
+  await logActivity(me.username, me.role, 'PHOTO_LOCKDOWN', `ยกเลิกแชร์สาธารณะไฟล์ภาพใน Drive ${r.changed} ไฟล์`);
+  return { status: 'success', changed: r.changed, more: Boolean(r.more) };
 };
 
 // ---------- users ----------
@@ -840,7 +939,7 @@ actions.edit_record = async (data, ctx) => {
   }
   if (data.imageBase64 && data.fileName) {
     const up = await drive.uploadImage({ fileName: str(data.fileName), imageBase64: str(data.imageBase64), origin: ctx.origin });
-    const oldId = target ? target.drive_file_id : str(data.oldFileId);
+    const oldId = target ? target.drive_file_id : ''; // v2.19: ไม่ลบไฟล์ตามรหัสที่ผู้เรียกส่งมาเอง (ไม่พบรายการ = ไม่ลบอะไร)
     fileId = up.fileId; fileUrl = up.fileUrl;
     if (oldId && oldId !== fileId) await trashIfUnused(oldId, target ? target.id : 0);
   }
@@ -1141,7 +1240,7 @@ actions.search_place = async (data, ctx) => {
 actions.geocode = actions.search_place;
 
 actions.log_activity = async (data, ctx) => {
-  const u = ctx.user;
+  const u = requireUser(ctx); // v2.19: ไม่ให้ผู้ไม่ได้ล็อกอินเขียนบันทึกกิจกรรมในชื่อผู้อื่น
   await logActivity(u ? u.username : lower((data.user && data.user.username) || data.username) || 'anonymous', u ? u.role : '',
     data.actionType || data.activity || 'MAP_ACTION', data.details || data.message || '-', data.extra || null);
   return { status: 'success', message: 'Logged successfully', timestamp: bangkokStamp() };
@@ -1157,6 +1256,7 @@ actions.get_activity_logs = async (data, ctx) => {
 
 // ---------- error / bug log ----------
 actions.log_error = async (data, ctx) => {
+  rateLimit('logerr:' + clientIp(ctx), ctx.user ? 120 : 20, 60_000); // v2.19
   const items = Array.isArray(data.errors) ? data.errors.slice(0, 20) : [data];
   for (const e of items) {
     const message = str(e.message).slice(0, 1000);
@@ -1219,7 +1319,7 @@ module.exports = async function handler(req, res) {
   try {
     const query = getQuery(req);
     const body = await readBody(req);
-    const data = { ...query, ...body };
+    const data = stripTags({ ...query, ...body }); // v2.19: กัน Stored XSS — ตัด < > จากข้อความที่ส่งเข้ามา
     // GAS เดิม: ไม่มี action แต่มีรูป → upload_image
     const action = str(data.action || (data.imageBase64 ? 'upload_image' : '') || (data.sheet === 'users' ? 'get_users' : '')).trim();
     ctx.action = action;
@@ -1232,6 +1332,7 @@ module.exports = async function handler(req, res) {
     if (!PUBLIC_ACTIONS.has(action) || action === 'log_error' || action === 'logout') {
       ctx.user = await currentUser(req, data);
     }
+    if (!['health', 'get_version', 'public_config'].includes(action)) await cleanseStored(db); // ล้างข้อมูลเดิมครั้งเดียวต่อ instance
     out = await fn(data, ctx);
   } catch (err) {
     if (err instanceof HttpError) {
@@ -1240,11 +1341,14 @@ module.exports = async function handler(req, res) {
     } else {
       status = err.code === 'NO_DATABASE_URL' ? 503 : (err.code === 'NO_DRIVE_BRIDGE' ? 503 : 500);
       console.error('[api/slts]', ctx.action, err);
-      out = { status: 'error', code: err.code || 'SERVER_ERROR', message: err.message || 'เกิดข้อผิดพลาดที่เซิร์ฟเวอร์' };
+      // v2.19: ข้อผิดพลาดจากฐานข้อมูล (SQLSTATE 5 ตัว) ไม่ส่งรายละเอียดภายในกลับไปที่ผู้ใช้
+      const dbErr = /^[0-9A-Z]{5}$/.test(String(err.code || ''));
+      out = { status: 'error', code: dbErr ? 'SERVER_ERROR' : (err.code || 'SERVER_ERROR'), message: dbErr ? 'เกิดข้อผิดพลาดที่ฐานข้อมูล กรุณาลองใหม่อีกครั้ง' : (err.message || 'เกิดข้อผิดพลาดที่เซิร์ฟเวอร์') };
       if (err.code !== 'NO_DATABASE_URL') await logServerError(err, ctx);
     }
   }
   res.statusCode = status;
+  if (ctx.setCookie) res.setHeader('Set-Cookie', ctx.setCookie);
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   res.end(JSON.stringify(out));
 };
