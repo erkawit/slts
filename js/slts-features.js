@@ -164,7 +164,7 @@
     closeLoginModal();
     updateAuthUI();
     // v2.17.0: เว็บบนคอมพิวเตอร์ (โหมด PC) — หลังล็อกอินเปิดหน้า "รายงานหมาย" เป็นหน้าแรกเสมอ
-    if (deviceMode !== 'mobile' && typeof window.sltsOpenPcHome === 'function') { try { window.sltsOpenPcHome(); } catch (_) {} }
+    if (deviceMode !== 'mobile') { try { if (typeof window.sltsAfterLoginPc === 'function') window.sltsAfterLoginPc(); else if (typeof window.sltsOpenPcHome === 'function') window.sltsOpenPcHome(); } catch (_) {} } // v2.20: หน้าเลือกระบบงาน
     if (typeof initMobileHandoffReceiver === 'function') initMobileHandoffReceiver();
     if (deviceMode === 'mobile') {
       if (elements.cameraModal && elements.cameraModal.classList.contains('hidden')) openCameraModal().catch(() => {});

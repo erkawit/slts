@@ -10,15 +10,26 @@
   const MIN_WIDTH = 850;
   const KEY = 'slts_sidebar_collapsed';
   // v2.17.0: เรียงตามลำดับงาน — เตรียมข้อมูลส่งหมาย (หน้าแรก) → งานส่งหมาย → ผู้ดูแลระบบ → ช่วยเหลือ
+  // v2.20.0: แบ่งเป็น 3 ระบบงาน — เลือกจากหน้า "เลือกระบบงาน" แล้วแถบด้านซ้ายแสดงเฉพาะเมนูของระบบนั้น
+  //          คู่มือ / ดาวน์โหลดแอป / รีเซ็ตจังหวัด ย้ายไปแถบบนมุมขวา
   const GROUPS = [
-    { label: 'เตรียมข้อมูลส่งหมาย', icon: 'fa-folder-open', ids: ['tabBtnRouteBatch', 'tabBtnReport', 'tabBtnZones', 'tabBtnRates'], sub: true },
-    { label: 'งานส่งหมาย', icon: 'fa-paper-plane', ids: ['tabBtnForm', 'tabBtnTable', 'tabBtnMap'] },
-    { label: 'ผู้ดูแลระบบ', icon: 'fa-user-shield', ids: ['tabBtnUsers', 'tabBtnSrSettings'] },
-    { label: 'ช่วยเหลือ', icon: 'fa-circle-question', extras: [
-      { id: 'sbManual', icon: 'fa-solid fa-book-open', text: 'คู่มือการใช้งาน', run: () => window.SltsManual && window.SltsManual.open() },
-      { id: 'pcSidebarApk', icon: 'fa-brands fa-android', text: 'ดาวน์โหลดแอป Android', webOnly: true, run: () => window.SltsApk && window.SltsApk.open() },
-    ] },
+    { key: 'report', label: 'รายงานหมาย', icon: 'fa-file-signature', ids: ['tabBtnRouteBatch', 'tabBtnReport', 'tabBtnZones', 'tabBtnRates'], sub: true },
+    { key: 'delivery', label: 'งานส่งหมาย', icon: 'fa-paper-plane', ids: ['tabBtnForm', 'tabBtnTable', 'tabBtnMap'] },
+    { key: 'admin', label: 'ผู้ดูแลระบบ', icon: 'fa-user-shield', ids: ['tabBtnUsers', 'tabBtnSrSettings'] },
   ];
+  const SYSTEMS = {
+    report: { title: 'ระบบรายงานหมาย', en: 'Summons Report System', icon: 'fa-file-signature', tone: 'indigo',
+      desc: 'นำเข้าบัญชีจ่ายหมาย → รายงานผลการส่งหมาย → ตรวจความถูกต้อง → ออกบันทึกข้อความ/ใบสำคัญ/บัญชีเบิก ทำต่อเนื่องในหน้าเดียว',
+      open: () => (window.sltsOpenPcHome ? window.sltsOpenPcHome() : window.switchTab('route_batch')) },
+    delivery: { title: 'ระบบงานส่งหมาย', en: 'Summons Delivery & Location', icon: 'fa-paper-plane', tone: 'emerald',
+      desc: 'บันทึกการส่งหมายพร้อมพิกัด GPS และภาพถ่าย · ตารางประวัติการส่งหมาย · แผนที่และหมุดสถานที่ส่งหมาย',
+      open: () => window.switchTab('form') },
+    admin: { title: 'ผู้ดูแลระบบ', en: 'System Administration', icon: 'fa-user-shield', tone: 'amber',
+      desc: 'จัดการผู้ใช้งานและสิทธิ์ · ผู้ลงนามและการตั้งค่ารายงาน (เฉพาะผู้ดูแลระบบ)',
+      open: () => window.switchTab('users') },
+  };
+  const SYS_KEY = 'slts_pc_sys_';
+  let curSys = '';
   const isNative = () => Boolean(window.Capacitor && typeof window.Capacitor.isNativePlatform === 'function' && window.Capacitor.isNativePlatform());
   // v2.11.0: โซนจ่ายหมาย (ทุกคน) / ผู้ลงนามและตั้งค่า + อัตราค่านำหมาย (ผู้ดูแลระบบ) แยกเป็นเมนูหลัก
   const REPORT_SUBS = [
@@ -36,7 +47,7 @@
     aside.id = 'pcSidebar';
     aside.setAttribute('aria-label', 'เมนูหลัก');
     aside.innerHTML = `
-      <div class="sb-brand" role="button" tabindex="0" title="หน้าแรก (รายงานหมาย)">
+      <div class="sb-brand" role="button" tabindex="0" title="เลือกระบบงาน">
         <img src="img/logo.png" alt="">
         <div class="sb-brand-text"><b>ระบบจัดเก็บพิกัดและรายงานผลการส่งหมาย</b><em>Summons Location Tracking System</em></div>
       </div>
@@ -48,7 +59,7 @@
     const scroll = aside.querySelector('#pcSidebarScroll');
     GROUPS.forEach((g) => {
       const sec = document.createElement('div');
-      sec.className = 'sb-group';
+      sec.className = 'sb-group'; sec.dataset.sys = g.key;
       sec.innerHTML = `<div class="sb-label" title="${g.label}"><i class="fa-solid ${g.icon}"></i><span>${g.label}</span></div><div class="sb-card"></div>`;
       const card = sec.querySelector('.sb-card');
       (g.ids || []).forEach((id) => {
@@ -74,11 +85,7 @@
     });
     document.body.appendChild(aside);
 
-    aside.querySelector('.sb-brand').addEventListener('click', () => {
-      if (!window.switchTab) return;
-      const rb = document.getElementById('tabBtnRouteBatch');
-      if (rb && !rb.classList.contains('hidden') && window.sltsOpenPcHome) window.sltsOpenPcHome(); else window.switchTab('form');
-    });
+    aside.querySelector('.sb-brand').addEventListener('click', () => showChooser());
     aside.querySelector('#pcSidebarCollapse').addEventListener('click', () => {
       const v = !html.classList.contains('pc-sidebar-collapsed');
       try { localStorage.setItem(KEY, v ? '1' : '0'); } catch (_) {}
@@ -106,7 +113,7 @@
       const lbl = (act.querySelector('.tab-label-text') || act).textContent.trim();
       const subB = act.id === 'tabBtnReport' ? aside.querySelector('[data-sb-sub].active span') : null;
       const sec = act.closest('.sb-group') && act.closest('.sb-group').querySelector('.sb-label');
-      const html2 = `<span class="pt-sec">ระบบจัดเก็บพิกัดและรายงานผลการส่งหมาย${sec ? ' · ' + sec.textContent : ''}</span><b>${lbl}${subB ? ' <i class="fa-solid fa-angle-right"></i> ' + subB.textContent : ''}</b>`;
+      const html2 = `<span class="pt-sec">${curSys && SYSTEMS[curSys] ? SYSTEMS[curSys].title : 'ระบบจัดเก็บพิกัดและรายงานผลการส่งหมาย' + (sec ? ' · ' + sec.textContent : '')}</span><b>${lbl}${subB ? ' <i class="fa-solid fa-angle-right"></i> ' + subB.textContent : ''}</b>`;
       if (tEl.innerHTML !== html2) tEl.innerHTML = html2;
     }
   }
@@ -116,10 +123,16 @@
     if (!aside || syncing) return;
     syncing = true;
     try {
+      const act0 = aside.querySelector('.tab-nav-btn.active');
+      const g0 = act0 && act0.closest('.sb-group');
+      // ก่อนเปิดหน้าแรก/หน้าล่าสุด ปุ่ม 'บันทึกส่งหมาย' active เป็นค่าเริ่มต้นของ HTML — อย่าถือเป็นระบบงานที่เลือก
+      if (window.__sltsPageRestored && !html.classList.contains('pc-sys-choosing') && g0 && g0.dataset.sys && g0.dataset.sys !== curSys) setSys(g0.dataset.sys);
       aside.querySelectorAll('.sb-group').forEach((sec) => {
         const any = Array.from(sec.querySelectorAll('.tab-nav-btn, .sb-extra')).some((b) => !b.classList.contains('hidden'));
         sec.classList.toggle('sb-empty', !any);
+        sec.classList.toggle('sb-off', Boolean(curSys) && sec.dataset.sys !== curSys);
       });
+      syncTop();
       const rep = document.getElementById('tabBtnReport');
       const sub = document.getElementById('pcSidebarReportSub');
       if (rep && sub) {
@@ -169,7 +182,10 @@
     const btn = saved && document.getElementById(saved.btn);
     const ok = saved && PAGES[saved.btn] && btn && !btn.classList.contains('hidden') && Date.now() - (saved.at || 0) < PAGE_MAX_AGE;
     try {
+      let sys0 = ''; try { sys0 = localStorage.getItem(SYS_KEY + curUser()) || ''; } catch (_) {}
       if (ok) PAGES[saved.btn](saved.sub);
+      else if (html.classList.contains('pc-sidebar') && !(SYSTEMS[sys0] && sysAllowed(sys0))) { window.__sltsPageRestored = true; showChooser(); }
+      else if (SYSTEMS[sys0] && sysAllowed(sys0)) { setSys(sys0); SYSTEMS[sys0].open(); }
       else if (window.sltsOpenPcHome) window.sltsOpenPcHome();
     } catch (_) { if (window.sltsOpenPcHome) window.sltsOpenPcHome(); }
     window.__sltsPageRestored = true;
@@ -190,6 +206,9 @@
     html.classList.toggle('pc-sidebar-collapsed', on && collapsed);
     const cb = document.getElementById('pcSidebarCollapse');
     if (cb) cb.querySelector('span').textContent = collapsed ? 'ขยายเมนู' : 'ย่อเมนู';
+    if (on) buildTop();
+    placeProvince(on);
+    if (!on) hideChooser();
     if (on) {
       // ซ่อนแถบแท็บด้านบนและเมนูแบบย่อของเดิม
       const top = document.getElementById('desktopNavCompact');
@@ -204,7 +223,107 @@
     sync();
   }
 
-  // หลังสลับแท็บ อัปเดตสถานะเมนูย่อย
+  // ===== v2.20.0: ระบบงาน (3 การ์ด) + แถบบนมุมขวา =====
+  const visibleIds = (key) => (GROUPS.find((g) => g.key === key) || { ids: [] }).ids.filter((id) => { const b = document.getElementById(id); return b && !b.classList.contains('hidden'); });
+  const sysAllowed = (key) => visibleIds(key).length > 0;
+  function setSys(key) {
+    if (!SYSTEMS[key]) return;
+    curSys = key;
+    ['report', 'delivery', 'admin'].forEach((k) => html.classList.toggle('pc-sys-' + k, k === key));
+    const u = curUser(); if (u) { try { localStorage.setItem(SYS_KEY + u, key); } catch (_) {} }
+  }
+  function chooseSys(key) {
+    if (!sysAllowed(key)) return;
+    setSys(key); hideChooser();
+    try { SYSTEMS[key].open(); } catch (_) {}
+    setTimeout(sync, 60);
+  }
+  let chooser = null;
+  function buildChooser() {
+    if (chooser) return chooser;
+    chooser = document.createElement('div');
+    chooser.id = 'pcSysChooser';
+    chooser.setAttribute('role', 'dialog'); chooser.setAttribute('aria-label', 'เลือกระบบงาน');
+    chooser.innerHTML = `
+      <div class="sc-wrap">
+        <div class="sc-head">
+          <img src="img/logo.png" alt="">
+          <div><h1>ระบบจัดเก็บพิกัดและรายงานผลการส่งหมาย</h1><p>Summons Location Tracking System (SLTS) · ศาลจังหวัดอุดรธานี</p></div>
+        </div>
+        <div class="sc-title"><b>เลือกระบบงาน</b><span>เลือกงานที่ต้องการทำ — เปลี่ยนระบบได้ตลอดจากปุ่ม "ระบบงาน" มุมขวาบน</span></div>
+        <div class="sc-cards">${Object.keys(SYSTEMS).map((k) => { const s = SYSTEMS[k]; return `
+          <button type="button" class="sc-card tone-${s.tone}" data-sys="${k}">
+            <span class="sc-ic"><i class="fa-solid ${s.icon}"></i></span>
+            <span class="sc-t">${s.title}</span>
+            <span class="sc-en">${s.en}</span>
+            <span class="sc-d">${s.desc}</span>
+            <span class="sc-go">เข้าสู่ระบบงาน <i class="fa-solid fa-arrow-right"></i></span>
+          </button>`; }).join('')}</div>
+        <div class="sc-foot"><button type="button" class="sc-close" data-sc-close="1"><i class="fa-solid fa-xmark"></i> กลับไปหน้าที่ทำอยู่</button></div>
+      </div>`;
+    chooser.addEventListener('click', (e) => {
+      const c = e.target.closest('[data-sys]'); if (c) { chooseSys(c.dataset.sys); return; }
+      if (e.target.closest('[data-sc-close]')) hideChooser();
+    });
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && html.classList.contains('pc-sys-choosing') && curSys) hideChooser(); });
+    document.body.appendChild(chooser);
+    return chooser;
+  }
+  function showChooser() {
+    if (!html.classList.contains('pc-sidebar')) return false;
+    buildChooser();
+    chooser.querySelectorAll('[data-sys]').forEach((c) => { c.hidden = !sysAllowed(c.dataset.sys); c.classList.toggle('current', c.dataset.sys === curSys); });
+    chooser.querySelector('.sc-foot').hidden = !curSys;
+    html.classList.add('pc-sys-choosing');
+    if (window.sltsEndPcBoot) window.sltsEndPcBoot();
+    return true;
+  }
+  function hideChooser() { html.classList.remove('pc-sys-choosing'); }
+
+  let top = null;
+  function buildTop() {
+    if (top) return top;
+    const auth = document.getElementById('authWidget');
+    if (!auth || !auth.parentNode) return null;
+    top = document.createElement('div');
+    top.id = 'pcTopActions';
+    top.innerHTML = `
+      <button type="button" class="pta-btn pta-sys" id="ptaSys" title="เปลี่ยนระบบงาน"><i class="fa-solid fa-table-cells-large"></i><span>ระบบงาน</span><b id="ptaSysName"></b></button>
+      <span id="ptaProvSlot"></span>
+      <button type="button" class="pta-btn icon" id="sbManual" title="คู่มือการใช้งาน"><i class="fa-solid fa-book-open"></i><span>คู่มือ</span></button>
+      ${isNative() ? '' : '<button type="button" class="pta-btn icon" id="pcSidebarApk" title="ดาวน์โหลดแอป Android"><i class="fa-brands fa-android"></i><span>แอป Android</span></button>'}`;
+    auth.parentNode.insertBefore(top, auth);
+    top.querySelector('#ptaSys').addEventListener('click', () => showChooser());
+    top.querySelector('#sbManual').addEventListener('click', () => window.SltsManual && window.SltsManual.open());
+    const apk = top.querySelector('#pcSidebarApk'); if (apk) apk.addEventListener('click', () => window.SltsApk && window.SltsApk.open());
+    return top;
+  }
+  function syncTop() {
+    if (!top) return;
+    const n = top.querySelector('#ptaSysName'); if (n) n.textContent = curSys ? SYSTEMS[curSys].title.replace(/^ระบบ/, '') : '';
+  }
+  // ปุ่มรีเซ็ตจังหวัด (งานส่งหมาย): โหมด PC อยู่แถบบนมุมขวา · โหมดอื่นคืนที่เดิม (มุมขวาล่าง)
+  function placeProvince(on) {
+    const pc = document.getElementById('floatingProvinceContainer');
+    if (!pc) return;
+    const slot = top && top.querySelector('#ptaProvSlot');
+    if (on && slot) { if (pc.parentNode !== slot) slot.appendChild(pc); pc.classList.add('pta-prov'); }
+    else if (pc.classList.contains('pta-prov')) { pc.classList.remove('pta-prov'); document.body.appendChild(pc); }
+  }
+  /** เรียกหลังเข้าสู่ระบบบน PC: แสดงหน้าเลือกระบบงาน (ถ้าไม่ใช่โหมด PC → หน้าแรกเดิม) */
+  window.sltsAfterLoginPc = function (tries = 0) {
+    if (!html.classList.contains('pc-sidebar')) { if (window.sltsOpenPcHome) window.sltsOpenPcHome(); return; }
+    if ((!window.switchTab || !window.switchTab.__srHooked) && tries < 50) { setTimeout(() => window.sltsAfterLoginPc(tries + 1), 100); return; }
+    curSys = ''; ['report', 'delivery', 'admin'].forEach((k) => html.classList.remove('pc-sys-' + k));
+    window.__sltsPageRestored = true;
+    // ผู้ใช้ที่มีระบบเดียว → เข้าระบบนั้นเลย
+    const allowed = Object.keys(SYSTEMS).filter(sysAllowed);
+    if (allowed.length === 1) { chooseSys(allowed[0]); if (window.sltsEndPcBoot) window.sltsEndPcBoot(); return; }
+    showChooser();
+  };
+  window.SltsPcSys = { show: showChooser, hide: hideChooser, choose: chooseSys, current: () => curSys };
+
+
   function hookSwitch() {
     const orig = window.switchTab;
     if (typeof orig !== 'function' || orig.__sbHooked) return;

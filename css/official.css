@@ -501,3 +501,62 @@ html.pc-sidebar-collapsed #pcSidebar .sb-apk span { display: none; }
 .apk-c-detail ul { list-style: disc; }
 .apk-search { min-width: 340px; }
 .apk-search input { font-size: 13px; }
+
+/* ===== v2.20.0: เลือกระบบงาน (3 การ์ด) + แถบบนมุมขวา (โหมด PC เท่านั้น) ===== */
+#pcSidebar .sb-group.sb-off { display: none; }
+#pcTopActions { display: none; }
+html.pc-sidebar #pcTopActions { display: flex; align-items: center; gap: 6px; margin-right: 8px; }
+.pta-btn { display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 11px; border-radius: 10px; border: 1px solid var(--c-line); background: #fff; color: var(--c-ink); font-size: 12.5px; font-weight: 600; cursor: pointer; white-space: nowrap; transition: background .15s, border-color .15s; }
+.pta-btn:hover { background: #f1f5f9; border-color: #cbd5e1; }
+.pta-btn i { color: var(--c-primary); }
+.pta-sys { background: var(--c-primary); border-color: var(--c-primary); color: #fff; }
+.pta-sys i { color: #f5d38a; }
+.pta-sys:hover { background: #17304f; border-color: #17304f; }
+.pta-sys b { font-weight: 700; padding-left: 6px; margin-left: 2px; border-left: 1px solid rgba(255,255,255,.35); }
+.pta-sys b:empty { display: none; }
+@media (max-width: 1280px) { .pta-btn.icon span { display: none; } }
+#floatingProvinceContainer.pta-prov { position: static !important; display: none; }
+html.pc-sys-delivery #floatingProvinceContainer.pta-prov { display: inline-flex; }
+#floatingProvinceContainer.pta-prov #btnFloatingResetProvince { height: 34px; border-radius: 10px; box-shadow: none; padding: 0 11px; }
+html.pc-sys-choosing #floatingProvinceContainer, html.pc-sys-choosing #pcSidebar { visibility: hidden; }
+
+#pcSysChooser { display: none; }
+html.pc-sys-choosing #pcSysChooser { display: flex; position: fixed; inset: 0; z-index: 60; overflow: auto; align-items: flex-start; justify-content: center;
+  background: radial-gradient(1200px 600px at 50% -10%, #2b4f7e 0%, #1e3a5f 45%, #12263f 100%); padding: 48px 24px; }
+#pcSysChooser .sc-wrap { width: min(1180px, 100%); }
+#pcSysChooser .sc-head { display: flex; align-items: center; gap: 16px; color: #fff; }
+#pcSysChooser .sc-head img { width: 64px; height: 64px; object-fit: contain; filter: drop-shadow(0 2px 6px rgba(0,0,0,.35)); }
+#pcSysChooser .sc-head h1 { font-size: 22px; font-weight: 700; line-height: 1.3; }
+#pcSysChooser .sc-head p { font-size: 13px; color: #d9b96a; letter-spacing: .02em; }
+#pcSysChooser .sc-title { margin: 34px 0 18px; color: #fff; }
+#pcSysChooser .sc-title b { display: block; font-size: 26px; }
+#pcSysChooser .sc-title span { font-size: 13.5px; color: #cbd5e1; }
+#pcSysChooser .sc-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 22px; }
+#pcSysChooser .sc-card { all: unset; box-sizing: border-box; cursor: pointer; display: flex; flex-direction: column; gap: 6px; padding: 28px 26px 24px; background: #fff; border-radius: 18px;
+  border-top: 5px solid var(--tone); box-shadow: 0 12px 30px rgba(0,0,0,.25); transition: transform .15s, box-shadow .15s; min-height: 270px; }
+#pcSysChooser .sc-card[hidden] { display: none; }
+#pcSysChooser .sc-card:hover, #pcSysChooser .sc-card:focus-visible { transform: translateY(-4px); box-shadow: 0 18px 40px rgba(0,0,0,.32); }
+#pcSysChooser .sc-card:focus-visible { outline: 3px solid #f5d38a; outline-offset: 3px; }
+#pcSysChooser .sc-card.current { box-shadow: 0 0 0 3px #f5d38a, 0 12px 30px rgba(0,0,0,.25); }
+#pcSysChooser .tone-indigo { --tone: #3b5bdb; --tone-bg: #eef2ff; }
+#pcSysChooser .tone-emerald { --tone: #0f9d6b; --tone-bg: #e8f7f0; }
+#pcSysChooser .tone-amber { --tone: #b8862b; --tone-bg: #fbf3e2; }
+#pcSysChooser .sc-ic { width: 56px; height: 56px; border-radius: 14px; display: grid; place-items: center; background: var(--tone-bg); color: var(--tone); font-size: 24px; margin-bottom: 8px; }
+#pcSysChooser .sc-t { font-size: 20px; font-weight: 700; color: var(--c-ink); }
+#pcSysChooser .sc-en { font-size: 12.5px; font-weight: 600; color: var(--c-accent); letter-spacing: .03em; text-transform: uppercase; }
+#pcSysChooser .sc-d { font-size: 13.5px; color: var(--c-muted); line-height: 1.65; flex: 1; margin-top: 4px; }
+#pcSysChooser .sc-go { align-self: flex-start; margin-top: 14px; padding: 9px 16px; border-radius: 10px; background: var(--tone); color: #fff; font-weight: 700; font-size: 13.5px; display: inline-flex; gap: 8px; align-items: center; }
+#pcSysChooser .sc-foot { margin-top: 26px; text-align: center; }
+#pcSysChooser .sc-foot[hidden] { display: none; }
+#pcSysChooser .sc-close { all: unset; cursor: pointer; color: #e2e8f0; font-size: 13.5px; padding: 8px 14px; border-radius: 10px; border: 1px solid rgba(255,255,255,.3); }
+#pcSysChooser .sc-close:hover { background: rgba(255,255,255,.1); }
+.pta-btn.active { background:#eef2ff; border-color:#a5b4fc; }
+/* v2.20.0: ขั้นตอนรายงานหมาย 4 ขั้น + ตรวจความถูกต้อง */
+.sr-stepper4 { position: sticky; top: 72px; z-index: 5; box-shadow: 0 4px 12px rgba(15,23,42,.06); }
+.sr-stepper4 .sr-stepper-item.todo.current span { background: #2563eb; color: #fff; }
+.sr-next { display: flex; justify-content: flex-end; margin-top: 12px; padding-top: 10px; border-top: 1px dashed var(--c-line); }
+.sr-chk-sum { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border-radius: 10px; border: 1px solid; }
+.sr-chk-sum > i { font-size: 22px; }
+.sr-chk-sum.ok { background: #f0fdf4; border-color: #bbf7d0; } .sr-chk-sum.ok > i { color: #16a34a; }
+.sr-chk-sum.bad { background: #fef2f2; border-color: #fecaca; } .sr-chk-sum.bad > i { color: #dc2626; }
+.sr-table.sr-chk tr.err td { background: #fffafa; }

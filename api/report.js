@@ -226,10 +226,13 @@ function cleanRoster(r, zones) {
     const a = r.assign[k] || {};
     assign[k] = { sender: s(a.sender, 120), sender_username: s(a.sender_username, 80), backup: s(a.backup, 120), backup_username: s(a.backup_username, 80) };
   });
-  return { period_start: isoDate(r.period_start), period_end: isoDate(r.period_end), assign };
+  // v2.20: ความยาวรอบ 7 (รายงานทุกสัปดาห์) หรือ 14 วัน (ทุก 2 สัปดาห์ — ค่าเดิม)
+  return { period_start: isoDate(r.period_start), period_end: isoDate(r.period_end), assign, cycle_days: Number(r.cycle_days) === 7 ? 7 : 14 };
 }
 const mondayIso = () => { const d = new Date(Date.now() + 7 * 3600e3); const wd = (d.getUTCDay() + 6) % 7; d.setUTCDate(d.getUTCDate() - wd); return d.toISOString().slice(0, 10); };
-const canEditPreset = (p, u) => isAdmin(u) || p.owner === u.username;
+// v2.20: โซนจ่ายหมายควบคุมโดยแอดมินของศาล (local_advisor) และผู้ดูแลระบบเท่านั้น
+const isZoneManager = (u) => Boolean(u) && (u.role === 'admin' || u.role === 'local_advisor');
+const canEditPreset = (p, u) => isZoneManager(u);
 async function zoneLog(presetId, action, before, after, u) {
   await db.query('INSERT INTO sr_zone_log (preset_id, action, roster_before, roster_after, created_by) VALUES ($1,$2,$3::jsonb,$4::jsonb,$5)',
     [presetId, action, JSON.stringify(before || {}), JSON.stringify(after || {}), u.username]).catch(() => {});
@@ -240,6 +243,7 @@ async function setActivePreset(id) {
 
 /** บันทึก Pre-set (สร้างใหม่ถ้าไม่มี id) — ผู้ใช้ทุกคนสร้าง/นำเข้าได้; แก้ไขได้เฉพาะผู้สร้างหรือผู้ดูแลระบบ */
 actions.sr_zone_preset_save = async (d, u) => {
+  if (!isZoneManager(u)) throw new HttpError(403, 'สร้าง/แก้ไขโซนจ่ายหมายได้เฉพาะแอดมินของศาลหรือผู้ดูแลระบบ', 'FORBIDDEN'); // v2.20
   const name = s(d.name, 200);
   if (!name) throw new HttpError(400, 'กรุณาตั้งชื่อ Pre-set');
   const zones = cleanZones(d.zones);
@@ -294,7 +298,7 @@ actions.sr_zone_roster_save = async (d, u) => {
   if (!p) throw new HttpError(404, 'ไม่พบ Pre-set');
   const cur = presetRow(p);
   const action = ['edit', 'shift'].includes(d.mode) ? d.mode : 'edit';
-  if (action === 'edit' && !canEditPreset(p, u)) throw new HttpError(403, 'แก้ไขผู้ส่งได้เฉพาะผู้สร้าง Pre-set หรือผู้ดูแลระบบ');
+  if (!isZoneManager(u)) throw new HttpError(403, 'กำหนด/เลื่อนโซนจ่ายหมายได้เฉพาะแอดมินของศาลหรือผู้ดูแลระบบ', 'FORBIDDEN');
   if (d.expect_period_start !== undefined && String(cur.roster.period_start || '') !== String(d.expect_period_start || '')) {
     throw new HttpError(409, 'ตารางผู้ส่งถูกเปลี่ยนไปแล้ว (อาจมีผู้อื่นเลื่อนรอบไปก่อน) — โหลดข้อมูลใหม่แล้วตรวจสอบอีกครั้ง');
   }
@@ -356,6 +360,7 @@ actions.sr_zone_log = async (d) => {
 };
 /** โซนส่วนตัว (กรณีไม่ได้อยู่ในตารางผู้ส่ง) — anchor = วันจันทร์ที่เริ่มโซนนี้ */
 actions.sr_zone_set = async (d, u) => {
+  if (!isZoneManager(u)) throw new HttpError(403, 'โซนจ่ายหมายกำหนดโดยแอดมินของศาล (ตารางโซนและผู้ส่ง)', 'FORBIDDEN'); // v2.20
   const presetId = Number(d.preset_id);
   const { rows: [p] } = await db.query('SELECT id, zones FROM sr_zone_presets WHERE id = $1', [presetId]);
   if (!p) throw new HttpError(404, 'ไม่พบ Pre-set');

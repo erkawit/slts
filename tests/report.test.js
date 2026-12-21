@@ -200,11 +200,22 @@ test('ตารางโซนจาก Excel: เขตพื้นที่ / 
   const nx = L.shiftRoster(ids, roster, 1);
   assert.equal(nx.period_start, '2026-11-30'); assert.equal(nx.period_end, '2026-12-11');
   assert.equal(nx.assign.z1.sender, 'อมรรัตน์'); assert.equal(nx.assign.z2.sender, 'ประกายดาว'); assert.equal(nx.assign.z5.backup, '');
-  // รอบ: สัปดาห์ที่ 3 = ถึงรอบเลื่อน แต่ยังอยู่ช่วงรายงานผลถึงวันพุธ
+  // รอบ: สัปดาห์ที่ 3 = ถึงรอบเลื่อน และเป็นสัปดาห์รายงานผลของรอบเดิม (ถึงวันศุกร์) — v2.20.0
   assert.equal(L.rosterStatus(roster, new Date(2026, 10, 27)).due, false);
   const w3 = L.rosterStatus(roster, new Date(2026, 11, 1)); // อังคาร สัปดาห์ที่ 3
-  assert.equal(w3.due, true); assert.equal(w3.afterReport, false); assert.equal(L.dIso(w3.reportUntil), '2026-12-02');
-  assert.equal(L.rosterStatus(roster, new Date(2026, 11, 3)).afterReport, true);
+  assert.equal(w3.due, true); assert.equal(w3.afterReport, false); assert.equal(L.dIso(w3.reportUntil), '2026-12-04');
+  assert.equal(L.rosterStatus(roster, new Date(2026, 11, 4)).afterReport, false);
+  assert.equal(L.rosterStatus(roster, new Date(2026, 11, 5)).afterReport, true);
+  assert.equal(nx.cycle_days, 14);
+  // v2.20.0: รอบรายงานทุกสัปดาห์ — เลื่อนโซนทุก 7 วัน สัปดาห์ถัดไป = สัปดาห์รายงาน + สัปดาห์แรกของโซนใหม่
+  const r7 = { ...roster, period_end: '2026-11-20', cycle_days: 7 };
+  const n7 = L.shiftRoster(ids, r7, 1);
+  assert.equal(n7.period_start, '2026-11-23'); assert.equal(n7.period_end, '2026-11-27'); assert.equal(n7.cycle_days, 7);
+  assert.equal(L.rosterStatus(r7, new Date(2026, 10, 20)).due, false);
+  const s7 = L.rosterStatus(r7, new Date(2026, 10, 24));
+  assert.equal(s7.due, true); assert.equal(s7.cycle, 7); assert.equal(L.dIso(s7.reportUntil), '2026-11-27');
+  assert.equal(L.userZoneAt(g, r7, 'a1', '2026-11-24').key, 'z1');
+  assert.equal(L.cycleDays({}), 14); assert.equal(L.cycleDays({ cycle_days: 7 }), 7); assert.equal(L.cycleDays({ cycle_days: 10 }), 14);
   assert.equal(L.rosterStatus(roster, new Date(2026, 11, 15)).steps, 2);
   // โซนของผู้ใช้ตามรอบ (บัญชีจ่ายหมายรอบถัดไป → โซนถัดไป)
   assert.equal(L.userZoneAt(g, roster, 'a1', '2026-11-20').key, 'z5');
@@ -283,4 +294,7 @@ test('วันที่บัญชีขอเบิกจ่ายค่า�
   assert.strictEqual(L.receiptFriday('2026-11-16'), '2026-12-04');
   assert.strictEqual(L.receiptFriday('2026-12-02'), '2026-12-18'); // เริ่มกลางสัปดาห์ → นับจากวันจันทร์ของสัปดาห์นั้น
   assert.strictEqual(L.receiptFriday(''), '');
+  // v2.20.0: มีวันสิ้นรอบ → วันศุกร์ของสัปดาห์ถัดจากสัปดาห์สิ้นรอบ (ใช้ได้ทั้งรอบ 1 และ 2 สัปดาห์)
+  assert.strictEqual(L.receiptFriday('2026-11-30', '2026-12-11'), '2026-12-18');
+  assert.strictEqual(L.receiptFriday('2026-11-30', '2026-12-04'), '2026-12-11');
 });

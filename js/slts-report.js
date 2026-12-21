@@ -31,6 +31,10 @@
   const myName = () => (R.boot && R.boot.me && R.boot.me.name) || (currentUser() && (currentUser().name || currentUser().username)) || '';
   const myUser = () => String((R.boot && R.boot.me && R.boot.me.username) || (currentUser() && currentUser().username) || '').toLowerCase();
   const isAdmin = () => (R.boot && R.boot.me && R.boot.me.role === 'admin') || (currentUser() && currentUser().role === 'admin');
+  // v2.20: โซนจ่ายหมายควบคุมโดยแอดมินของศาล (local_advisor) และผู้ดูแลระบบเท่านั้น
+  const myRole = () => (R.boot && R.boot.me && R.boot.me.role) || (currentUser() && currentUser().role) || '';
+  const isZoneMgr = () => ['admin', 'local_advisor'].includes(myRole());
+  const cycleLabel = (r) => (L.cycleDays(r) === 7 ? 'ทุกสัปดาห์' : 'ทุก 2 สัปดาห์');
   const isPc = () => (typeof window.isMobileView === 'function' ? !window.isMobileView() : window.innerWidth > 768);
   const settings = () => (R.boot && R.boot.settings) || {};
   const arabicDocs = () => settings().doc_digits === 'arabic';
@@ -768,7 +772,7 @@
     const head = `<div class="sr-toolbar"><h3 style="margin:0"><i class="fa-solid fa-clock-rotate-left"></i> ประวัติรายงานหมาย</h3><span class="grow"></span>
       ${isAdmin() ? `<label class="sr-muted"><input type="checkbox" id="hsAll" ${FL.all ? 'checked' : ''}> รายการของผู้ใช้ทุกคน</label>` : ''}
       <button class="sr-btn sm" data-hs="table" title="ตารางรายการจ่ายหมายทั้งหมด — เพิ่มหมายเอง / ลบ / ส่งออก Excel"><i class="fa-solid fa-table-list"></i> ตารางรายการทั้งหมด</button></div>
-      <div class="sr-muted" style="margin-top:4px">รอบการรายงานหมาย = ช่วงวันที่ในบัญชีจ่ายหมาย (Excel) ที่นำเข้า · รอบละ 2 สัปดาห์ และจัดทำรายงานได้ถึงสัปดาห์ที่ 3</div>`;
+      <div class="sr-muted" style="margin-top:4px">รอบการรายงานหมาย = ช่วงวันที่ในบัญชีจ่ายหมาย (Excel) ที่นำเข้า · ${(() => { const rr = rosterOf(activePreset()); return L.cycleDays(rr) === 7 ? 'รอบละ 1 สัปดาห์ รายงานผลในสัปดาห์ถัดไป' : 'รอบละ 2 สัปดาห์ รายงานผลในสัปดาห์ที่ 3'; })()}</div>`;
     if (!sel) {
       const rows = periods.map((p) => {
         const st = statOf(p); const pct = st.n ? Math.round((st.rep / st.n) * 100) : 0;
@@ -2224,11 +2228,137 @@
     }
     return out;
   }
+  // ------------------------------------------------------------------
+  // v2.20.0: ขั้นที่ 3 "ตรวจความถูกต้อง" — ตรวจรายงานหมาย / ใบเสร็จ / บันทึกข้อความ ก่อนออกเอกสาร
+  // ข้อผิดพลาด (err) ต้องแก้ก่อนออกเอกสาร · คำเตือน (warn) ให้ตรวจทาน
+  // ------------------------------------------------------------------
+  // ช่องที่แบบรายงาน (Word) ต้องมี — ตรงกับการตรวจตอนบันทึกรายงาน (validate) และค่าสำรองที่ตัวสร้าง Word ใช้
+  const REQ_FIELDS = [['issue_date', 'วันที่จ่ายหมาย'], ['serve_date', 'วันที่ส่งหมาย'], ['result_code', 'ผลการส่งหมาย', 'result_text'], ['recipient', 'ส่งหมายถึง'],
+    ['reporter_name', 'ผู้บันทึกผลหมาย'], ['reporter_position', 'ตำแหน่งผู้บันทึก'], ['server_name', 'ผู้นำส่งหมาย', 'reporter_name'], ['inspector_name', 'ผู้ตรวจ'], ['payer_name', 'ผู้จ่ายเงิน']];
+  function validateItems(D) {
+    const out = [];
+    const add = (lv, it, msg, fix) => out.push({ lv, id: it ? it.id : 0, cno: it ? caseNoOf(it) : '', seq: it ? it.seq : '', msg, fix: fix || '' });
+    const today = L.todayIso();
+    const seen = new Map(); const notRep = [];
+    D.issued.forEach((it) => {
+      const k = `${caseNoOf(it)}|${String(it.recipient || '').replace(/\s+/g, '')}|${String(it.summon_type || '').replace(/\s+/g, '')}`;
+      if (seen.has(k)) add('warn', it, `ซ้ำกับรายการที่ ${seen.get(k).seq || '-'} (เลขคดี ผู้รับ และชนิดหมายเดียวกัน) — ตรวจว่านำเข้าซ้ำหรือไม่`, 'iedit'); else seen.set(k, it);
+      const rep = it.report_status && it.report_status !== 'none';
+      if (!rep) { notRep.push(it); return; }
+      const r = it.report || {};
+      const has = (f) => String(r[f] == null ? '' : r[f]).trim() !== '';
+      const miss = REQ_FIELDS.filter(([f, , alt]) => !has(f) && !(alt && has(alt))).map(([, t]) => t);
+      if (it.kind === 'T') { if (!String(r.t_no || it.t_no || '').trim()) miss.push('เลขหมาย ต.'); if (!String(r.origin_court || r.payer_court || '').trim()) miss.push('ศาลต้นทาง'); }
+      else if (!String(r.black_no || it.black_no || '').trim()) miss.push('คดีหมายเลขดำ');
+      if (miss.length) add('err', it, `แบบรายงาน (Word) ยังไม่ครบ: ${miss.join(', ')}`, 'rep');
+      if (r.issue_date && r.serve_date && r.issue_date > r.serve_date) add('err', it, `วันที่จ่ายหมาย (${L.thaiDateShort(r.issue_date)}) หลังวันที่ส่งหมาย (${L.thaiDateShort(r.serve_date)})`, 'rep');
+      if (r.serve_date && r.serve_date > today) add('err', it, `วันที่ส่งหมาย ${L.thaiDateShort(r.serve_date)} เป็นวันในอนาคต`, 'rep');
+      if (r.record_date && r.serve_date && r.record_date < r.serve_date) add('warn', it, `วันที่บันทึกผลหมาย (${L.thaiDateShort(r.record_date)}) ก่อนวันที่ส่งหมาย`, 'rep');
+      const wm = r.serve_date && !r.serve_date_ok ? photoServeIso(r, it) : '';
+      if (wm && wm !== r.serve_date) add('warn', it, `วันที่ส่งหมาย ${L.thaiDateShort(r.serve_date)} ไม่ตรงกับวันที่บนภาพ (${L.thaiDateShort(wm)})`, 'rep');
+      if (it.money_type === 'paid') {
+        if (!rcptOf(it)) add('err', it, 'หมายเงินยังไม่มีเลขใบเสร็จ (เล่มที่/เลขที่)', 'rcpt');
+        if (!(Number(r.amount || it.price) > 0)) add('err', it, 'หมายเงินยังไม่มีค่าบริการส่ง (บาท)', 'rep');
+      } else {
+        const p = claimPlan(claimScope(it)).get(it.id);
+        if (p && p.mode !== 'none' && !p.blockedBy && !(p.amount > 0)) add('err', it, 'หมายฟรีที่เบิกได้ แต่หาอัตราเบิกไม่ได้ — ตรวจตำบล/อำเภอ หรืออัตราค่านำหมาย', 'iedit');
+        if (p && it.report_status === 'printed' && r.claim !== false && p.mode !== 'none' && Number(r.claim_amount || 0) !== p.amount) add('warn', it, `ยอดเบิกในแบบรายงานที่พิมพ์แล้ว (${L.money2(r.claim_amount || 0)}) ไม่ตรงกับยอดปัจจุบัน (${L.money2(p.amount)}) — พิมพ์ใหม่`, 'rep');
+      }
+    });
+    // ยังไม่รายงาน → รวมเป็นแถวเดียว (ไปขั้นที่ 2 กรอง "ยังไม่รายงาน")
+    if (notRep.length) out.unshift({ lv: 'err', id: 0, cno: '', seq: '', msg: `ยังไม่รายงานหมาย ${notRep.length} รายการ: ${notRep.slice(0, 8).map((it) => `#${it.seq || '-'} ${caseNoOf(it)}`).join(', ')}${notRep.length > 8 ? ' …' : ''}`, fix: 'todo', label: 'รายงานหมาย' });
+    return out;
+  }
+  /** ตรวจบันทึกข้อความเทียบกับรายงานหมาย (ดึงรายการในบันทึกจากเซิร์ฟเวอร์) */
+  async function validateMemos(D, memoNeed) {
+    const out = [];
+    const add = (lv, msg) => out.push({ lv, id: 0, msg, fix: 'doc' });
+    const near = (a, b) => Math.abs((Number(a) || 0) - (Number(b) || 0)) < 0.005;
+    for (const t of memoNeed) {
+      const m = t.memo;
+      if (!m) { add('warn', `ยังไม่ได้จัดทำบันทึกข้อความ${t.label} — จัดทำในขั้นที่ 4`); continue; }
+      if (D.per && (m.period_start !== D.per.start || m.period_end !== D.per.end)) add('warn', `บันทึกข้อความ${t.label}ใช้ช่วงวันที่ ${L.thaiDateShort(m.period_start)} – ${L.thaiDateShort(m.period_end)} ไม่ตรงกับรอบบัญชีจ่ายหมาย (${L.thaiDateShort(D.per.start)} – ${L.thaiDateShort(D.per.end)})`);
+      if (m.amount_text && m.amount_text !== L.bahtText(Number(m.total_amount) || 0)) add('err', `บันทึกข้อความ${t.label}: จำนวนเงินตัวอักษร "${m.amount_text}" ไม่ตรงกับยอด ${L.money2(m.total_amount)} บาท`);
+      if (m.receipt_date && L.holidayName(m.receipt_date)) add('warn', `วันที่รับเงินของ${t.label} (${L.thaiDateShort(m.receipt_date)}) ตรงกับวันหยุด: ${L.holidayName(m.receipt_date)}`);
+      if (t.type === 'paid') {
+        if (Number(m.item_count) !== t.n) add('err', `บันทึกข้อความหมายเงินมี ${m.item_count} เรื่อง แต่รายงานหมายเงินในรอบมี ${t.n} เรื่อง — แก้ไขบันทึก (จำนวนเรื่อง/ยอดเงิน)`);
+        if (!near(m.total_amount, t.sum)) add('err', `บันทึกข้อความหมายเงินยอด ${L.money2(m.total_amount)} บาท ไม่ตรงกับผลรวมค่าบริการในรายงาน ${L.money2(t.sum)} บาท`);
+        continue;
+      }
+      let items = [];
+      try { items = (await api('sr_memo_get', { id: m.id })).items || []; } catch (_) { add('warn', `เปิดรายการในบันทึกข้อความ${t.label}ไม่ได้ — ลองรีเฟรช`); continue; }
+      const want = new Map(t.list.map((it) => [it.id, it]));
+      const have = new Map(items.filter((x) => x.issued_id).map((x) => [Number(x.issued_id), x]));
+      const missing = t.list.filter((it) => !have.has(it.id));
+      const extra = items.filter((x) => x.issued_id && !want.has(Number(x.issued_id)));
+      if (missing.length) add('err', `บันทึกข้อความหมายฟรีขาด ${missing.length} เรื่อง: ${missing.slice(0, 6).map(caseNoOf).join(', ')}${missing.length > 6 ? ' …' : ''}`);
+      if (extra.length) add('err', `บันทึกข้อความหมายฟรีมี ${extra.length} เรื่องที่ไม่เบิกแล้ว/ไม่อยู่ในรอบ: ${extra.slice(0, 6).map((x) => x.case_no).join(', ')}${extra.length > 6 ? ' …' : ''}`);
+      let bad = 0; let badDate = 0;
+      t.list.forEach((it) => {
+        const x = have.get(it.id); if (!x) return;
+        const p = claimPlan(claimScope(it)).get(it.id) || {};
+        if (!near(x.claim_rate, p.amount)) bad += 1;
+        const sd = (it.report && it.report.serve_date) || '';
+        if (sd && x.serve_date && String(x.serve_date).slice(0, 10) !== sd) badDate += 1;
+      });
+      if (bad) add('err', `บันทึกข้อความหมายฟรี: ราคาเบิก ${bad} เรื่องไม่ตรงกับการคำนวณปัจจุบัน (เต็ม/ครึ่ง/บ้านเดียวกัน)`);
+      if (badDate) add('err', `บันทึกข้อความหมายฟรี: วันที่ส่งหมาย ${badDate} เรื่องไม่ตรงกับแบบรายงาน`);
+      const sum = Math.round(items.reduce((a, x) => a + (Number(x.claim_rate) || 0), 0) * 100) / 100;
+      if (!near(sum, m.total_amount)) add('err', `บันทึกข้อความหมายฟรี: ผลรวมราคาเบิก ${L.money2(sum)} ไม่ตรงกับยอดรวม ${L.money2(m.total_amount)} บาท`);
+      if (!near(m.total_amount, t.sum)) add('err', `บันทึกข้อความหมายฟรียอด ${L.money2(m.total_amount)} บาท ไม่ตรงกับยอดเบิกที่คำนวณจากรายงาน ${L.money2(t.sum)} บาท`);
+    }
+    return out;
+  }
+  /** กุญแจแคชผลตรวจบันทึกข้อความ: เปลี่ยนเมื่อรายงาน/บันทึกเปลี่ยน */
+  function chkKey(D, memoNeed) {
+    const rep = D.issued.map((it) => `${it.id}:${it.report_status}:${it.reported_at || ''}:${(it.report && it.report.serve_date) || ''}:${(it.report && it.report.amount) || ''}`).join(',');
+    const mm = memoNeed.map((t) => (t.memo ? `${t.memo.id}:${t.memo.updated_at || ''}:${t.memo.total_amount}` : '-')).join('|');
+    return `${D.per ? D.per.key : ''}#${rep}#${mm}#${memoNeed.map((t) => `${t.n}:${t.sum}`).join('|')}`;
+  }
+  const CHK_FIX = { rep: ['data-fl-rep', 'fa-file-pen', 'แก้รายงาน'], rcpt: ['data-fl-rcpt', 'fa-receipt', 'ใส่ใบเสร็จ'], iedit: ['data-fl-iedit', 'fa-pen', 'แก้ข้อมูลหมาย'] };
+  function chkRowsHtml(list) {
+    return list.map((x) => {
+      const f = CHK_FIX[x.fix];
+      const btn = x.fix === 'doc' ? '<a href="#flPhase4" class="sr-btn sm"><i class="fa-solid fa-arrow-down"></i> ไปขั้นที่ 4</a>'
+        : x.fix === 'todo' ? '<button class="sr-btn sm primary" data-fl-todo="1"><i class="fa-solid fa-file-pen"></i> ไปรายงาน (ขั้นที่ 2)</button>'
+        : f && x.id ? `<button class="sr-btn sm" ${f[0]}="${x.id}"><i class="fa-solid ${f[1]}"></i> ${f[2]}</button>` : '';
+      return `<tr class="${x.lv}"><td><span class="sr-chip ${x.lv === 'err' ? 'red' : 'warn'}">${x.lv === 'err' ? 'ต้องแก้' : 'ตรวจทาน'}</span></td>
+        <td>${x.cno ? `<b>${esc(x.cno)}</b>${x.seq ? ` <span class="sr-muted">#${esc(x.seq)}</span>` : ''}` : `<span class="sr-muted">${x.fix === 'todo' ? 'หลายรายการ' : 'บันทึกข้อความ'}</span>`}</td><td>${esc(x.msg)}</td><td class="ctr" style="white-space:nowrap">${btn}</td></tr>`;
+    }).join('');
+  }
+  function chkHtml(D, c, itemIssues, memoIssues) {
+    const all = itemIssues.concat(memoIssues || []);
+    const nErr = all.filter((x) => x.lv === 'err').length; const nWarn = all.length - nErr;
+    const state = !c.nIss ? 'lock' : nErr ? 'todo' : memoIssues ? 'done' : 'todo';
+    const head = stepHead(3, 'ตรวจความถูกต้องก่อนออกเอกสาร', state, 'ตรวจแบบรายงาน (Word) · ใบเสร็จหมายเงิน · ยอดเบิกหมายฟรี (เต็ม/ครึ่ง/บ้านเดียวกัน) · บันทึกข้อความเทียบกับรายงาน');
+    let inner;
+    if (!c.nIss) inner = '<div class="sr-muted">นำเข้ารายการจ่ายหมายในขั้นที่ 1 ก่อน</div>';
+    else {
+      const sum = `<div class="sr-chk-sum ${nErr ? 'bad' : 'ok'}"><i class="fa-solid ${nErr ? 'fa-circle-xmark' : memoIssues ? 'fa-circle-check' : 'fa-spinner fa-spin'}"></i>
+        <div><b>${nErr ? `พบ ${nErr} รายการที่ต้องแก้ก่อนออกเอกสาร` : memoIssues ? 'ถูกต้องครบถ้วน พร้อมออกเอกสาร' : 'กำลังตรวจบันทึกข้อความ…'}</b>
+        <div class="sr-muted">${c.nIss} หมายในรอบ · รายงานแล้ว ${D.reported.length} · ${nWarn ? `คำเตือน ${nWarn} รายการ` : 'ไม่มีคำเตือน'}</div></div>
+        <button class="sr-btn sm" data-fl="recheck" style="margin-left:auto"><i class="fa-solid fa-rotate-right"></i> ตรวจอีกครั้ง</button></div>`;
+      inner = sum + (all.length ? `<div class="sr-scroll" style="max-height:420px;margin-top:10px"><table class="sr-table sr-chk"><thead><tr><th>ระดับ</th><th>หมาย</th><th>รายละเอียด</th><th></th></tr></thead><tbody>${chkRowsHtml(all.sort((a, b) => (a.lv === b.lv ? 0 : a.lv === 'err' ? -1 : 1)))}</tbody></table></div>` : '');
+    }
+    return `<div class="sr-card sr-step sr-phase ${c.curPhase === 3 ? 'current' : ''}" id="flPhase3">${head}<div id="flChkBody">${inner}</div>${nextBtn(3, c)}</div>`;
+  }
+  function nextBtn(n, c) {
+    if (!c.nIss || n >= 4) return '';
+    const lbl = ['', 'ไปขั้นที่ 2: รายงานผล', 'ไปขั้นที่ 3: ตรวจความถูกต้อง', 'ไปขั้นที่ 4: ออกเอกสาร'][n];
+    return `<div class="sr-next"><a href="#flPhase${n + 1}" class="sr-btn ${c.curPhase > n ? 'primary' : ''}" data-fl-next="${n + 1}">${lbl} <i class="fa-solid fa-arrow-down"></i></a></div>`;
+  }
+
   function phase3Html(D, c) {
-    const head = stepHead(3, 'บันทึกข้อความ / ใบสำคัญรับเงิน', c.p3state, 'ระบบจัดทำให้อัตโนมัติเมื่อรายงานหมายครบทุกรายการ — หมายเงินและหมายฟรีแยกกัน · บัญชีเบิกหมายเงินจะถามวันที่จ่ายหมายก่อนพิมพ์');
+    const head = stepHead(4, 'ออกเอกสาร: บันทึกข้อความ / ใบสำคัญรับเงิน / บัญชีเบิก', c.p3state, 'ระบบจัดทำให้อัตโนมัติเมื่อรายงานหมายครบทุกรายการ — หมายเงินและหมายฟรีแยกกัน · บัญชีเบิกหมายเงินจะถามวันที่จ่ายหมายก่อนพิมพ์');
     let inner;
     if (!c.nIss || !D.per) inner = '<div class="sr-muted">นำเข้ารายการจ่ายหมายและรายงานหมายในขั้นที่ 1–2 ก่อน</div>';
-    else if (!c.memoNeed.length) inner = '<div class="sr-muted">รอบนี้ไม่มีหมายเงิน หรือหมายฟรีที่เบิกได้ — ไม่ต้องทำบันทึกข้อความ</div>';
+    else if (c.nErr) inner = `<div class="sr-note warn" style="margin-bottom:10px"><i class="fa-solid fa-triangle-exclamation"></i> ขั้นที่ 3 พบ ${c.nErr} รายการที่ต้องแก้ — แก้ให้ครบก่อนพิมพ์เอกสาร เพื่อให้บันทึกข้อความและใบเบิกถูกต้อง <a href="#flPhase3">ดูรายการ</a></div>` + phase3Inner(D, c);
+    else inner = phase3Inner(D, c);
+    return `<div class="sr-card sr-step sr-phase ${c.curPhase === 4 ? 'current' : ''}" id="flPhase4">${head}${inner}</div>`;
+  }
+  function phase3Inner(D, c) {
+    let inner = '';
+    if (!c.memoNeed.length) inner = '<div class="sr-muted">รอบนี้ไม่มีหมายเงิน หรือหมายฟรีที่เบิกได้ — ไม่ต้องทำบันทึกข้อความ</div>';
     else {
       inner = `<div class="sr-p3-grid">${c.memoNeed.map((t) => {
         const m = t.memo;
@@ -2236,7 +2366,7 @@
             <button class="sr-btn sm" data-mword="${m.id}"><i class="fa-solid fa-file-word"></i> บันทึกข้อความ Word</button>
             <button class="sr-btn sm" data-mpdf="${m.id}"><i class="fa-solid fa-file-pdf"></i> PDF</button>
             ${t.type === 'paid' ? `<button class="sr-btn sm primary" data-apdf="${m.id}" title="ระบุวันที่จ่ายหมายก่อนพิมพ์"><i class="fa-solid fa-file-pdf"></i> บัญชีเบิก (แบบ 25.)</button><button class="sr-btn sm" data-axlsx="${m.id}"><i class="fa-solid fa-file-excel"></i> บัญชีเบิก Excel</button>`
-              : `<button class="sr-btn sm primary" data-rpdf="${m.id}"><i class="fa-solid fa-file-pdf"></i> ใบสำคัญรับเงิน</button><button class="sr-btn sm" data-rxlsx="${m.id}"><i class="fa-solid fa-file-excel"></i> ใบสำคัญ Excel</button><button class="sr-btn sm" data-rdate="${m.id}" title="เปลี่ยนวันที่มุมขวาบนของบัญชี (เช่น ตรงวันหยุด)"><i class="fa-solid fa-calendar-day"></i> วันที่ ${esc(L.thaiDateShort(m.receipt_date || L.receiptFriday(m.period_start)))}${L.holidayName(m.receipt_date || L.receiptFriday(m.period_start)) ? ' <span class="sr-chip warn">วันหยุด</span>' : ''}</button>`}
+              : `<button class="sr-btn sm primary" data-rpdf="${m.id}"><i class="fa-solid fa-file-pdf"></i> ใบสำคัญรับเงิน</button><button class="sr-btn sm" data-rxlsx="${m.id}"><i class="fa-solid fa-file-excel"></i> ใบสำคัญ Excel</button><button class="sr-btn sm" data-rdate="${m.id}" title="เปลี่ยนวันที่มุมขวาบนของบัญชี (เช่น ตรงวันหยุด)"><i class="fa-solid fa-calendar-day"></i> วันที่ ${esc(L.thaiDateShort(m.receipt_date || L.receiptFriday(m.period_start, m.period_end)))}${L.holidayName(m.receipt_date || L.receiptFriday(m.period_start, m.period_end)) ? ' <span class="sr-chip warn">วันหยุด</span>' : ''}</button>`}
             <button class="sr-btn sm" data-medit="${m.id}" title="แก้ไขเลขที่/วันที่/ผู้ลงนาม"><i class="fa-solid fa-pen"></i> แก้ไข</button></div>
             <div class="sr-muted"><span class="sr-chip ok">จัดทำแล้ว</span> ${m.doc_no ? 'ที่ ' + esc(m.doc_no) + ' · ' : ''}${esc(L.thaiDateText(m.doc_date))} · ${m.item_count} เรื่อง ${L.money2(m.total_amount)} บาท${(Number(m.item_count) !== t.n || Math.abs(Number(m.total_amount) - t.sum) > 0.005) ? ` <span class="sr-chip warn">ยอดในรอบเปลี่ยนเป็น ${t.n} เรื่อง ${L.money2(t.sum)} บาท — กดแก้ไข</span>` : ''}</div>`
           : c.repDone ? `<button class="sr-btn primary" data-p3-make="${t.type}"><i class="fa-solid fa-wand-magic-sparkles"></i> จัดทำบันทึกข้อความ${t.label}</button>`
@@ -2247,7 +2377,8 @@
             : `หมายฟรีในรอบ ${t.fb.all} รายการ — เบิกเต็ม ${t.fb.full} · เบิกครึ่ง ${t.fb.half} · ไม่เบิก: บ้านเดียวกัน ${t.fb.house}${t.fb.none ? ` · เลือกไม่เบิก ${t.fb.none}` : ''}`}</div>${docs}</div>`;
       }).join('')}</div>`;
     }
-    return `<div class="sr-card sr-step sr-phase ${c.curPhase === 3 ? 'current' : ''}" id="flPhase3">${head}${inner}</div>`;
+    return inner;
+
   }
   /** จัดทำบันทึกข้อความของรอบ (ค่าตั้งต้นจากผู้ลงนามและตั้งค่า) */
   async function makeRoundMemo(type, D) {
@@ -2256,7 +2387,7 @@
     const off = defaultSigner('officer') || {}; const dir = defaultSigner('director') || {}; const pay = defaultPayer(type) || {};
     const prof = profile(); const mi = meInfo();
     const data = {
-      id: 0, report_type: type, round_label: `รอบ ${thDay(L.parseIso(start))} – ${thDay(L.parseIso(end))}`, doc_no: '', doc_date: L.todayIso(), receipt_date: type === 'paid' ? '' : L.receiptFriday(start),
+      id: 0, report_type: type, round_label: `รอบ ${thDay(L.parseIso(start))} – ${thDay(L.parseIso(end))}`, doc_no: '', doc_date: L.todayIso(), receipt_date: type === 'paid' ? '' : L.receiptFriday(start, end),
       period_start: start, period_end: end,
       reporter_name: mi.full || prof.name || myName(), reporter_position: mi.position || prof.position || '', reporter_address: settings().reporter_address || '',
       officer_name: off.full_name || '', officer_position: off.position || '', director_name: dir.full_name || '', director_acting: dir.acting ? (dir.acting_title || 'รักษาราชการแทน') : '',
@@ -2382,11 +2513,19 @@
     const p1state = photoDone ? 'done' : 'todo';
     const p2state = !nIss ? 'lock' : repDone ? 'done' : 'todo';
     const p3state = !nIss ? 'lock' : memoDone ? 'done' : 'todo';
-    const curPhase = !photoDone ? 1 : !repDone ? 2 : 3;
+    // v2.20.0: 4 ขั้นต่อเนื่องในหน้าเดียว — ① นำเข้า ② รายงานผล ③ ตรวจความถูกต้อง ④ ออกเอกสาร
+    const itemIssues = nIss ? validateItems(D) : [];
+    const nErr = itemIssues.filter((x) => x.lv === 'err').length;
+    const memoIssues0 = FL.chkCache && FL.chkCache.key === chkKey(D, memoNeed) ? FL.chkCache.list : null;
+    const nErrAll = nErr + (memoIssues0 || []).filter((x) => x.lv === 'err').length;
+    const chkDone = nIss > 0 && repDone && memoIssues0 && nErrAll === 0;
+    const pcState = !nIss ? 'lock' : chkDone ? 'done' : 'todo';
+    const curPhase = !nIss || (!photoDone && !D.reported.length) ? 1 : !repDone ? 2 : !chkDone ? 3 : 4;
     const s2state = 'todo'; const s3state = 'todo'; const s4state = p2state; // (ชื่อเดิมที่ใช้ด้านล่าง)
-    const stepper = [['นำเข้ารายการจ่ายหมาย + ภาพส่งหมาย', p1state, photoDone ? `ภาพครบ ${nIss}/${nIss}` : nIss ? `ภาพ ${nIss - D.noPhoto.length}/${nIss}` : 'ยังไม่นำเข้า'],
-      ['รายงานหมาย', p2state, nIss ? `${D.reported.length}/${nIss}` : ''],
-      ['บันทึกข้อความ / ใบสำคัญ', p3state, memoNeed.length ? memoNeed.map((t) => `${t.label} ${t.memo ? '✓' : '—'}`).join(' · ') : '']]
+    const stepper = [['นำเข้าบัญชีจ่ายหมาย / ใบเสร็จ', p1state, photoDone ? `ภาพครบ ${nIss}/${nIss}` : nIss ? `${nIss} หมาย · ภาพ ${nIss - D.noPhoto.length}/${nIss}` : 'ยังไม่นำเข้า'],
+      ['รายงานผล', p2state, nIss ? `${D.reported.length}/${nIss}` : ''],
+      ['ตรวจความถูกต้อง', pcState, !nIss ? '' : nErrAll ? `ต้องแก้ ${nErrAll}` : memoIssues0 ? 'ถูกต้อง' : 'กำลังตรวจ'],
+      ['ออกเอกสาร', p3state, memoNeed.length ? memoNeed.map((t) => `${t.label} ${t.memo ? '✓' : '—'}`).join(' · ') : '']]
       .map(([t, st, sub], i) => `<a href="#flPhase${i + 1}" class="sr-stepper-item ${st} ${curPhase === i + 1 ? 'current' : ''}"><span>${st === 'done' ? '<i class="fa-solid fa-check"></i>' : i + 1}</span><div>${t}${sub ? `<small>${sub}</small>` : ''}</div></a>`).join('<i class="fa-solid fa-chevron-right sr-stepper-sep"></i>');
 
     // ① โซน + ช่วงเวลา (Pre-set ของศาล + ตารางผู้ส่งประจำโซน)
@@ -2398,21 +2537,23 @@
       ? `<div class="sr-note" style="margin-top:10px"><i class="fa-solid fa-circle-info"></i> ช่วงรายงานนี้คาบเกี่ยวโซนก่อนหน้า — <a href="#" data-fl="viewprev">ดูรายการของ${esc(cur.prevZone.label)}</a></div>` : '';
     const areaText = (z) => (z.keywords || []).concat(z.areas.map((a) => (a.subdistrict ? `ต.${a.subdistrict}${a.moo === 'with' ? ' (มีหมู่)' : a.moo === 'without' ? ' (ไม่มีหมู่)' : ''}` : `อ.${a.district}`))).join(', ');
     // แจ้งถึงรอบเลื่อนผู้ส่ง (เข้าสัปดาห์ที่ 3) — ชะลอได้ระหว่างรายงานผล (ไม่เกินวันพุธ)
-    const shiftNote = D.rs && D.rs.due ? `<div class="sr-note ${D.rs.afterReport ? 'warn' : ''}" style="margin-top:10px"><i class="fa-solid fa-arrows-rotate"></i>
+    // v2.20: แจ้งถึงรอบเลื่อนผู้ส่ง — เฉพาะแอดมินของศาล/ผู้ดูแลระบบ (ผู้ใช้ทั่วไปไม่ต้องทำอะไร)
+    const shiftNote = D.rs && D.rs.due && isZoneMgr() ? `<div class="sr-note ${D.rs.afterReport ? 'warn' : ''}" style="margin-top:10px"><i class="fa-solid fa-arrows-rotate"></i>
         ถึงรอบเลื่อนผู้ส่งลง 1 โซนแล้ว (รอบใหม่เริ่มวันจันทร์ที่ ${thDay(D.rs.nextStart)}${D.rs.steps > 1 ? ` · ค้าง ${D.rs.steps} รอบ` : ''}) —
-        ${D.rs.afterReport ? 'เลยช่วงรายงานผลของรอบเดิมแล้ว ควรเลื่อนโซน' : `ยังอยู่ในช่วงรายงานผลของรอบเดิม (ไม่เกินวันพุธที่ ${thDay(D.rs.reportUntil)}) จึงยังไม่เลื่อนจนกว่าจะยืนยัน`}
+        ${D.rs.afterReport ? 'เลยสัปดาห์รายงานผลของรอบเดิมแล้ว ควรเลื่อนโซน' : `ยังอยู่ในสัปดาห์รายงานผลของรอบเดิม (ถึงวันศุกร์ที่ ${thDay(D.rs.reportUntil)})`}
         · <a href="#" data-fl="shift">เลื่อนผู้ส่งตอนนี้</a> · บัญชีจ่ายหมายของโซนใหม่นำเข้าและตรวจได้ตามปกติ</div>` : '';
     let s1body;
     if (!presets.length) {
       s1body = `<div class="sr-note warn"><i class="fa-solid fa-map-location-dot"></i> ยังไม่ได้ตั้งค่าโซนจ่ายหมาย — นำเข้าไฟล์ Excel ตารางโซน (โซน / เขตตำบล/อำเภอ / ผู้ส่ง) หรือกำหนดเองว่าแต่ละโซนมีตำบล/อำเภอใดบ้าง</div>
-        <div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap"><button class="sr-btn primary lg" data-fl="zimport"><i class="fa-solid fa-file-excel"></i> นำเข้าตารางโซนจาก Excel</button><button class="sr-btn lg" data-fl="zsettings"><i class="fa-solid fa-sliders"></i> ตั้งค่าโซนเอง</button></div>`;
+        <div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap">${isZoneMgr() ? '<button class="sr-btn primary lg" data-fl="zimport"><i class="fa-solid fa-file-excel"></i> นำเข้าตารางโซนจาก Excel</button>' : '<span class="sr-muted">แจ้งแอดมินของศาลให้นำเข้าตารางโซน</span>'}<button class="sr-btn lg" data-fl="zsettings"><i class="fa-solid fa-sliders"></i> ตั้งค่าโซนเอง</button></div>`;
     } else if (!preset) {
       s1body = `<div class="sr-note warn"><i class="fa-solid fa-map-location-dot"></i> ยังไม่ได้เลือก Pre-set โซนจ่ายหมายที่ศาลใช้งาน</div>
         <div style="margin-top:10px"><button class="sr-btn primary" data-fl="zsettings"><i class="fa-solid fa-sliders"></i> เลือก/ตั้งค่า Pre-set</button></div>`;
     } else if (!zone) {
       const pz = D.groups;
       s1body = `<div class="sr-note warn"><i class="fa-solid fa-user-clock"></i> ไม่พบชื่อของคุณในช่อง "ผู้ส่ง" ของตารางโซน "${esc(preset.name)}" — ให้ผู้ดูแลกำหนดชื่อผู้ส่งในตารางโซน หรือเลือกโซนที่รับผิดชอบเอง</div>
-        <div class="sr-toolbar" style="margin-top:10px">
+        ${!isZoneMgr() ? '<div class="sr-note" style="margin-top:10px"><i class="fa-solid fa-circle-info"></i> โซนจ่ายหมายกำหนดโดยแอดมินของศาล — แจ้งแอดมินให้ใส่ชื่อของคุณในตารางโซนและผู้ส่ง</div>' : ''}
+        <div class="sr-toolbar" style="margin-top:10px;${isZoneMgr() ? '' : 'display:none'}">
           <label class="sr-muted">โซนที่รับผิดชอบ</label><select class="sr-select" id="flZoneInit" style="max-width:360px">${pz.map((z) => `<option value="${esc(z.key)}">โซน ${z.no}: ${esc(z.label)}</option>`).join('')}</select>
           <label class="sr-muted">เริ่มวันจันทร์ที่</label><input type="date" class="sr-input" id="flAnchor" value="${L.dIso(L.mondayOf(new Date()))}">
           <button class="sr-btn primary" data-fl="zinit"><i class="fa-solid fa-check"></i> ใช้โซนนี้</button>
@@ -2437,12 +2578,12 @@
         <div class="sr-toolbar" style="margin-top:12px">
           <span class="sr-muted">Pre-set: <b>${esc(preset.name)}</b></span>
           <label class="sr-muted">ดูโซน</label><select class="sr-select" id="flZone" style="max-width:380px">${zoneOpts}</select>
-          ${FL.viewZone && !(cur && cur.roster) ? `<button class="sr-btn primary" data-fl="zsetview"><i class="fa-solid fa-thumbtack"></i> ใช้เป็นโซนของฉัน</button>` : ''}
+          ${FL.viewZone && !(cur && cur.roster) && isZoneMgr() ? `<button class="sr-btn primary" data-fl="zsetview"><i class="fa-solid fa-thumbtack"></i> ใช้เป็นโซนของฉัน</button>` : ''}
           <button class="sr-btn" data-fl="zsettings"><i class="fa-solid fa-sliders"></i> ตารางโซน/ผู้ส่ง</button>
           ${isAdmin() ? `<label class="sr-muted" style="margin-left:auto"><input type="checkbox" id="flAll" ${FL.all ? 'checked' : ''}> แสดงภาพของผู้ใช้ทุกคน</label>` : ''}
         </div>${prevHint}`;
     }
-    const s1 = `<div class="sr-card sr-step sr-round-card"><div class="sr-step-head"><span class="sr-step-no done"><i class="fa-solid fa-calendar-week"></i></span><div><div class="sr-step-title">รอบรายงานหมาย</div><div class="sr-muted">รอบละ 2 สัปดาห์ตามบัญชีจ่ายหมาย (Excel) และจัดทำรายงานได้ถึงสัปดาห์ที่ 3 · โซนตามตารางโซน/ผู้ส่งของศาล</div></div></div>${s1body}</div>`;
+    const s1 = `<div class="sr-card sr-step sr-round-card"><div class="sr-step-head"><span class="sr-step-no done"><i class="fa-solid fa-calendar-week"></i></span><div><div class="sr-step-title">รอบรายงานหมาย</div><div class="sr-muted">${(() => { const rr = rosterOf(activePreset()); return L.cycleDays(rr) === 7 ? 'รอบละ 1 สัปดาห์ตามบัญชีจ่ายหมาย (Excel) และรายงานผลในสัปดาห์ถัดไป' : 'รอบละ 2 สัปดาห์ตามบัญชีจ่ายหมาย (Excel) และรายงานผลในสัปดาห์ที่ 3'; })()} · โซนกำหนดโดยแอดมินของศาล</div></div></div>${s1body}</div>`;
 
     // ② ภาพส่งหมาย
     const upRows = D.uploads.map((p, i) => {
@@ -2479,6 +2620,7 @@
           ${s2}
       ${prefillHtml(D)}
       ${deletedHtml(D.per ? deletedInRound(D.per.start, D.per.end) : deletedInRound(win.startIso || '', win.endIso || ''))}
+      ${nextBtn(1, { nIss, curPhase })}
     </div>`;
 
     // ④ สร้างแบบรายงานหมาย
@@ -2527,10 +2669,12 @@
           ${(() => { const n = autoReportCandidates(D).length; return n ? `<button class="sr-btn primary" data-fl="autorep" title="รายงานหมายที่มีภาพแล้วทั้งหมด: วันที่ส่ง = วันที่บนภาพ · วันที่รายงาน = วันนี้ (ไม่แตะหมายที่ส่งไม่ได้/ไม่มีภาพ)"><i class="fa-solid fa-camera"></i> รายงานหมายที่มีภาพ (${n})</button>` : ''; })()}
           <button class="sr-btn" data-fl="wordall" ${D.reported.length ? '' : 'disabled'}><i class="fa-solid fa-file-zipper"></i> ดาวน์โหลด Word ที่รายงานแล้ว (แยกไฟล์ / รวมไฟล์เดียว)</button></div>
         <div id="flDt" class="sr-dt">${dtShell()}</div>`}
+      ${nextBtn(2, { nIss, curPhase })}
     </div>`;
 
-    const s5 = phase3Html(D, { repDone, nIss, curPhase, p3state, memoNeed });
-    body.innerHTML = `<div class="sr-stepper sr-stepper3">${stepper}</div>${s1}${s3}${s4}${s5}
+    const sChk = chkHtml(D, { nIss, curPhase }, itemIssues, memoIssues0);
+    const s5 = phase3Html(D, { repDone, nIss, curPhase, p3state, memoNeed, nErr: nErrAll });
+    body.innerHTML = `<div class="sr-stepper sr-stepper3 sr-stepper4">${stepper}</div>${s1}${s3}${s4}${sChk}${s5}
       <div class="sr-muted" style="text-align:right;margin-top:4px"><a href="#" data-fl="legacy"><i class="fa-solid fa-route"></i> ดูรายการเส้นทางส่งหมายจากมือถือ (หน้าเดิม)</a></div>`;
     bindFlow(body, D);
     // v2.11.0: ปุ่มขั้นที่ 1 (ระบุล่วงหน้า) / ขั้นที่ 3 (บันทึกข้อความ) — ก่อนตัวจัดการเดิม
@@ -2557,11 +2701,26 @@
         try { await makeRoundMemo(mk.dataset.p3Make, D); toast('success', 'จัดทำบันทึกข้อความแล้ว'); } catch (er) { fail(er); }
         return renderFlow(body);
       }
-      const mb = e.target.closest('#flPhase3 [data-mword],#flPhase3 [data-mpdf],#flPhase3 [data-axlsx],#flPhase3 [data-apdf],#flPhase3 [data-rxlsx],#flPhase3 [data-rpdf],#flPhase3 [data-medit],#flPhase3 [data-rdate]');
+      const mb = e.target.closest('#flPhase4 [data-mword],#flPhase4 [data-mpdf],#flPhase4 [data-axlsx],#flPhase4 [data-apdf],#flPhase4 [data-rxlsx],#flPhase4 [data-rpdf],#flPhase4 [data-medit],#flPhase4 [data-rdate]');
+      if (e.target.closest('[data-fl="recheck"]')) { FL.chkCache = null; return renderFlow(body); }
+      if (e.target.closest('[data-fl-todo]')) {
+        const fb = body.querySelector('#flDt [data-dt-f="todo"]'); if (fb) fb.click();
+        const el = document.getElementById('flPhase2'); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' }); return;
+      }
+      const nx = e.target.closest('[data-fl-next],.sr-stepper4 a.sr-stepper-item,a[href^="#flPhase"]');
+      if (nx) { e.preventDefault(); const id = (nx.getAttribute('href') || '').slice(1); const el = id && document.getElementById(id); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' }); return; }
       if (mb) return memoAction(mb, () => renderFlow(body));
       if (prevClick) return prevClick.call(body, e);
     };
     dtRender(body);
+    // v2.20.0: ตรวจบันทึกข้อความเทียบกับรายงาน (ดึงรายการในบันทึก) แล้ววาดขั้นที่ 3 ใหม่
+    if (nIss && !memoIssues0) {
+      const key = chkKey(D, memoNeed);
+      validateMemos(D, memoNeed).then((list) => {
+        FL.chkCache = { key, list };
+        if (R.sub === 'flow' && document.body.contains(body)) renderFlow(body);
+      }).catch((e) => console.warn('chk', e));
+    }
     setTimeout(() => { if (R.sub === 'flow' && document.body.contains(body)) maybePromptAutoReport(D, body).catch((e) => console.warn('autorep', e)); }, 700); // v2.17.5
     // รายงานครบแล้ว → จัดทำบันทึกข้อความของรอบให้อัตโนมัติ (ครั้งเดียวต่อรอบ/ประเภท)
     if (repDone && D.per && !(FL.all && isAdmin()) && D.per.end >= isoAdd(L.todayIso(), -35)) {
@@ -2572,7 +2731,7 @@
         (async () => {
           const done = [];
           for (const t of todo) { try { await makeRoundMemo(t.type, D); done.push(t.label); } catch (er) { console.warn('auto memo', er); } }
-          if (done.length) { toast('success', `รายงานหมายครบแล้ว — จัดทำบันทึกข้อความ${done.join(' / ')}ให้แล้ว (ขั้นที่ 3)`); if (R.sub === 'flow') renderFlow(body); }
+          if (done.length) { toast('success', `รายงานหมายครบแล้ว — จัดทำบันทึกข้อความ${done.join(' / ')}ให้แล้ว (ขั้นที่ 4)`); if (R.sub === 'flow') renderFlow(body); }
         })();
       }
     }
@@ -3056,8 +3215,8 @@
         รอบปัจจุบัน: <b>${thDay(L.parseIso(r.period_start))} – ${thDay(L.parseIso(r.period_end))}</b><br>
         รอบใหม่: <b>${thDay(L.parseIso(next.period_start))} – ${thDay(L.parseIso(next.period_end))}</b>${steps > 1 ? ` <span style="color:#b45309">(เลื่อน ${steps} รอบให้ตรงกับวันนี้)</span>` : ''}<br>
         ${myNow || myNext ? `โซนของคุณ: ${myNow ? esc(myNow.label) : '-'} → <b>${myNext ? esc(myNext.label) : '-'}</b><br>` : ''}
-        ${st.due && !st.afterReport ? `<div style="margin-top:8px;padding:8px 10px;background:#fffbeb;border:1px solid #fde2b4;border-radius:6px;color:#92400e">ตอนนี้ยังอยู่ในช่วงรายงานผลการส่งหมายของรอบเดิม (ไม่เกินวันพุธที่ ${thDay(st.reportUntil)}) — ถ้ายังรายงานไม่เสร็จ เลือก "ยังก่อน" ได้ ระหว่างนี้นำเข้าบัญชีจ่ายหมายของโซนใหม่ได้ตามปกติ</div>` : ''}
-        ${!st.due ? '<div style="margin-top:8px;color:#b45309">ยังไม่ครบ 2 สัปดาห์ของรอบปัจจุบัน</div>' : ''}
+        ${st.due && !st.afterReport ? `<div style="margin-top:8px;padding:8px 10px;background:#fffbeb;border:1px solid #fde2b4;border-radius:6px;color:#92400e">ตอนนี้ยังอยู่ในสัปดาห์รายงานผลการส่งหมายของรอบเดิม (ถึงวันศุกร์ที่ ${thDay(st.reportUntil)}) — ถ้ายังรายงานไม่เสร็จ เลือก "ยังก่อน" ได้ ระหว่างนี้นำเข้าบัญชีจ่ายหมายของโซนใหม่ได้ตามปกติ</div>` : ''}
+        ${!st.due ? `<div style="margin-top:8px;color:#b45309">ยังไม่ครบรอบปัจจุบัน (${cycleLabel(r)})</div>` : ''}
         ${backups ? `<div style="margin-top:6px;color:#64748b;font-size:13px">ผู้ส่งสำรอง/แทน ${backups} โซนจะถูกล้าง (ใช้เฉพาะรอบเดิม)</div>` : ''}
         <div style="margin-top:6px;color:#64748b;font-size:13px">มีผลกับทุกคนในตารางผู้ส่ง · ย้อนกลับได้ที่หน้าตารางโซน</div></div>`,
       showCancelButton: true, confirmButtonText: steps > 1 ? `เลื่อน ${steps} รอบ` : 'เลื่อนผู้ส่งตอนนี้', cancelButtonText: auto ? 'ยังก่อน (ถามใหม่พรุ่งนี้)' : 'ยกเลิก', reverseButtons: true,
@@ -3089,8 +3248,7 @@
   async function maybePromptShift() {
     const p = activePreset(); const r = rosterOf(p); if (!r) return false;
     const st = L.rosterStatus(r, new Date()); if (!st.due) return false;
-    const inRoster = Object.values(r.assign || {}).some((a) => a.sender_username === myUser() || a.backup_username === myUser());
-    if (!inRoster && !isAdmin()) return false;
+    if (!isZoneMgr()) return false; // v2.20: เลื่อนโซนเฉพาะแอดมินของศาล/ผู้ดูแลระบบ
     let snoozed = ''; try { snoozed = localStorage.getItem(snoozeKey(p)) || ''; } catch (_) {}
     if (snoozed === L.todayIso()) return false;
     return shiftRosterFlow(p, true);
@@ -3180,7 +3338,7 @@
     const prov = defaultProvince();
     return { id: null, name: zonePresets().length ? `Pre-set ${zonePresets().length + 1}` : 'โซนจ่ายหมาย', province: prov, muang: L.muangOf(prov, ADDR()), zones: [{ id: newZoneId(), name: '', subdistricts: [], districts: [] }] };
   }
-  const canEditPreset = (p) => Boolean(p) && (isAdmin() || p.owner === myUser());
+  const canEditPreset = (p) => Boolean(p) && isZoneMgr();
   function rosterCard(p) {
     if (!p) return '';
     const groups = zoneGroups(p); const r = rosterOf(p) || { period_start: '', period_end: '', assign: {} };
@@ -3195,17 +3353,19 @@
         <td>${edit ? `<select class="sr-select" data-rb="${esc(z.key)}" style="width:100%">${opts(a.backup_username, a.backup_username ? '' : a.backup)}</select>` : esc(a.backup || '')}</td></tr>`;
     }).join('');
     return `<div class="sr-card"><div class="sr-toolbar"><h3 style="margin:0">ตารางโซนและผู้ส่ง — ${esc(p.name)}</h3><span class="sr-chip ok">ใช้งานอยู่</span><span class="grow"></span>
-        ${r.period_start ? `<button class="sr-btn primary" data-zr="shift"><i class="fa-solid fa-arrow-down-short-wide"></i> เลื่อนผู้ส่งลง 1 โซน</button>` : ''}
+        ${r.period_start && edit ? `<button class="sr-btn primary" data-zr="shift"><i class="fa-solid fa-arrow-down-short-wide"></i> เลื่อนผู้ส่งลง 1 โซน</button>` : ''}
         ${edit ? '<button class="sr-btn" data-zr="rematch" title="จับคู่ชื่อผู้ส่ง/ผู้ส่งสำรองกับชื่อ-นามสกุลของผู้ใช้ในระบบอีกครั้ง"><i class="fa-solid fa-user-check"></i> จับคู่ผู้ส่งอีกครั้ง</button>' : ''}
         ${edit ? '<button class="sr-btn" data-zr="undo" title="ย้อนการเลื่อน/แก้ไขผู้ส่งครั้งล่าสุด"><i class="fa-solid fa-rotate-left"></i> ย้อนกลับ</button>' : ''}
         <button class="sr-btn" data-zr="log"><i class="fa-solid fa-clock-rotate-left"></i> ประวัติ</button></div>
       <div class="sr-toolbar" style="margin-top:8px"><label class="sr-muted">รอบผู้ส่ง</label>
         ${edit ? `<input type="date" class="sr-input" id="rsStart" value="${esc(r.period_start)}"> – <input type="date" class="sr-input" id="rsEnd" value="${esc(r.period_end)}">` : `<b>${r.period_start ? thDay(L.parseIso(r.period_start)) + ' – ' + thDay(L.parseIso(r.period_end)) : '-'}</b>`}
-        ${st ? `<span class="sr-muted">${st.due ? `<b style="color:#b45309">ถึงรอบเลื่อนแล้ว</b> (รอบใหม่เริ่ม ${thDay(st.nextStart)}; รายงานผลรอบเดิมไม่เกินวันพุธที่ ${thDay(st.reportUntil)})` : `เลื่อนรอบถัดไปได้ตั้งแต่วันจันทร์ที่ ${thDay(st.nextStart)} (ระบบจะถามก่อนเลื่อน)`}</span>` : ''}</div>
+        <label class="sr-muted" style="margin-left:8px">รอบรายงานหมาย</label>
+        ${edit ? `<select class="sr-select" id="rsCycle" title="ทุกสัปดาห์: จ่ายหมายสัปดาห์ที่ 1 → รายงานสัปดาห์ที่ 2 พร้อมเริ่มโซนใหม่ · ทุก 2 สัปดาห์: รายงานสัปดาห์ที่ 3 พร้อมเริ่มโซนใหม่"><option value="14" ${L.cycleDays(r) === 14 ? 'selected' : ''}>ทุก 2 สัปดาห์</option><option value="7" ${L.cycleDays(r) === 7 ? 'selected' : ''}>ทุกสัปดาห์</option></select>` : `<b>${cycleLabel(r)}</b>`}
+        ${st ? `<span class="sr-muted">${st.due ? `<b style="color:#b45309">ถึงรอบเลื่อนแล้ว</b> (รอบใหม่เริ่ม ${thDay(st.nextStart)}; รายงานผลรอบเดิมได้ถึงวันศุกร์ที่ ${thDay(st.reportUntil)})` : `เลื่อนรอบถัดไปได้ตั้งแต่วันจันทร์ที่ ${thDay(st.nextStart)} (ระบบจะถามแอดมินก่อนเลื่อน)`}</span>` : ''}</div>
       ${(() => { const un = Object.values(r.assign || {}).filter((a) => a.sender && !a.sender_username).length; return un ? `<div class="sr-note warn" style="margin-top:8px"><i class="fa-solid fa-user-xmark"></i> ผู้ส่ง ${un} ชื่อยังจับคู่กับบัญชีผู้ใช้ไม่ได้ — ระบบเทียบ "ชื่อ" ในตารางกับช่อง <b>ชื่อ</b> ในบัญชีผู้ใช้ ให้ผู้ดูแลเพิ่มผู้ใช้/กรอกชื่อ-นามสกุลที่ จัดการผู้ใช้งาน (หรือผู้ใช้กรอกเองที่ ข้อมูลของฉัน) แล้วกด "จับคู่ผู้ส่งอีกครั้ง" · ผู้ใช้ที่ชื่อตรงจะเห็นโซนของตนได้ทันทีแม้ยังไม่ได้กดจับคู่</div>` : ''; })()}
-      <div class="sr-muted" style="margin:6px 0">ผู้ส่งเลื่อนลงทีละ 1 โซนทุก 2 สัปดาห์ (โซนสุดท้าย → โซน 1) · เมื่อเข้าสัปดาห์ที่ 3 ระบบจะถามก่อนเลื่อน เพราะยังอยู่ในช่วงรายงานผลของรอบเดิม (ไม่เกินวันพุธ) · ผู้ส่งสำรอง/แทนใช้เฉพาะรอบนั้น</div>
+      <div class="sr-muted" style="margin:6px 0">ผู้ส่งเลื่อนลงทีละ 1 โซน${cycleLabel(r)} (โซนสุดท้าย → โซน 1) · สัปดาห์ถัดจากสิ้นรอบ = <b>สัปดาห์รายงานหมายของรอบเดิม</b> และเป็นสัปดาห์แรกของโซนใหม่ (นำเข้าบัญชีจ่ายหมายโซนใหม่ได้ตามปกติ ไม่กระทบการรายงานรอบเดิม) · ผู้ส่งสำรอง/แทนใช้เฉพาะรอบนั้น · <b>กำหนดโดยแอดมินของศาลเท่านั้น</b></div>
       <div class="sr-scroll" style="max-height:520px"><table class="sr-table"><thead><tr><th style="width:56px">โซน</th><th>เขตตำบล/อำเภอ</th><th style="width:24%">ผู้ส่ง</th><th style="width:22%">ผู้ส่งสำรอง/แทน</th></tr></thead><tbody>${rows}</tbody></table></div>
-      ${edit ? '<div class="sr-toolbar" style="margin-top:10px"><span class="grow"></span><button class="sr-btn primary" data-zr="save"><i class="fa-solid fa-floppy-disk"></i> บันทึกตารางผู้ส่ง</button></div>' : '<div class="sr-muted" style="margin-top:8px">แก้ไขชื่อผู้ส่งได้เฉพาะผู้สร้าง Pre-set หรือผู้ดูแลระบบ</div>'}</div>`;
+      ${edit ? '<div class="sr-toolbar" style="margin-top:10px"><span class="grow"></span><button class="sr-btn primary" data-zr="save"><i class="fa-solid fa-floppy-disk"></i> บันทึกตารางผู้ส่ง</button></div>' : '<div class="sr-muted" style="margin-top:8px">โซนและผู้ส่งกำหนดโดยแอดมินของศาล — หากโซนของคุณไม่ถูกต้อง แจ้งแอดมินของศาล</div>'}</div>`;
   }
   function renderZones(body) {
     body = body || $('#srBody'); if (!body) return;
@@ -3214,19 +3374,25 @@
       const zs = zoneGroups(p); const r = rosterOf(p);
       return `<tr><td><b>${esc(p.name)}</b> ${act && act.id === p.id ? '<span class="sr-chip ok">ใช้งานอยู่</span>' : ''}<div class="sr-muted">จ.${esc(p.province)} · ${zs.length} โซน${r && r.period_start ? ` · รอบผู้ส่ง ${thDay(L.parseIso(r.period_start))} – ${thDay(L.parseIso(r.period_end))}` : ''}</div>${p.source_file ? `<div class="sr-muted">นำเข้าจาก ${esc(p.source_file)}</div>` : ''}</td>
         <td><details><summary class="sr-muted" style="cursor:pointer">ดูโซนทั้งหมด</summary>${zs.map((z) => `<div><b>โซน ${z.no}</b> ${esc(z.label)}${r && r.assign[z.key] && r.assign[z.key].sender ? ` — <span class="sr-muted">${esc(r.assign[z.key].sender)}</span>` : ''}</div>`).join('')}</details></td>
-        <td class="ctr" style="white-space:nowrap">${act && act.id === p.id ? '' : `<button class="sr-btn sm primary" data-zp-use="${p.id}"><i class="fa-solid fa-circle-check"></i> ใช้ Pre-set นี้</button>`}
+        <td class="ctr" style="white-space:nowrap">${act && act.id === p.id || !isZoneMgr() ? '' : `<button class="sr-btn sm primary" data-zp-use="${p.id}"><i class="fa-solid fa-circle-check"></i> ใช้ Pre-set นี้</button>`}
           ${canEditPreset(p) ? `<button class="sr-btn sm" data-zp-edit="${p.id}"><i class="fa-solid fa-pen"></i> แก้ไขโซน</button>` : ''}
-          <button class="sr-btn sm" data-zp-copy="${p.id}" title="คัดลอกเป็น Pre-set ใหม่"><i class="fa-regular fa-copy"></i></button>
+          ${isZoneMgr() ? `<button class="sr-btn sm" data-zp-copy="${p.id}" title="คัดลอกเป็น Pre-set ใหม่"><i class="fa-regular fa-copy"></i></button>` : ''}
           ${canEditPreset(p) ? `<button class="sr-btn sm danger" data-zp-del="${p.id}" title="ลบ"><i class="fa-solid fa-trash"></i></button>` : ''}</td></tr>`;
     }).join('');
     body.innerHTML = `${rosterCard(act)}
       <div class="sr-card"><div class="sr-toolbar"><h3 style="margin:0">Pre-set โซนจ่ายหมายของศาล</h3><span class="grow"></span>
-        <button class="sr-btn primary" data-zp-import="1"><i class="fa-solid fa-file-excel"></i> นำเข้าตารางโซนจาก Excel</button>
-        <button class="sr-btn" data-zp-new="1"><i class="fa-solid fa-plus"></i> สร้าง Pre-set เอง</button></div>
+        ${isZoneMgr() ? `<button class="sr-btn primary" data-zp-import="1"><i class="fa-solid fa-file-excel"></i> นำเข้าตารางโซนจาก Excel</button>
+        <button class="sr-btn" data-zp-new="1"><i class="fa-solid fa-plus"></i> สร้าง Pre-set เอง</button>` : '<span class="sr-chip">ดูได้อย่างเดียว · กำหนดโดยแอดมินของศาล</span>'}</div>
         <div class="sr-muted" style="margin:4px 0 10px">นำเข้าไฟล์ตารางโซน (หัว "วันที่ ... ถึง วันที่ ..." และคอลัมน์ โซน / เขตตำบล/อำเภอ / ผู้ส่ง / ผู้ส่งสำรอง) แล้วจัดโซนให้อัตโนมัติ — หรือกำหนดเองว่าแต่ละโซนมี <b>ตำบลในอำเภอเมือง</b> (แบ่ง มีหมู่/ไม่มีหมู่ ได้) <b>อำเภอ</b> หรือ <b>หน่วยงาน</b> (เช่น อัยการ เรือนจำ) ใดบ้าง · ใช้ได้ทีละ Pre-set ทั้งศาล — ถ้าการแบ่งโซนเปลี่ยน ให้สร้าง/นำเข้า Pre-set ใหม่แล้วเลือกใช้</div>
         ${presets.length ? `<table class="sr-table"><thead><tr><th style="width:30%">Pre-set</th><th>โซน (ตามลำดับ)</th><th class="ctr">จัดการ</th></tr></thead><tbody>${list}</tbody></table>` : '<div class="sr-empty">ยังไม่มี Pre-set — นำเข้าตารางโซนจาก Excel หรือสร้างเอง</div>'}
       </div><div id="zpEditor"></div>`;
     if (ZE.draft) drawEditor();
+    // v2.20: เปลี่ยนรอบรายงาน → ปรับวันสิ้นรอบเป็นวันศุกร์ของสัปดาห์สุดท้ายของรอบให้อัตโนมัติ
+    const cyc = $('#rsCycle', body);
+    if (cyc) cyc.onchange = () => {
+      const st0 = L.parseIso(($('#rsStart', body) || {}).value); const en = $('#rsEnd', body);
+      if (st0 && en) en.value = L.dIso(new Date(L.mondayOf(st0).getTime() + (Number(cyc.value) - 3) * 864e5));
+    };
     body.onclick = async (e) => {
       const b = e.target.closest('button'); if (!b) return;
       try {
@@ -3267,7 +3433,7 @@
               const bu = ($(`select[data-rb="${CSS.escape(z.key)}"]`, body) || {}).value || '';
               assign[z.key] = { sender: su ? nameOf(su) : (a.sender_username ? '' : a.sender || ''), sender_username: su, backup: bu ? nameOf(bu) : (a.backup_username ? '' : a.backup || ''), backup_username: bu };
             });
-            const roster = { period_start: $('#rsStart', body).value, period_end: $('#rsEnd', body).value, assign };
+            const roster = { period_start: $('#rsStart', body).value, period_end: $('#rsEnd', body).value, assign, cycle_days: Number(($('#rsCycle', body) || {}).value) || L.cycleDays(rosterOf(p)) };
             busy('กำลังบันทึก...');
             await api('sr_zone_roster_save', { preset_id: p.id, mode: 'edit', roster }); await ensureBoot(true); done(); toast('success', 'บันทึกตารางผู้ส่งแล้ว'); return renderZones(body);
           }
@@ -3435,7 +3601,7 @@
         ${m.report_type === 'paid' ? `<button class="sr-btn sm" data-axlsx="${m.id}" title="แบบ 25. บัญชีขอเบิกจ่ายเงิน (Excel)"><i class="fa-solid fa-file-excel"></i> บัญชีเบิก</button><button class="sr-btn sm" data-apdf="${m.id}" title="แบบ 25. บัญชีขอเบิกจ่ายเงิน (PDF)"><i class="fa-solid fa-file-pdf"></i> บัญชีเบิก PDF</button>` : ''}
         ${m.report_type !== 'paid' ? `<button class="sr-btn sm" data-rxlsx="${m.id}" title="ใบสำคัญรับเงิน Excel"><i class="fa-solid fa-file-excel"></i> ใบสำคัญ</button><button class="sr-btn sm" data-rpdf="${m.id}" title="ใบสำคัญรับเงิน PDF"><i class="fa-solid fa-file-pdf"></i> ใบสำคัญ PDF</button>` : ''}</td>
       <td class="ctr" style="white-space:nowrap"><button class="sr-btn sm" data-medit="${m.id}"><i class="fa-solid fa-pen"></i></button><button class="sr-btn sm danger" data-mdel="${m.id}"><i class="fa-solid fa-trash"></i></button></td></tr>`).join('')
-      || `<tr><td colspan="7"><div class="sr-empty">ยังไม่มีรายงาน${TL[T]} — สร้างจากปุ่มด้านบน หรือจากขั้นที่ 3 ของหน้ารายงานหมาย</div></td></tr>`;
+      || `<tr><td colspan="7"><div class="sr-empty">ยังไม่มีรายงาน${TL[T]} — สร้างจากปุ่มด้านบน หรือจากขั้นที่ 4 ของหน้ารายงานหมาย</div></td></tr>`;
     tb.onclick = async (e) => {
       const b = e.target.closest('button'); if (!b) return;
       await memoAction(b, () => renderSub());
@@ -3472,10 +3638,10 @@
 
   /** วันที่ในบัญชีขอเบิกจ่ายค่านำส่งคำคู่ความ: ค่าตั้งต้นวันศุกร์สัปดาห์ที่ 3 — เปลี่ยนได้ (เช่น ตรงวันหยุด) และบันทึกไว้กับบันทึกข้อความ */
   async function askReceiptDate(memo) {
-    const def = memo.receipt_date || L.receiptFriday(memo.period_start) || L.todayIso();
+    const def = memo.receipt_date || L.receiptFriday(memo.period_start, memo.period_end) || L.todayIso();
     const r = await Swal.fire({
       title: 'วันที่ในบัญชีขอเบิกจ่ายค่านำส่งคำคู่ความ', icon: 'question',
-      html: `<div style="text-align:left">วันที่ที่จะพิมพ์มุมขวาบน (ตั้งต้น: วันศุกร์ของสัปดาห์ที่ 3 ของรอบ${memo.period_start ? ` = ${esc(L.thaiDateText(L.receiptFriday(memo.period_start)))}` : ''})
+      html: `<div style="text-align:left">วันที่ที่จะพิมพ์มุมขวาบน (ตั้งต้น: วันศุกร์ของสัปดาห์รายงานหมาย (สัปดาห์ถัดจากสิ้นรอบ)${memo.period_start ? ` = ${esc(L.thaiDateText(L.receiptFriday(memo.period_start, memo.period_end)))}` : ''})
         <input type="date" id="sr_rdate" class="swal2-input" style="width:auto;display:block;margin:10px 0" value="${esc(def)}">
         <div id="sr_rdate_note" class="sr-muted" style="min-height:20px"></div>
         <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px"><button type="button" class="sr-btn sm" id="sr_rdate_prev">« วันทำการก่อนหน้า</button><button type="button" class="sr-btn sm" id="sr_rdate_next">วันทำการถัดไป »</button><button type="button" class="sr-btn sm" id="sr_rdate_def">วันศุกร์สัปดาห์ที่ 3</button></div>
@@ -3487,7 +3653,7 @@
         inp.addEventListener('input', chk); inp.addEventListener('change', chk);
         pop.querySelector('#sr_rdate_prev').onclick = () => { inp.value = L.shiftWorkday(inp.value, -1); chk(); };
         pop.querySelector('#sr_rdate_next').onclick = () => { inp.value = L.shiftWorkday(inp.value, 1); chk(); };
-        pop.querySelector('#sr_rdate_def').onclick = () => { inp.value = L.receiptFriday(memo.period_start) || inp.value; chk(); };
+        pop.querySelector('#sr_rdate_def').onclick = () => { inp.value = L.receiptFriday(memo.period_start, memo.period_end) || inp.value; chk(); };
         chk();
       },
       preConfirm: () => { const v = document.getElementById('sr_rdate').value; if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) { Swal.showValidationMessage('กรุณาระบุวันที่'); return false; } return v; },
@@ -3727,7 +3893,7 @@
           <div class="sr-field"><label>ชื่อรอบ</label><input class="sr-input" id="mf_round_label" value="${esc(val('round_label', ''))}" placeholder="เช่น รอบ 19 พ.ศ. 2569"></div>
           <div class="sr-field"><label>เลขที่ (ที่ ...)</label><input class="sr-input" id="mf_doc_no" value="${esc(val('doc_no', ''))}"></div>
           <div class="sr-field"><label>วันที่</label><input class="sr-input" type="date" id="mf_doc_date" value="${esc(val('doc_date', L.todayIso()))}"></div>
-          <div class="sr-field"><label>วันที่รับเงิน (ใบสำคัญ)</label><input class="sr-input" type="date" id="mf_receipt_date" value="${esc(val('receipt_date', type === 'paid' ? '' : L.receiptFriday(val('period_start', (R.batches[0] || {}).period_start || ''))))}" title="หมายฟรี: ตั้งต้นวันศุกร์ของสัปดาห์ที่ 3 ของรอบ (สัปดาห์รายงานหมาย)"></div>
+          <div class="sr-field"><label>วันที่รับเงิน (ใบสำคัญ)</label><input class="sr-input" type="date" id="mf_receipt_date" value="${esc(val('receipt_date', type === 'paid' ? '' : L.receiptFriday(val('period_start', (R.batches[0] || {}).period_start || ''), val('period_end', (R.batches[0] || {}).period_end || ''))))}" title="หมายฟรี: ตั้งต้นวันศุกร์ของสัปดาห์รายงานหมาย (สัปดาห์ถัดจากสิ้นรอบ)"></div>
           <div class="sr-field"><label>ตั้งแต่วันที่</label><input class="sr-input" type="date" id="mf_period_start" value="${esc(val('period_start', (R.batches[0] || {}).period_start || ''))}"></div>
           <div class="sr-field"><label>ถึงวันที่</label><input class="sr-input" type="date" id="mf_period_end" value="${esc(val('period_end', (R.batches[0] || {}).period_end || ''))}"></div>
           ${type === 'paid' ? `<div class="sr-field"><label>จำนวนเรื่อง</label><input class="sr-input" type="number" id="mf_item_count" value="${esc(val('item_count', ''))}"></div>
@@ -3755,7 +3921,8 @@
     if (type !== 'paid' && g('receipt_date') && g('period_start')) {
       let rdTouched = Boolean(m.receipt_date);
       g('receipt_date').addEventListener('input', () => { rdTouched = true; });
-      g('period_start').addEventListener('change', () => { if (!rdTouched) g('receipt_date').value = L.receiptFriday(g('period_start').value); hol(); });
+      const rdRecalc = () => { if (!rdTouched) g('receipt_date').value = L.receiptFriday(g('period_start').value, g('period_end') ? g('period_end').value : ''); hol(); };
+      g('period_start').addEventListener('change', rdRecalc); if (g('period_end')) g('period_end').addEventListener('change', rdRecalc);
       const hn = document.createElement('div'); hn.className = 'sr-muted'; g('receipt_date').parentNode.appendChild(hn);
       const hol = () => { const h = L.holidayName(g('receipt_date').value); hn.innerHTML = h ? `<span style="color:#b45309">ตรงกับ${esc(h)}</span> <button type="button" class="sr-btn sm">วันทำการก่อนหน้า</button>` : ''; const bt = hn.querySelector('button'); if (bt) bt.onclick = () => { g('receipt_date').value = L.shiftWorkday(g('receipt_date').value, -1); rdTouched = true; hol(); }; };
       g('receipt_date').addEventListener('change', hol); hol();

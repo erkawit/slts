@@ -187,7 +187,15 @@
    * (รอบจ่ายหมาย 2 สัปดาห์ + สัปดาห์ที่ 3 รายงานหมาย = สัปดาห์แรกของโซนใหม่)
    * เช่น รอบ 30 พ.ย. 2569 – 11 ธ.ค. 2569 → 18 ธ.ค. 2569 · คิดจากวันจันทร์ของสัปดาห์ที่เริ่มรอบ + 18 วัน
    */
-  function receiptFriday(periodStart) {
+  function receiptFriday(periodStart, periodEnd) {
+    // v2.20: มีวันสิ้นรอบ → วันศุกร์ของสัปดาห์ถัดจากสัปดาห์สิ้นรอบ (รอบ 1 สัปดาห์ = ศุกร์สัปดาห์ที่ 2, รอบ 2 สัปดาห์ = ศุกร์สัปดาห์ที่ 3)
+    const me = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(periodEnd || ''));
+    if (me) {
+      const e = new Date(Date.UTC(+me[1], +me[2] - 1, +me[3]));
+      const dw = (e.getUTCDay() + 6) % 7;
+      e.setUTCDate(e.getUTCDate() - dw + 11);
+      return e.toISOString().slice(0, 10);
+    }
     const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(periodStart || ''));
     if (!m) return '';
     const d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]));
@@ -1066,6 +1074,8 @@
   }
 
   // ------------------------------------------------------------------
+  /** v2.20: ความยาวรอบ (วัน) — 7 = รายงานทุกสัปดาห์, 14 = ทุก 2 สัปดาห์ (ค่าเดิม) */
+  const cycleDays = (roster) => (Number(roster && roster.cycle_days) === 7 ? 7 : 14);
   // ผู้ส่งประจำโซน (roster): เลื่อนผู้ส่งลงทีละ 1 โซนทุก 2 สัปดาห์
   // roster = { period_start, period_end, assign: { [zoneId]: { sender, sender_username, backup, backup_username } } }
   // ------------------------------------------------------------------
@@ -1078,7 +1088,8 @@
       assign[id] = { sender: a.sender || '', sender_username: a.sender_username || '', backup: '', backup_username: '' }; // ผู้ส่งสำรอง/แทน เป็นการชั่วคราว → ล้าง
     });
     const add = (iso, d) => { const x = parseIso(iso); return x ? dIso(new Date(x.getTime() + d * DAY)) : ''; };
-    return { period_start: add(roster.period_start, 14 * k), period_end: add(roster.period_end, 14 * k), assign };
+    const c = cycleDays(roster);
+    return { period_start: add(roster.period_start, c * k), period_end: add(roster.period_end, c * k), assign, cycle_days: c };
   }
   /**
    * สถานะรอบ: เข้าสัปดาห์ที่ 3 (วันจันทร์หลังสิ้นรอบ) = ถึงเวลาเลื่อนโซน แต่ยังอยู่ในช่วงรายงานผลของรอบเดิมถึงวันพุธ
@@ -1088,10 +1099,12 @@
     const st = parseIso(roster && roster.period_start);
     if (!st) return { due: false, steps: 0 };
     const t = atMidnight(today || new Date());
-    const steps = Math.floor((mondayOf(t).getTime() - mondayOf(st).getTime()) / (14 * DAY));
-    const nextStart = new Date(mondayOf(st).getTime() + 14 * DAY);
-    const reportUntil = new Date(nextStart.getTime() + 2 * DAY); // วันพุธของสัปดาห์ที่ 3
-    return { due: steps >= 1, steps: Math.max(0, steps), nextStart, nextStartIso: dIso(nextStart), reportUntil, afterReport: t.getTime() > reportUntil.getTime() };
+    const c = cycleDays(roster);
+    const steps = Math.floor((mondayOf(t).getTime() - mondayOf(st).getTime()) / (c * DAY));
+    const nextStart = new Date(mondayOf(st).getTime() + c * DAY);
+    // v2.20: สัปดาห์หลังสิ้นรอบ = สัปดาห์รายงานหมาย (ถึงวันศุกร์) และเป็นสัปดาห์แรกของโซนใหม่
+    const reportUntil = new Date(nextStart.getTime() + 4 * DAY);
+    return { due: steps >= 1, steps: Math.max(0, steps), cycle: c, nextStart, nextStartIso: dIso(nextStart), reportUntil, afterReport: t.getTime() > reportUntil.getTime() };
   }
   /** โซนของผู้ใช้ในวันที่กำหนด (ตามรอบผู้ส่งปัจจุบัน + การเลื่อนทุก 2 สัปดาห์) */
   function userZoneAt(groups, roster, username, dateIso) {
@@ -1100,7 +1113,7 @@
     const i = ids.findIndex((id) => roster.assign[id] && roster.assign[id].sender_username === username);
     if (i < 0) return null;
     const st = parseIso(roster.period_start); const d = parseIso(dateIso) || new Date();
-    const k = st ? Math.floor((mondayOf(d).getTime() - mondayOf(st).getTime()) / (14 * DAY)) : 0;
+    const k = st ? Math.floor((mondayOf(d).getTime() - mondayOf(st).getTime()) / (cycleDays(roster) * DAY)) : 0;
     return groups[(((i + k) % ids.length) + ids.length) % ids.length];
   }
   const DAY = 864e5;
@@ -1224,7 +1237,7 @@
     parseIssuedSheet, parseAccExpenseSheet, parseCourtExcel, matchReceipts, normName, normCase, caseNos, caseKey,
     findRate, exceptionMoos, evaluateFreeSummonItems, isLocalAdminSummons, partyNames, freeClaimPlan, claimKeys, parseRateRows, parseRatesWorkbook, parseRatePdfLines,
     templateFor, computeMoney, buildDocData, docFileName,
-    muangOf, provinceAreas, autoZoneName, presetZones, validatePreset, zoneFor, firstName, matchStaff, parseZoneAreaText, parseZoneSheet, shiftRoster, rosterStatus, userZoneAt, mondayOf, reportWindow, currentZone, inZone, dIso, parseIso,
+    muangOf, provinceAreas, autoZoneName, presetZones, validatePreset, zoneFor, firstName, matchStaff, parseZoneAreaText, parseZoneSheet, shiftRoster, rosterStatus, userZoneAt, cycleDays, mondayOf, reportWindow, currentZone, inZone, dIso, parseIso,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.SltsReportLogic = api;
