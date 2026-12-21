@@ -2,12 +2,12 @@
   "version": "2.20.0",
   "build": "2026-11-29",
   "apk": {
-    "version": "2.19.0",
-    "date": "2026-12-20",
-    "file": "SLTS-v2.19.0.apk",
-    "size": 10343897,
+    "version": "2.20.0",
+    "date": "2026-12-21",
+    "file": "SLTS-v2.20.0.apk",
+    "size": 10352089,
     "minAndroid": "7.0",
-    "url": "https://raw.githubusercontent.com/erkawit/slts/apk-release/SLTS-v2.19.0.apk",
+    "url": "https://raw.githubusercontent.com/erkawit/slts/apk-release/SLTS-v2.20.0.apk",
     "certSha1": "67fc11f7f082d5e6e8063f8452c2c2b813d1a70b"
   },
   "releases": [
