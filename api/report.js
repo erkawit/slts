@@ -33,9 +33,7 @@ async function ensureReportSchema() {
         (SELECT COUNT(*)::int FROM sr_rates) AS rates,
         (SELECT COUNT(*)::int FROM sr_signers) AS signers,
         (SELECT COUNT(*)::int FROM sr_court_orders) AS orders`);
-      for (const [k, v] of Object.entries(DEFAULT_SETTINGS)) {
-        await db.query('INSERT INTO sr_settings (key, value) VALUES ($1,$2) ON CONFLICT (key) DO NOTHING', [k, v]);
-      }
+      await db.query('INSERT INTO sr_settings (key, value) SELECT * FROM UNNEST($1::text[], $2::text[]) ON CONFLICT (key) DO NOTHING', [Object.keys(DEFAULT_SETTINGS), Object.values(DEFAULT_SETTINGS).map(String)]);
       if (!c.signers) {
         for (const sg of DEFAULT_SIGNERS) {
           await db.query('INSERT INTO sr_signers (kind, full_name, position, acting, acting_title, is_default, created_by) VALUES ($1,$2,$3,$4,$5,$6,$7)',
@@ -166,19 +164,17 @@ const actions = {};
 
 /** ข้อมูลตั้งต้นทั้งหมดที่หน้าเว็บต้องใช้ */
 actions.sr_bootstrap = async (d, u) => {
-  const [settings, rates, signers, orders] = await Promise.all([
+  const [settings, rates, signers, orders, { rows: [rl] }, { rows: [zone] }, { rows: presets }, { rows: staff }] = await Promise.all([
     settingsMap(),
     db.query('SELECT id, rate_type, district, subdistrict, exception_note, rate_amount::float AS rate_amount, sort_order FROM sr_rates ORDER BY rate_type, sort_order, id'),
     db.query('SELECT id, kind, full_name, position, acting, acting_title, is_default, created_by FROM sr_signers ORDER BY kind, is_default DESC, id'),
     db.query('SELECT id, order_text, order_no, order_date, note, is_active, created_by, created_at FROM sr_court_orders ORDER BY id DESC'),
-  ]);
-  const { rows: [rl] } = await db.query('SELECT value FROM sr_settings WHERE key = $1', ['rcpt_last:' + u.username]);
-  let rcptLast = {}; try { rcptLast = JSON.parse((rl && rl.value) || '{}') || {}; } catch (_) { rcptLast = {}; }
-  const [{ rows: [zone] }, { rows: presets }, { rows: staff }] = await Promise.all([
+    db.query('SELECT value FROM sr_settings WHERE key = $1', ['rcpt_last:' + u.username]),
     db.query('SELECT preset_id, zone_key, anchor, updated_by, updated_at FROM sr_zone_state WHERE username = $1', [u.username]),
     db.query('SELECT id, owner, name, province, muang, zones, roster, source_file, updated_by, updated_at FROM sr_zone_presets ORDER BY id'),
     db.query("SELECT username, name, title, first_name, last_name, position FROM app_users WHERE disabled IS NOT TRUE ORDER BY first_name, name, username"),
   ]);
+  let rcptLast = {}; try { rcptLast = JSON.parse((rl && rl.value) || '{}') || {}; } catch (_) { rcptLast = {}; }
   return {
     status: 'success', me: { username: u.username, name: u.name || u.username, role: u.role, title: u.title || '', first_name: u.first_name || '', last_name: u.last_name || '', position: u.position || '', full_name: u.first_name ? `${u.title || ''}${u.first_name} ${u.last_name || ''}`.trim() : (u.name || u.username) }, settings, rates: rates.rows, signers: signers.rows, orders: orders.rows,
     zone: zone || null, zonePresets: presets.map(presetRow), rcptLast, activePresetId: Number(settings.zone_active_preset) || null,
@@ -313,10 +309,7 @@ actions.sr_zone_roster_save = async (d, u) => {
  * คืน { period_start, period_end, zone_name, role, stamp } — stamp เปลี่ยนทุกครั้งที่เลื่อน/แก้ตารางผู้ส่ง
  */
 actions.sr_zone_current = async (d, u) => {
-  const settings = await settingsMap();
-  const pid = Number(settings.zone_active_preset) || 0;
-  if (!pid) return { status: 'success', current: null };
-  const { rows: [p] } = await db.query('SELECT id, zones, roster, updated_at FROM sr_zone_presets WHERE id = $1', [pid]);
+  const { rows: [p] } = await db.query("SELECT p.id, p.zones, p.roster, p.updated_at FROM sr_settings g JOIN sr_zone_presets p ON p.id::text = g.value WHERE g.key = 'zone_active_preset'");
   if (!p) return { status: 'success', current: null };
   const pr = presetRow(p); const r = pr.roster || {};
   if (!r.period_start || !r.period_end) return { status: 'success', current: null };
@@ -334,9 +327,9 @@ actions.sr_zone_current = async (d, u) => {
  */
 actions.sr_issued_version = async (d, u) => {
   const owner = ownerFor(u, d.owner);
-  const { rows: [r] } = await db.query(
-    "SELECT COUNT(*)::int AS n, COALESCE(MAX(id), 0)::bigint AS max_id, COALESCE(EXTRACT(EPOCH FROM MAX(updated_at))::bigint, 0) AS max_upd FROM sr_issued WHERE owner = $1", [owner]);
-  const zc = await actions.sr_zone_current(d, u).catch(() => ({ current: null }));
+  const [{ rows: [r] }, zc] = await Promise.all([db.query(
+    "SELECT COUNT(*)::int AS n, COALESCE(MAX(id), 0)::bigint AS max_id, COALESCE(EXTRACT(EPOCH FROM MAX(updated_at))::bigint, 0) AS max_upd FROM sr_issued WHERE owner = $1", [owner]),
+  actions.sr_zone_current(d, u).catch(() => ({ current: null }))]);
   const stamp = (zc && zc.current && zc.current.stamp) || '';
   return { status: 'success', version: `${r.n}|${r.max_id}|${r.max_upd}|${stamp}`, count: r.n };
 };
@@ -507,15 +500,21 @@ actions.sr_issued_import = async (d, u) => {
      */
     const keys = items.map(dedupeKey);
     const stypeKey = (v) => norm(v).replace(/และสำเนา.*$/, '');
+    // คีย์ฐาน = คีย์เดิมที่ตัดส่วน "#รอบ#หมายอะไร" ออก
     const { rows: ex } = await c.query(
-      `SELECT s.id, s.dedupe_key, s.period_start, s.period_end, s.seq, s.t_no, s.black_no, s.recipient, s.summon_type, s.deleted_at, k.base
-         FROM sr_issued s JOIN unnest($2::text[]) AS k(base)
-           ON s.dedupe_key = k.base OR s.dedupe_key LIKE replace(replace(replace(k.base, '\\', '\\\\'), '%', '\\%'), '_', '\\_') || '#%'
-        WHERE s.owner = $1`, [owner, Array.from(new Set(keys))]);
+      `SELECT * FROM (SELECT id, dedupe_key, period_start, period_end, seq, summon_type, deleted_at, report_status,
+          to_char(reported_at AT TIME ZONE 'Asia/Bangkok', 'YYYY-MM-DD') AS reported_day,
+          regexp_replace(dedupe_key, '#(\\d{4}-\\d{2}-\\d{2})?#.*$', '') AS base
+         FROM sr_issued WHERE owner = $1) s WHERE base = ANY($2::text[]) ORDER BY id`, [owner, Array.from(new Set(keys))]);
     const byBase = new Map();
     ex.forEach((r) => { if (!byBase.has(r.base)) byBase.set(r.base, []); byBase.get(r.base).push(r); });
     const usedKeys = new Set(ex.map((r) => r.dedupe_key));
     const overlaps = (r) => !ps || !pe || !r.period_start || !r.period_end || (r.period_start <= pe && r.period_end >= ps);
+    /*
+     * v2.20.1: หมายส่งได้มากกว่า 1 ครั้ง — รายการเดิมที่รายงานผลไปแล้วก่อนวันแรกของไฟล์นี้ ไม่ใช่หมายที่จ่ายในไฟล์นี้
+     * → นำเข้าเป็นรายการใหม่ แม้ช่วงวันที่ของไฟล์จะซ้อนกับรอบเดิม
+     */
+    const servedBefore = (r) => Boolean(ps && r.report_status !== 'none' && !r.deleted_at && r.reported_day && r.reported_day < ps);
     const fresh = []; const skipped = []; const seenInFile = new Set();
     items.forEach((it, i) => {
       const base = keys[i];
@@ -524,10 +523,11 @@ actions.sr_issued_import = async (d, u) => {
       if (seenInFile.has(fk)) { skipped.push({ seq: it.seq, case_no: it.t_no || it.black_no, recipient: it.recipient, summon_type: it.summon_type, reason: 'ซ้ำในไฟล์เดียวกัน' }); return; }
       seenInFile.add(fk);
       const cands = byBase.get(base) || [];
-      const old = cands.find((r) => (!r.summon_type || !st || stypeKey(r.summon_type) === st) && overlaps(r));
+      const sameType = cands.filter((r) => !r.summon_type || !st || stypeKey(r.summon_type) === st);
+      const old = sameType.find((r) => overlaps(r) && !servedBefore(r));
       if (old) {
         skipped.push({ id: Number(old.id), _it: it, seq: it.seq, case_no: it.t_no || it.black_no, recipient: it.recipient, summon_type: it.summon_type,
-          reason: old.deleted_at ? 'ถูกลบไว้' : 'มีอยู่แล้ว', period_start: old.period_start, period_end: old.period_end, same_round: old.period_start === ps && old.period_end === pe });
+          reason: old.deleted_at ? 'ถูกลบไว้' : 'มีอยู่แล้ว', period_start: old.period_start, period_end: old.period_end, same_round: old.period_start === ps && old.period_end === pe, pending: !old.deleted_at && old.report_status === 'none' });
         if (it.receipt_ref && !old.deleted_at) fresh.push({ fill: old.id, it });
         return;
       }
@@ -535,7 +535,8 @@ actions.sr_issued_import = async (d, u) => {
       if (usedKeys.has(k)) k = `${base}#${ps || ''}#${st}`;
       for (let n = 2; usedKeys.has(k); n++) k = `${base}#${ps || ''}#${st}#${n}`;
       usedKeys.add(k);
-      fresh.push({ it, k, again: cands.length > 0 });
+      const prev = sameType.filter((r) => !r.deleted_at && r.report_status === 'none' && r.period_end && r.period_end < ps).pop(); // รอบก่อนยังไม่รายงาน
+      fresh.push({ it, k, again: cands.length > 0, pending_prev: prev ? { id: Number(prev.id), period_start: prev.period_start, period_end: prev.period_end } : null });
     });
     const toInsert = fresh.filter((x) => !x.fill);
     let b = null;
@@ -549,16 +550,29 @@ actions.sr_issued_import = async (d, u) => {
     const ordBase = (Date.now() - 1577836800000) * 10000; // ไม่เกิน 2^53
     const ordOf = (it, i) => ordBase + Math.min(9999, Math.max(0, Number(it.seq) || i + 1));
     const idxOf = new Map(items.map((it, i) => [it, i]));
-    for (const x of skipped) if (x.id && x.reason === 'มีอยู่แล้ว' && x._it) {
-      await c.query('UPDATE sr_issued SET ord = $1, seq = $2 WHERE id = $3', [ordOf(x._it, idxOf.get(x._it) || 0), Number(x._it.seq) || 0, x.id]);
+    // v2.20.1: บันทึกเป็นชุด (เดิมส่งคำสั่งไปฐานข้อมูลทีละรายการ) · updated_at เปลี่ยน → มือถือรู้ว่ามีการนำเข้าอีกครั้ง
+    // รายการเดิมที่ไม่มีช่วงวันที่ (เพิ่มเอง) และยังไม่รายงาน → เข้ารอบของไฟล์นี้
+    const again = skipped.filter((x) => x.id && x.reason === 'มีอยู่แล้ว' && x._it);
+    if (again.length) {
+      await c.query(`UPDATE sr_issued i SET ord = x.ord, seq = x.seq, updated_at = NOW(),
+          period_start = CASE WHEN i.period_start = '' AND i.period_end = '' AND i.report_status = 'none' THEN $4 ELSE i.period_start END,
+          period_end = CASE WHEN i.period_start = '' AND i.period_end = '' AND i.report_status = 'none' THEN $5 ELSE i.period_end END
+        FROM UNNEST($1::bigint[], $2::bigint[], $3::int[]) AS x(id, ord, seq) WHERE i.id = x.id`,
+      [again.map((x) => x.id), again.map((x) => ordOf(x._it, idxOf.get(x._it) || 0)), again.map((x) => Number(x._it.seq) || 0), ps, pe]);
     }
-    for (const x of toInsert) {
-      const vals = cols.map((f) => x.it[f]);
-      const { rows: [r] } = await c.query(`
+    if (toInsert.length) {
+      const colType = (f) => (f === 'seq' ? 'integer' : f === 'price' ? 'numeric' : 'text');
+      const { rows: ins } = await c.query(`
         INSERT INTO sr_issued (owner, batch_id, dedupe_key, period_start, period_end, ord, ${cols.join(', ')})
-        VALUES ($1,$2,$3,$4,$5,$6, ${cols.map((_, i) => '$' + (i + 7)).join(', ')})
-        ON CONFLICT (owner, dedupe_key) DO NOTHING RETURNING id`, [owner, b.id, x.k, ps, pe, ordOf(x.it, idxOf.get(x.it) || 0), ...vals]);
-      if (r) { insertedIds.push(Number(r.id)); inserted.push({ id: Number(r.id), seq: x.it.seq, case_no: x.it.t_no || x.it.black_no, recipient: x.it.recipient, summon_type: x.it.summon_type, again: !!x.again }); }
+        SELECT $1, $2, x._key, $3, $4, x._ord, ${cols.map((f) => 'x.' + f).join(', ')}
+          FROM jsonb_to_recordset($5::jsonb) AS x(_key text, _ord bigint, ${cols.map((f) => `${f} ${colType(f)}`).join(', ')}) ORDER BY x._ord
+        ON CONFLICT (owner, dedupe_key) DO NOTHING RETURNING id, dedupe_key`,
+      [owner, b.id, ps, pe, JSON.stringify(toInsert.map((x) => ({ ...x.it, _key: x.k, _ord: ordOf(x.it, idxOf.get(x.it) || 0) })))]);
+      const idOf = new Map(ins.map((r) => [r.dedupe_key, Number(r.id)]));
+      for (const x of toInsert) {
+        const nid = idOf.get(x.k); if (!nid) continue;
+        insertedIds.push(nid); inserted.push({ id: nid, seq: x.it.seq, case_no: x.it.t_no || x.it.black_no, recipient: x.it.recipient, summon_type: x.it.summon_type, again: x.again, pending_prev: x.pending_prev });
+      }
     }
     let filled = 0;
     for (const x of fresh.filter((y) => y.fill)) {
@@ -576,10 +590,10 @@ actions.sr_issued_import = async (d, u) => {
 actions.sr_receipts_import = async (d, u) => {
   const owner = ownerFor(u, d.owner);
   const list = (Array.isArray(d.receipts) ? d.receipts : []).slice(0, 3000);
-  const { rows } = await db.query('SELECT id, t_no, black_no, recipient, subdistrict FROM sr_issued WHERE owner = $1 AND deleted_at IS NULL', [owner]);
+  const { rows } = await db.query('SELECT id, t_no, black_no, recipient, subdistrict, period_start, period_end FROM sr_issued WHERE owner = $1 AND deleted_at IS NULL ORDER BY period_end DESC, id DESC', [owner]);
   const nameKey = (v) => norm(v).replace(/(จำเลย|โจทก์|ผู้ร้อง|ผู้คัดค้าน|ผู้เสียหาย).*$/, '');
   let matched = 0; const unmatched = [];
-  const used = new Set();
+  const used = new Set(); const upd = [];
   for (const rc of list) {
     let best = null; let bestScore = 0;
     for (const r of rows) {
@@ -590,13 +604,18 @@ actions.sr_receipts_import = async (d, u) => {
       if (!sc) continue;
       if (nameKey(rc.recipient) && nameKey(rc.recipient) === nameKey(r.recipient)) sc += 3;
       if (norm(rc.subdistrict) === norm(r.subdistrict)) sc += 1;
+      // v2.20.1: หมายเดียวกันมีหลายรอบ → ใบเสร็จเป็นของรอบที่วันที่ลงข้อมูลอยู่ในช่วง
+      if (r.period_start && r.period_end && rc.entry_date >= r.period_start && rc.entry_date <= r.period_end) sc += 0.5;
       if (sc > bestScore) { bestScore = sc; best = r; }
     }
     if (best) {
       used.add(best.id); matched++;
-      await db.query('UPDATE sr_issued SET receipt_ref = $1, entry_date = CASE WHEN $2 <> \'\' THEN $2 ELSE entry_date END, updated_at = NOW() WHERE id = $3',
-        [s(rc.receipt_ref, 200), s(rc.entry_date, 20), best.id]);
+      upd.push([best.id, s(rc.receipt_ref, 200), s(rc.entry_date, 20)]);
     } else unmatched.push(s(rc.t_no || rc.black_no, 60) + ' ' + s(rc.recipient, 100));
+  }
+  if (upd.length) {
+    await db.query(`UPDATE sr_issued i SET receipt_ref = x.ref, entry_date = CASE WHEN x.d <> '' THEN x.d ELSE i.entry_date END, updated_at = NOW()
+      FROM UNNEST($1::bigint[], $2::text[], $3::text[]) AS x(id, ref, d) WHERE i.id = x.id`, [upd.map((x) => x[0]), upd.map((x) => x[1]), upd.map((x) => x[2])]);
   }
   return { status: 'success', matched, unmatched, message: `จับคู่ใบเสร็จได้ ${matched} จาก ${list.length} รายการ` };
 };
@@ -706,7 +725,7 @@ actions.sr_claims_save = async (d, u) => {
   const ids = items.map((x) => Number(x && x.id) || 0).filter(Boolean);
   const { rows } = await db.query('SELECT id, owner FROM sr_issued WHERE id = ANY($1::bigint[])', [ids]);
   const own = new Map(rows.map((r) => [Number(r.id), r.owner]));
-  let saved = 0;
+  const upd = new Map();
   for (const x of items) {
     const id = Number(x && x.id) || 0;
     if (!own.has(id)) continue;
@@ -718,10 +737,12 @@ actions.sr_claims_save = async (d, u) => {
       base: Math.max(0, Math.round((Number(x.base) || 0) * 100) / 100),
       at: s(x.at, 40), by: u.username,
     };
-    await db.query('UPDATE sr_issued SET free_claim = $1::jsonb, updated_at = NOW() WHERE id = $2', [JSON.stringify(fc), id]);
-    saved += 1;
+    upd.set(id, JSON.stringify(fc));
   }
-  return { status: 'success', saved };
+  if (upd.size) {
+    await db.query('UPDATE sr_issued i SET free_claim = x.fc::jsonb, updated_at = NOW() FROM UNNEST($1::bigint[], $2::text[]) AS x(id, fc) WHERE i.id = x.id', [[...upd.keys()], [...upd.values()]]);
+  }
+  return { status: 'success', saved: upd.size };
 };
 
 /**

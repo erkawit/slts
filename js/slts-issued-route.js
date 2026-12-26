@@ -124,10 +124,17 @@
     const r = cache.round;
     if (!r || !r.in_roster || !r.period_start) return true;
     if (!it.period_start && !it.period_end) return true;
-    const ps = it.period_start || it.period_end; const pe = it.period_end || it.period_start;
     // รอบที่จบก่อนรอบปัจจุบันเริ่ม = โซนเดิม (เลื่อนแล้ว) → ไม่แสดง · รอบปัจจุบันและรอบถัดไป (นำเข้าล่วงหน้า) → แสดง
-    void ps;
-    return pe >= r.period_start;
+    // v2.20.1: หมายรอบเดิมที่เพิ่งนำเข้า (หรือนำเข้าอีกครั้ง) ในรอบนี้ → แสดงด้วย เพื่อออกส่งและรายงานในรอบใหม่ได้
+    return inCurrentPeriod(it) || importedIso(it) >= r.period_start;
+  }
+  /** ช่วงวันที่จ่ายหมายอยู่ในรอบปัจจุบัน/รอบถัดไป */
+  const inCurrentPeriod = (it) => (it.period_end || it.period_start) >= cache.round.period_start;
+  /** วันที่นำเข้าล่าสุด (yyyy-mm-dd) จาก ord = มิลลิวินาทีนับจาก 1 ม.ค. 2020 × 10000 + ลำดับในไฟล์ */
+  function importedIso(it) {
+    if (it.ord == null || it.ord === '') return '';
+    const d = new Date(Math.floor(Number(it.ord) / 10000) + 1577836800000);
+    return isNaN(d) ? '' : `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
   }
   /** รายการจ่ายหมายที่ยังไม่ส่ง/ยังไม่รายงาน ของผู้ใช้ (เจ้าของบัญชีจ่ายหมาย) */
   async function fetchPending(opt) {
@@ -445,7 +452,7 @@
   function roundStatus() {
     const r = cache.round;
     if (!r || !r.in_roster || !r.period_start || !cache.items) return { round: r || null, inRound: -1, needImport: false };
-    const n = cache.items.filter((it) => (it.period_start || it.period_end) && roundOk(it)).length;
+    const n = cache.items.filter((it) => (it.period_start || it.period_end) && inCurrentPeriod(it)).length;
     return { round: r, inRound: n, needImport: n === 0 };
   }
   /** แบนเนอร์บนรายการมือถือ: เลื่อนโซนแล้วแต่ยังไม่มีบัญชีจ่ายหมายของรอบใหม่ */
