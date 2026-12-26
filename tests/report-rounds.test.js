@@ -38,11 +38,10 @@ test('นำเข้า/รายงานข้ามรอบ (ฐานข�
   const list = async () => (await actions.sr_issued_list({}, u)).items;
   const A = ['2026-11-30', '2026-12-11']; const B = ['2026-12-14', '2026-12-25'];
 
-  await t.test('หมายที่ไม่ได้รายงานในรอบเดิม นำเข้าในรอบถัดไปและรายงานได้', async () => {
+  await t.test('หมายใหม่ของคดี/ผู้รับเดิมในรอบถัดไป นำเข้าและรายงานได้ แม้หมายรอบเดิมยังไม่รายงาน', async () => {
     assert.equal((await imp([item(1), item(2)], ...A)).inserted, 2);
     const r = await imp([item(1), item(2)], ...B);
     assert.equal(r.inserted, 2); assert.equal(r.skipped, 0);
-    assert.equal(r.insertedList[0].pending_prev.period_start, A[0]);
     const nid = r.insertedList[0].id;
     await actions.sr_report_save({ id: nid, status: 'saved', report: { serve_date: '2026-12-20', result_code: '001' } }, u);
     const it = (await list()).find((x) => x.id === nid);

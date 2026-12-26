@@ -512,7 +512,7 @@ actions.sr_issued_import = async (d, u) => {
     const overlaps = (r) => !ps || !pe || !r.period_start || !r.period_end || (r.period_start <= pe && r.period_end >= ps);
     /*
      * v2.20.1: หมายส่งได้มากกว่า 1 ครั้ง — รายการเดิมที่รายงานผลไปแล้วก่อนวันแรกของไฟล์นี้ ไม่ใช่หมายที่จ่ายในไฟล์นี้
-     * → นำเข้าเป็นรายการใหม่ แม้ช่วงวันที่ของไฟล์จะซ้อนกับรอบเดิม
+     * (บัญชีจ่ายหมายมีเฉพาะหมายที่จ่ายใหม่ในรอบนั้นเสมอ) → นำเข้าเป็นรายการใหม่ แม้ช่วงวันที่ของไฟล์จะซ้อนกับรอบเดิม
      */
     const servedBefore = (r) => Boolean(ps && r.report_status !== 'none' && !r.deleted_at && r.reported_day && r.reported_day < ps);
     const fresh = []; const skipped = []; const seenInFile = new Set();
@@ -535,8 +535,7 @@ actions.sr_issued_import = async (d, u) => {
       if (usedKeys.has(k)) k = `${base}#${ps || ''}#${st}`;
       for (let n = 2; usedKeys.has(k); n++) k = `${base}#${ps || ''}#${st}#${n}`;
       usedKeys.add(k);
-      const prev = sameType.filter((r) => !r.deleted_at && r.report_status === 'none' && r.period_end && r.period_end < ps).pop(); // รอบก่อนยังไม่รายงาน
-      fresh.push({ it, k, again: cands.length > 0, pending_prev: prev ? { id: Number(prev.id), period_start: prev.period_start, period_end: prev.period_end } : null });
+      fresh.push({ it, k, again: cands.length > 0 });
     });
     const toInsert = fresh.filter((x) => !x.fill);
     let b = null;
@@ -571,7 +570,7 @@ actions.sr_issued_import = async (d, u) => {
       const idOf = new Map(ins.map((r) => [r.dedupe_key, Number(r.id)]));
       for (const x of toInsert) {
         const nid = idOf.get(x.k); if (!nid) continue;
-        insertedIds.push(nid); inserted.push({ id: nid, seq: x.it.seq, case_no: x.it.t_no || x.it.black_no, recipient: x.it.recipient, summon_type: x.it.summon_type, again: x.again, pending_prev: x.pending_prev });
+        insertedIds.push(nid); inserted.push({ id: nid, seq: x.it.seq, case_no: x.it.t_no || x.it.black_no, recipient: x.it.recipient, summon_type: x.it.summon_type, again: x.again });
       }
     }
     let filled = 0;
