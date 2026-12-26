@@ -422,6 +422,8 @@
     return scopeCache.map.get(it.id) || [it];
   };
   const claimPlan = (scope, override) => L.freeClaimPlan(scope.map((x) => ({ ...x, province: 'อุดรธานี', free_claim: override && override.id === x.id ? override.fc : claimChoice(x) })), freeRateFor);
+  /** v2.20.1: แผนเบิกของหมายหลายรายการ — คำนวณครั้งเดียวต่อรอบ (เดิมคำนวณทั้งรอบใหม่ทุกแถว) ใช้ภายในการวาด/ตรวจ 1 ครั้งเท่านั้น */
+  const claimPlanner = () => { const m = new Map(); return (it) => { const sc = claimScope(it); let p = m.get(sc); if (!p) { p = claimPlan(sc); m.set(sc, p); } return p.get(it.id); }; };
   const claimLabel = (x) => `ที่ ${x.seq || '-'} ${x.kind === 'T' ? x.t_no : x.black_no} (${x.recipient || ''})`;
   /**
    * เลือกการเบิกหมายฟรี แล้วปรับหมายอื่นในหมู่บ้านเดียวกันตามกฎ และบันทึก
@@ -504,9 +506,41 @@
   function allPhotos() {
     const rows = sheetRows();
     if (photoCache.rows !== rows || photoCache.n !== rows.length) {
-      photoCache = { rows, n: rows.length, list: rows.map((r) => { const p = photoFromRow(r); if (p) { p.issuedId = Number(r['รหัสหมาย (บัญชีจ่ายหมาย)'] || 0) || 0; p.recipient = String(r['ผู้รับหมาย'] || ''); } return p; }).filter(Boolean) };
+      photoCache = { rows, n: rows.length, list: rows.map((r) => { const p = photoFromRow(r); if (p) { p.issuedId = Number(r['รหัสหมาย (บัญชีจ่ายหมาย)'] || 0) || 0; p.recipient = String(r['ผู้รับหมาย'] || ''); p.day = p.time ? L.toIso(new Date(p.time)) : ''; } return p; }).filter(Boolean) };
+      photoIdx = null;
     }
     return photoCache.list;
+  }
+  /**
+   * v2.20.1: ดัชนีตามเลขคดี (เลข/ปี) ของภาพและหมาย — เดิมเทียบเลขคดีกับภาพทุกภาพต่อหมาย 1 รายการ ต่อการวาดหน้า 1 ครั้ง
+   * กุญแจหยาบกว่า caseMatch เสมอ (ในกลุ่มเดียวกันยังตรวจด้วย caseMatch อีกครั้ง) ผลลัพธ์จึงเท่าเดิม
+   */
+  const bucketMemo = new Map();
+  function caseBucket(v) {
+    const s = String(v || '');
+    let k = bucketMemo.get(s);
+    if (k === undefined) {
+      const ck = L.caseKey(s); const n = typeof window.normalizeCaseForMatching === 'function' ? window.normalizeCaseForMatching(ck) : ck;
+      const m = String(n || '').match(/(\d+)\/(\d{4})/);
+      k = m ? `${m[1]}/${m[2]}` : 'N' + n;
+      if (bucketMemo.size > 50000) bucketMemo.clear();
+      bucketMemo.set(s, k);
+    }
+    return k;
+  }
+  const groupBy = (list, keyOf) => { const m = new Map(); list.forEach((x) => { const k = keyOf(x); const a = m.get(k); if (a) a.push(x); else m.set(k, [x]); }); return m; };
+  let photoIdx = null; // { byCase, byIssued } — ล้างเมื่อประวัติเปลี่ยน หรือผูก/ปลดภาพกับหมาย
+  function photoIndex() {
+    const list = allPhotos();
+    if (!photoIdx) photoIdx = { byCase: groupBy(list, (p) => caseBucket(p.caseNo)), byIssued: groupBy(list.filter((p) => p.issuedId > 0), (p) => p.issuedId) };
+    return photoIdx;
+  }
+  let issuedIdx = { src: null, n: -1, map: null };
+  /** หมายในบัญชีที่เลขคดีเดียวกัน (ทุกรอบ) */
+  function issuedOfCase(caseNo) {
+    const src = R.issued || [];
+    if (issuedIdx.src !== src || issuedIdx.n !== src.length) issuedIdx = { src, n: src.length, map: groupBy(src, (x) => caseBucket(caseOfIssued(x))) };
+    return (issuedIdx.map.get(caseBucket(caseNo)) || []).filter((x) => caseMatch(caseOfIssued(x), caseNo));
   }
   const caseOfIssued = (it) => (it.kind === 'T' && it.t_no ? it.t_no : it.black_no);
   /**
@@ -548,32 +582,49 @@
    * ภาพเก่าที่ไม่ได้ระบุผู้รับ/ไม่ได้ผูกกับหมาย และบ้านเดียวกันมีผู้รับหลายคนในคดีเดียวกัน
    * → ระบุไม่ได้ว่าเป็นของใคร: ไม่นำมาใส่ให้อัตโนมัติ (กันรายงานทับผิดผู้รับ) — ให้ผู้ใช้เลือกเองในแบบรายงาน
    */
+  /**
+   * v2.20.1: ภาพที่ยังไม่ผูกกับหมาย เป็นของ "การส่งในรอบนี้" หรือไม่
+   * หมายส่งได้มากกว่า 1 ครั้ง — ภาพของการส่งครั้งก่อน (ก่อนรอบจ่ายหมายนี้ / รอบอื่นใช้ไปแล้ว) ไม่นำมานับเป็นภาพหรือวันที่ส่งของรอบนี้
+   */
+  function photoFitsRound(p, it) {
+    if (((it.report && it.report.photo_ids) || []).includes(p.id)) return true; // ผู้ใช้เลือกไว้ในรายงานแล้ว
+    if (!L.photoInRound(p.day, it.period_start)) return false;
+    const st = L.summonTypeKey(it.summon_type); const hs = (x) => L.toArabicDigits(`${x.house_no || ''}|${x.moo || ''}`).replace(/\s+/g, '');
+    const sibs = issuedOfCase(caseOfIssued(it)).filter((x) => x.id !== it.id && x.period_start !== it.period_start && x.owner === it.owner
+      && recipKey(x.recipient) === recipKey(it.recipient) && hs(x) === hs(it) && L.summonTypeKey(x.summon_type) === st);
+    return !L.photoOfOtherRound(p.id, p.day, it, sibs);
+  }
   function isAmbiguousFor(p, it) {
     if (p.issuedId || p.recipient) return false;
-    const sib = (R.issued || []).filter((x) => x.id !== it.id && caseMatch(caseOfIssued(x), caseOfIssued(it)) && recipKey(x.recipient) !== recipKey(it.recipient));
+    const sib = issuedOfCase(caseOfIssued(it)).filter((x) => x.id !== it.id && recipKey(x.recipient) !== recipKey(it.recipient));
     return sib.some((x) => houseIn(p.loc, x) || (!x.house_no && !it.house_no));
   }
   function photosForIssued(it, opt) {
-    const all = allPhotos();
-    const linked = all.filter((p) => p.issuedId === it.id);
-    const cand = all.filter((p) => !p.issuedId || (p.issuedId < 0 && p.issuedId !== -it.id))
+    const ix = photoIndex();
+    const linked = ix.byIssued.get(it.id) || [];
+    const same = (ix.byCase.get(caseBucket(caseOfIssued(it))) || []).filter((p) => !p.issuedId || (p.issuedId < 0 && p.issuedId !== -it.id))
       .filter((p) => caseMatch(p.caseNo, caseOfIssued(it)))
       .filter((p) => recipSame(p.recipient, it.recipient)); // v2.10.5: ภาพที่ระบุผู้รับคนอื่น = คนละหมาย
+    const cand = same.filter((p) => photoFitsRound(p, it));
     let pick = cand.filter((p) => houseIn(p.loc, it) || (p.recipient && recipKey(p.recipient) === recipKey(it.recipient)));
     if (!pick.length && cand.length) {
-      const sib = (R.issued || []).filter((x) => x.id !== it.id && caseMatch(caseOfIssued(x), caseOfIssued(it)));
+      const sib = issuedOfCase(caseOfIssued(it)).filter((x) => x.id !== it.id);
       pick = cand.filter((p) => !sib.some((x) => houseIn(p.loc, x)));
     }
     const amb = pick.filter((p) => isAmbiguousFor(p, it));
     if (amb.length) pick = pick.filter((p) => !amb.includes(p));
     const out = linked.concat(pick).sort((a, b) => b.time - a.time);
-    if (opt && opt.withAmbiguous) amb.forEach((p) => out.push(Object.assign({}, p, { ambiguous: true })));
+    if (opt && opt.withAmbiguous) {
+      amb.forEach((p) => out.push(Object.assign({}, p, { ambiguous: true })));
+      // ภาพของการส่งครั้งก่อน: ไม่เลือกให้อัตโนมัติ แต่ยังเลือกเองได้ในแบบรายงาน
+      same.filter((p) => !p.noPhoto && !cand.includes(p) && houseIn(p.loc, it)).sort((a, b) => b.time - a.time).slice(0, 6).forEach((p) => out.push(Object.assign({}, p, { prior: true })));
+    }
     const seen = new Set();
     return out.filter((p) => (seen.has(p.id) ? false : seen.add(p.id)));
   }
   function issuedForPhoto(p) {
     if (p.issuedId > 0) { const x = R.issued.find((it) => it.id === p.issuedId); if (x) return [x]; }
-    const list = R.issued.filter((it) => (p.issuedId >= 0 || it.id !== -p.issuedId) && caseMatch(p.caseNo, caseOfIssued(it)) && recipSame(p.recipient, it.recipient));
+    const list = issuedOfCase(p.caseNo).filter((it) => (p.issuedId >= 0 || it.id !== -p.issuedId) && recipSame(p.recipient, it.recipient) && photoFitsRound(p, it));
     const exact = list.filter((it) => houseIn(p.loc, it));
     return exact.length ? exact : list;
   }
@@ -882,10 +933,11 @@
       tb.innerHTML = `<tr><td colspan="10"><div class="sr-empty"><i class="fa-solid fa-file-excel" style="font-size:28px;color:#94a3b8"></i><br>ยังไม่มีบัญชีจ่ายหมาย — กด <b>"นำเข้าไฟล์ Excel"</b> แล้วเลือกไฟล์ litigant_rpt_issued_sendbyofficer.xls จากระบบงานศาล</div></td></tr>`;
       syncSelButtons(); return;
     }
+    const planOf = claimPlanner();
     tb.innerHTML = list.map((it) => {
       const photos = photosForIssued(it);
       const rate = it.money_type === 'paid' ? `${L.money2(it.price)}` : (() => { // v2.17.5: สถานะการเบิกจากกฎเดียวกับ Word/บันทึกขอเบิก (บ้านเดียวกัน/หมู่บ้านเดียวกัน)
-        const fr = freeRateFor(it); const p = claimPlan(claimScope(it)).get(it.id) || {};
+        const fr = freeRateFor(it); const p = planOf(it) || {};
         if (p.blockedBy) return '<span class="sr-muted" title="บ้านเดียวกับหมายอื่นที่เบิกแล้ว">ไม่เบิก (บ้านซ้ำ)</span>';
         if (p.mode === 'none') return '<span class="sr-muted">ไม่เบิก</span>';
         return fr ? `<span class="sr-muted">เบิก${p.eff === 'half' ? 'ครึ่ง' : ''}</span> ${L.money2(p.amount || fr)}` : '<span class="sr-chip red">ไม่พบอัตรา</span>'; })();
@@ -1116,10 +1168,10 @@
         (r.insertedList || []).forEach((x) => FL.newIds.add(x.id));
         if (r.period && r.period.start) lastPeriod = `${r.period.start}|${r.period.end || r.period.start}`;
         const tbl = (list, cols) => `<div class="sr-imp-list"><table class="sr-table"><thead><tr>${cols.map((c) => `<th>${c[0]}</th>`).join('')}</tr></thead><tbody>${list.map((x) => `<tr>${cols.map((c) => `<td>${c[1](x)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
-        const rd = (x) => x.period_start ? `${esc(thDay(L.parseIso(x.period_start)))} – ${esc(thDay(L.parseIso(x.period_end)))}${x.same_round ? '' : ' <span class="sr-chip warn">รอบอื่น</span>'}` : '-';
+        const rd = (x) => x.period_start ? `${esc(thDay(L.parseIso(x.period_start)))} – ${esc(thDay(L.parseIso(x.period_end)))}${x.same_round ? '' : ' <span class="sr-chip warn">รอบอื่น</span>'}${x.pending ? ' <span class="sr-chip ok">ยังไม่รายงาน — ส่ง/รายงานต่อได้</span>' : ''}` : '-';
         msgs.push(`<div style="text-align:left"><b>${esc(p.file)}</b><div>${esc(r.message)}</div>
           ${(r.insertedList || []).length ? `<details open><summary>เพิ่มใหม่ ${r.insertedList.length} รายการ</summary>${tbl(r.insertedList, [['ที่', (x) => esc(x.seq || '')], ['เลขคดี', (x) => `<b>${esc(x.case_no)}</b>`], ['ผู้รับหมาย', (x) => esc(x.recipient)], ['หมายอะไร', (x) => `${esc(x.summon_type || '')}${x.again ? ' <span class="sr-chip">หมายใหม่ของคดี/ผู้รับเดิม</span>' : ''}`]])}</details>` : ''}
-          ${(r.skippedList || []).length ? `<details><summary>ไม่นำเข้าซ้ำ ${r.skippedList.length} รายการ (หมายเดียวกันมีอยู่แล้วในรอบที่ซ้อนกัน — คงรอบการส่งเดิม)</summary>${tbl(r.skippedList, [['ที่', (x) => esc(x.seq || '')], ['เลขคดี', (x) => `<b>${esc(x.case_no)}</b>`], ['ผู้รับหมาย', (x) => esc(x.recipient)], ['หมายอะไร', (x) => esc(x.summon_type || '')], ['อยู่ในรอบ', (x) => x.reason === 'ซ้ำในไฟล์เดียวกัน' ? 'ซ้ำในไฟล์เดียวกัน' : x.reason === 'ถูกลบไว้' ? `<span class="sr-chip warn">ถูกลบไว้</span> ${rd(x)}` : rd(x)]])}</details>` : ''}</div>`);
+          ${(r.skippedList || []).length ? `<details><summary>ไม่นำเข้าซ้ำ ${r.skippedList.length} รายการ (มีอยู่แล้วในรอบเดียวกัน — ใช้รายการเดิม รายงานต่อได้)</summary>${tbl(r.skippedList, [['ที่', (x) => esc(x.seq || '')], ['เลขคดี', (x) => `<b>${esc(x.case_no)}</b>`], ['ผู้รับหมาย', (x) => esc(x.recipient)], ['หมายอะไร', (x) => esc(x.summon_type || '')], ['อยู่ในรอบ', (x) => x.reason === 'ซ้ำในไฟล์เดียวกัน' ? 'ซ้ำในไฟล์เดียวกัน' : x.reason === 'ถูกลบไว้' ? `<span class="sr-chip warn">ถูกลบไว้</span> ${rd(x)}` : rd(x)]])}</details>` : ''}</div>`);
       }
       for (const a of acc) {
         const r = await api('sr_receipts_import', { receipts: a.items });
@@ -1304,7 +1356,7 @@
           const row = sheetRows().find((x) => String(x._id) === String(p.rowId));
           if (row) row['รหัสหมาย (บัญชีจ่ายหมาย)'] = String(-it.id);
         }
-        p.issuedId = -it.id;
+        p.issuedId = -it.id; photoIdx = null;
         toast('success', 'เอารูปออกจากหมายนี้แล้ว');
       }
       if (typeof window.loadGoogleSheetData === 'function') Promise.resolve().then(() => window.loadGoogleSheetData(true, true)).catch(() => {});
@@ -1341,7 +1393,7 @@
     const postOpts = L.POSTING_CHOICES.map(([k, t]) => `<label style="display:flex;gap:6px;align-items:flex-start;margin:3px 0"><input type="radio" name="rf_posting" value="${k}" ${String(v.posting_choice) === k ? 'checked' : ''}> <span>${esc(t)}</span></label>`).join('');
     const photosHtml = (list, sel) => (list.length ? list.map((p) => `<label class="sr-photo"><input type="checkbox" data-photo="${esc(p.id)}" ${(sel || []).includes(p.id) ? 'checked' : ''}>
         <button type="button" class="sr-photo-del" data-photo-del="${esc(p.id)}" title="ลบรูปนี้" aria-label="ลบรูปนี้"><i class="fa-solid fa-trash-can"></i></button>
-        <img src="${esc(p.thumb)}" referrerpolicy="no-referrer" alt="" data-zoom="${esc(p.id)}"><div class="cap">${esc(p.caseNo)}<br>${esc(p.at)}<br>${esc(photoPlaceText(p, it)).slice(0, 70)}${p.recipient ? `<br><b><i class="fa-solid fa-user"></i> ${esc(p.recipient).slice(0, 60)}</b>` : ''}${p.ambiguous ? '<br><span class="sr-chip warn" title="ภาพเดิมไม่ได้ระบุผู้รับ และบ้านนี้มีผู้รับหลายคนในคดีเดียวกัน — เลือกเฉพาะเมื่อแน่ใจว่าเป็นภาพของผู้รับคนนี้">ไม่ระบุผู้รับ — ตรวจก่อนเลือก</span>' : ''}</div></label>`).join('')
+        <img src="${esc(p.thumb)}" referrerpolicy="no-referrer" alt="" data-zoom="${esc(p.id)}"><div class="cap">${esc(p.caseNo)}<br>${esc(p.at)}<br>${esc(photoPlaceText(p, it)).slice(0, 70)}${p.recipient ? `<br><b><i class="fa-solid fa-user"></i> ${esc(p.recipient).slice(0, 60)}</b>` : ''}${p.ambiguous ? '<br><span class="sr-chip warn" title="ภาพเดิมไม่ได้ระบุผู้รับ และบ้านนี้มีผู้รับหลายคนในคดีเดียวกัน — เลือกเฉพาะเมื่อแน่ใจว่าเป็นภาพของผู้รับคนนี้">ไม่ระบุผู้รับ — ตรวจก่อนเลือก</span>' : ''}${p.prior ? '<br><span class="sr-chip warn" title="ภาพของการส่งหมายครั้งก่อน (คนละรอบ) — ไม่นำมาใช้อัตโนมัติ">ส่งครั้งก่อน</span>' : ''}</div></label>`).join('')
       : '<div class="sr-muted">ไม่พบภาพส่งหมายของหมายนี้ — กด <b>แนบภาพส่งหมาย</b> เพื่ออัปโหลดเข้าระบบ หรือเลือกไฟล์ภาพเพิ่มเติมด้านล่าง</div>');
     const photoHtml = photosHtml(photos, v.photo_ids);
     const courts = LS.get('sr_origin_courts', []);
@@ -1354,7 +1406,7 @@
       <div class="sr-dialog-body">
         <div class="sr-section" style="background:#f0f9ff;border:1px solid #bae6fd;border-radius:12px;padding:10px 14px">
           <div style="font-size:15px"><b><i class="fa-solid fa-location-dot" style="color:#e11d48"></i> ที่ตั้งส่งหมาย:</b> ${esc(issuedAddr(it))}${it.recipient ? ` <span class="sr-muted">· ${esc(it.recipient)}</span>` : ''}</div>
-          ${photos.length ? `<div class="sr-muted" style="margin-top:4px">ที่ตั้งจากภาพส่งหมาย <span style="font-size:12px">(ตำบล/อำเภอตามบัญชีจ่ายหมาย)</span>: ${photos.slice(0, 3).map((p) => `<div>${photoPlaceHtml(p, it)} <span style="opacity:.7">(${esc(p.at)})</span></div>`).join('')}</div>` : '<div class="sr-muted" style="margin-top:4px">ยังไม่มีภาพส่งหมายของหมายนี้</div>'}
+          ${photos.some((p) => !p.prior) ? `<div class="sr-muted" style="margin-top:4px">ที่ตั้งจากภาพส่งหมาย <span style="font-size:12px">(ตำบล/อำเภอตามบัญชีจ่ายหมาย)</span>: ${photos.filter((p) => !p.prior).slice(0, 3).map((p) => `<div>${photoPlaceHtml(p, it)} <span style="opacity:.7">(${esc(p.at)})</span></div>`).join('')}</div>` : '<div class="sr-muted" style="margin-top:4px">ยังไม่มีภาพส่งหมายของหมายนี้</div>'}
         </div>
         <div class="sr-section"><h4>บันทึกผลการส่งหมาย</h4>
           <div class="sr-grid sr-g4">
@@ -1781,7 +1833,7 @@
           // ภาพที่เลือกใช้ในรายงานนี้ → ผูกกับหมายนี้ (และผู้รับ) ในตารางประวัติ กันไปจับคู่กับผู้รับอื่น
           (r.photo_ids || []).forEach((pid) => {
             const p = allPhotos().find((x) => x.id === pid);
-            if (p && p.rowId && p.issuedId !== it.id) { p.issuedId = it.id; p.recipient = p.recipient || it.recipient || ''; SLTS.api('link_issued', { recordId: p.rowId, issuedId: it.id }).catch(() => {}); }
+            if (p && p.rowId && p.issuedId !== it.id) { p.issuedId = it.id; photoIdx = null; p.recipient = p.recipient || it.recipient || ''; SLTS.api('link_issued', { recordId: p.rowId, issuedId: it.id }).catch(() => {}); }
           });
           it.report = stripReport(r); it.report_status = out.report_status; it.reported_at = new Date().toISOString();
           // รายการหมายอาจถูกโหลดใหม่ระหว่างเปิดแบบฟอร์ม (อัปเดตอัตโนมัติ) → อัปเดตรายการปัจจุบันด้วย ไม่ให้ใช้ข้อมูลเก่าตอนสร้าง Word รวม
@@ -2190,7 +2242,9 @@
     // จับคู่ภาพ ↔ บัญชีจ่ายหมาย
     const photoMap = new Map();
     issued.forEach((it) => photoMap.set(it.id, photosForIssued(it).filter((p) => p.time >= win.from - 14 * 864e5)));
-    const orphan = uploads.filter((p) => !issued.some((it) => (photoMap.get(it.id) || []).some((x) => x.id === p.id)));
+    const itemsOfPhoto = new Map(); // รหัสภาพ → หมายที่ใช้ภาพนี้
+    issued.forEach((it) => photoMap.get(it.id).forEach((p) => { const a = itemsOfPhoto.get(p.id); if (a) a.push(it); else itemsOfPhoto.set(p.id, [it]); }));
+    const orphan = uploads.filter((p) => !itemsOfPhoto.has(p.id));
     const withPhoto = issued.filter((it) => (photoMap.get(it.id) || []).length);
     const noPhotoAll = issued.filter((it) => !(photoMap.get(it.id) || []).length);
     const noPhotoOk = noPhotoAll.filter(photoNotNeeded); // รายงานแล้วว่าไม่มีภาพ / รับหมายด้วยตนเอง / ส่งไม่ได้ ฯลฯ
@@ -2198,7 +2252,7 @@
     const reported = issued.filter((it) => it.report_status && it.report_status !== 'none');
     // โซนที่ควรเป็นของฉันในรอบจ่ายหมายนี้ (ตามตารางผู้ส่ง + การเลื่อนทุก 2 สัปดาห์)
     const expected = per && roster && mine && mine.role === 'sender' ? L.userZoneAt(groups, roster, myUser(), per.end) : null; // บัญชีจ่ายหมายออกล่วงหน้า → เทียบกับวันสุดท้ายของรอบ
-    return { preset, roster, rs, mine, groups, cur, expected, breakdown, zone, win, cal, per, periods, detected, detectedCount, outside, uploads, issued, recentBatch, photoMap, orphan, withPhoto, noPhoto, noPhotoOk, reported };
+    return { preset, roster, rs, mine, groups, cur, expected, breakdown, zone, win, cal, per, periods, detected, detectedCount, outside, uploads, issued, recentBatch, photoMap, itemsOfPhoto, orphan, withPhoto, noPhoto, noPhotoOk, reported };
   }
 
   // ------------------------------------------------------------------
@@ -2238,11 +2292,12 @@
   function validateItems(D) {
     const out = [];
     const add = (lv, it, msg, fix) => out.push({ lv, id: it ? it.id : 0, cno: it ? caseNoOf(it) : '', seq: it ? it.seq : '', msg, fix: fix || '' });
-    const today = L.todayIso();
+    const today = L.todayIso(); const planOf = claimPlanner();
     const seen = new Map(); const notRep = [];
     D.issued.forEach((it) => {
       const k = `${caseNoOf(it)}|${String(it.recipient || '').replace(/\s+/g, '')}|${String(it.summon_type || '').replace(/\s+/g, '')}`;
-      if (seen.has(k)) add('warn', it, `ซ้ำกับรายการที่ ${seen.get(k).seq || '-'} (เลขคดี ผู้รับ และชนิดหมายเดียวกัน) — ตรวจว่านำเข้าซ้ำหรือไม่`, 'iedit'); else seen.set(k, it);
+      // คนละช่วงวันที่จ่ายหมาย = ส่งครั้งใหม่ (หมายเดิมส่งได้หลายครั้ง) ไม่ใช่การนำเข้าซ้ำ
+      if (seen.has(k) && seen.get(k).period_start === it.period_start) add('warn', it, `ซ้ำกับรายการที่ ${seen.get(k).seq || '-'} (เลขคดี ผู้รับ และชนิดหมายเดียวกัน) — ตรวจว่านำเข้าซ้ำหรือไม่`, 'iedit'); else seen.set(k, it);
       const rep = it.report_status && it.report_status !== 'none';
       if (!rep) { notRep.push(it); return; }
       const r = it.report || {};
@@ -2260,7 +2315,7 @@
         if (!rcptOf(it)) add('err', it, 'หมายเงินยังไม่มีเลขใบเสร็จ (เล่มที่/เลขที่)', 'rcpt');
         if (!(Number(r.amount || it.price) > 0)) add('err', it, 'หมายเงินยังไม่มีค่าบริการส่ง (บาท)', 'rep');
       } else {
-        const p = claimPlan(claimScope(it)).get(it.id);
+        const p = planOf(it);
         if (p && p.mode !== 'none' && !p.blockedBy && !(p.amount > 0)) add('err', it, 'หมายฟรีที่เบิกได้ แต่หาอัตราเบิกไม่ได้ — ตรวจตำบล/อำเภอ หรืออัตราค่านำหมาย', 'iedit');
         if (p && it.report_status === 'printed' && r.claim !== false && p.mode !== 'none' && Number(r.claim_amount || 0) !== p.amount) add('warn', it, `ยอดเบิกในแบบรายงานที่พิมพ์แล้ว (${L.money2(r.claim_amount || 0)}) ไม่ตรงกับยอดปัจจุบัน (${L.money2(p.amount)}) — พิมพ์ใหม่`, 'rep');
       }
@@ -2491,8 +2546,10 @@
 
   async function renderFlow(body) {
     body = body || $('#srBody'); if (!body) return;
-    if (!sheetRows().length) { body.innerHTML = '<div class="sr-card"><div class="sr-empty"><i class="fa-solid fa-spinner fa-spin"></i> กำลังโหลดภาพส่งหมาย...</div></div>'; await ensureSheetRows(); }
-    if (!R.loadedIssued) await loadIssued().catch(() => {});
+    // v2.20.1: โหลดภาพ / บัญชีจ่ายหมาย / บันทึกข้อความ พร้อมกัน (เดิมรอทีละอย่าง)
+    const needRows = !sheetRows().length;
+    if (needRows) body.innerHTML = '<div class="sr-card"><div class="sr-empty"><i class="fa-solid fa-spinner fa-spin"></i> กำลังโหลดภาพส่งหมาย...</div></div>';
+    await Promise.all([needRows ? ensureSheetRows() : null, R.loadedIssued ? null : loadIssued().catch(() => {}), loadMemosFresh(60000)]);
     if (R.sub !== 'flow') return;
     // ถึงรอบเลื่อนผู้ส่ง (สัปดาห์ที่ 3) → ถามก่อนเลื่อน วันละครั้ง
     if (!FL.prompting && !FL.promptedOnce) { FL.promptedOnce = true; FL.prompting = true; try { await maybePromptShift(); } catch (_) {} finally { FL.prompting = false; } if (R.sub !== 'flow') return; }
@@ -2587,7 +2644,7 @@
 
     // ② ภาพส่งหมาย
     const upRows = D.uploads.map((p, i) => {
-      const m = D.issued.filter((it) => (D.photoMap.get(it.id) || []).some((x) => x.id === p.id));
+      const m = D.itemsOfPhoto.get(p.id) || [];
       return `<tr><td>${i + 1}</td><td><img class="sr-thumb" src="${esc(p.thumb)}" data-view="${esc(p.id)}" referrerpolicy="no-referrer" loading="lazy" alt=""></td>
         <td><b>${esc(p.caseNo || '-')}</b></td><td>${m.length === 1 ? photoPlaceHtml(p, m[0], { sync: true }) : esc(p.loc)}</td><td style="white-space:nowrap">${esc(p.at)}</td>
         <td>${!D.issued.length ? '<span class="sr-muted">รอตรวจกับบัญชี</span>' : m.length ? m.map((it) => `<span class="sr-chip ok">${esc(it.kind === 'T' ? it.t_no : it.black_no)}</span>`).join(' ') : '<span class="sr-chip warn">ไม่พบในบัญชีจ่ายหมาย</span>'}</td>
@@ -2625,8 +2682,7 @@
 
     // ④ สร้างแบบรายงานหมาย
     // แผนการเบิกหมายฟรี (คำนวณต่อรอบบัญชีจ่ายหมาย)
-    const planCache = new Map();
-    const planOf = (it) => { const k = `${it.owner}|${it.period_start}|${it.period_end}`; if (!planCache.has(k)) planCache.set(k, claimPlan(claimScope(it))); return planCache.get(k).get(it.id); };
+    const planOf = claimPlanner();
     let claimTotal = 0; let claimN = 0;
     const claimCell = (it) => {
       if (it.money_type === 'paid') return `หมายเงิน<div><b>${L.money2(it.price)}</b> บาท</div>`;

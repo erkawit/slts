@@ -322,6 +322,29 @@
   }
   /** คีย์เปรียบเทียบเลขคดี: ตัวอักษรนำหน้า + เลข + / + ปี (ไม่สนใจข้อความหลังปี) */
   const caseKey = (s) => { const c = caseNos(s)[0]; return c ? c.key : toArabicDigits(String(s || '')).replace(/\s+/g, '').toUpperCase(); };
+  /**
+   * v2.20.1: ภาพนี้เป็นของการส่งหมายในรอบนี้ได้หรือไม่ — หมายคดี/ผู้รับ/บ้านเดิมส่งได้หลายครั้ง (หลายรอบ)
+   * ภาพที่ถ่ายก่อนวันแรกของรอบจ่ายหมาย = การส่งครั้งก่อน · ไม่ทราบวันที่ภาพ/ไม่ทราบรอบ → ไม่ตัดออก
+   */
+  const photoInRound = (photoIso, periodStart) => !photoIso || !periodStart || String(photoIso) >= String(periodStart);
+  /** หมายอะไร (ไม่สนใจ "และสำเนา...") — ใช้ดูว่าเป็นหมายชนิดเดียวกัน */
+  const summonTypeKey = (v) => toArabicDigits(thNorm(v)).replace(/\s+/g, '').toUpperCase().replace(/และสำเนา.*$/, '');
+  /**
+   * ภาพ (วันที่ photoIso, รหัส photoId) เป็นของหมายเดียวกันใน "รอบอื่น" หรือไม่
+   * sibs = หมายชนิดเดียวกันของคดี/ผู้รับ/บ้านเดียวกัน [{ period_start, report }]
+   *  - มีหมายเดียวกันนำเข้าในรอบที่ใหม่กว่า และภาพถ่ายตั้งแต่รอบนั้นเริ่ม → เป็นของรอบใหม่
+   *  - รอบก่อนรายงานด้วยภาพนี้ไปแล้ว → เป็นของรอบก่อน
+   */
+  function photoOfOtherRound(photoId, photoIso, it, sibs) {
+    const ps = it.period_start || '';
+    if (!ps) return false;
+    return (sibs || []).some((x) => {
+      const xs = x.period_start || '';
+      if (!xs || xs === ps) return false;
+      if (xs > ps) return Boolean(photoIso) && photoIso >= xs;
+      return ((x.report && x.report.photo_ids) || []).includes(photoId);
+    });
+  }
   const isTNo = (s) => { const c = caseNos(s); return c.length > 0 && c[0].isT; };
 
   // ---------------------------------------------------------------
@@ -1233,7 +1256,7 @@
     otherFromResult, isSignedResult, page2Mode, needsCourtOrder, effectiveFileType, receiptFriday, holidayName, shiftWorkday, thNorm, THAI_MONTHS, THAI_MONTHS_SHORT, RESULT_CODES, FILE_TYPES, POSTING_CHOICES, SEND_METHODS, UDON_POSTCODES, TEMPLATE_LABELS,
     toThaiDigits, toArabicDigits, ymd, toIso, todayIso, parseThaiTextDate, thaiDateLong, thaiDateParts, thaiDateText, thaiDateShort,
     bahtText, money2, moneyShort, parseMoney, resultText, resultCodeOf, isNoticeResult, cleanDistrict, cleanSubdistrict,
-    districtKey, subKey, postcodeFor, caseKindOf, parseAddress, isTNo, receiptText, fiscalYearBE, isEfilingCase, normReceipt, receiptDocText, parseReceiptRef, nextReceiptNo,
+    districtKey, subKey, postcodeFor, caseKindOf, parseAddress, photoInRound, photoOfOtherRound, summonTypeKey, isTNo, receiptText, fiscalYearBE, isEfilingCase, normReceipt, receiptDocText, parseReceiptRef, nextReceiptNo,
     parseIssuedSheet, parseAccExpenseSheet, parseCourtExcel, matchReceipts, normName, normCase, caseNos, caseKey,
     findRate, exceptionMoos, evaluateFreeSummonItems, isLocalAdminSummons, partyNames, freeClaimPlan, claimKeys, parseRateRows, parseRatesWorkbook, parseRatePdfLines,
     templateFor, computeMoney, buildDocData, docFileName,
