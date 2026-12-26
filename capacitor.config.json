@@ -6,5 +6,12 @@
     "SystemBars": {
       "insetsHandling": "disable"
     }
+  },
+  "ios": {
+    "contentInset": "never",
+    "backgroundColor": "#0f172a",
+    "scrollEnabled": true,
+    "limitsNavigationsToAppBoundDomains": false,
+    "preferredContentMode": "mobile"
   }
 }

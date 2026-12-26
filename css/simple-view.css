@@ -211,3 +211,19 @@ html.slts-simple :focus-visible { outline: 3px solid #93c5fd !important; outline
 @media (min-width: 769px) {
   html[data-device-mode="mobile"] .swal2-popup:not(.slts-admin) { max-width: min(720px, 96vw) !important; }
 }
+
+/* ---------- v2.18.0: แถบบนหน้ากล้อง (แอป / มือถือ) — เหลือ "เมนู" + "ออกจากระบบ" ชิดขวา ----------
+   ปุ่มคิวอัปโหลด / ฟอร์มข้อมูล / ค้นหา / แผนที่และเส้นทาง / สแกน QR ย้ายไปอยู่หมวด "งานส่งหมาย" ในหน้าเมนู */
+#cameraTopBar #btnCameraBgQueue, #cameraTopBar #btnEditMobileForm, #cameraTopBar #btnCameraCaseSearch,
+#cameraTopBar #btnCameraRouteMap, #cameraTopBar #btnCameraScanQR { display: none !important; }
+#cameraTopBar { padding-top: max(10px, env(safe-area-inset-top, 0px)) !important; }
+#cameraTopBar > div:last-child { gap: 10px !important; }
+#cameraTopBar #btnCameraMenu, #cameraTopBar #btnCameraAuth { height: 44px !important; border-radius: 14px !important; font-size: 15px !important; }
+#cameraTopBar #btnCameraMenu { width: auto !important; padding: 0 16px !important; gap: 8px; position: relative; background: rgba(255,255,255,.16) !important; border: 1px solid rgba(255,255,255,.28) !important; backdrop-filter: blur(6px); }
+#cameraTopBar #btnCameraMenu i, #cameraTopBar #btnCameraAuth i { font-size: 18px !important; }
+#cameraTopBar .cam-menu-label { font-size: 15px; font-weight: 700; letter-spacing: .2px; }
+#cameraTopBar #btnCameraAuth { width: 44px !important; background: rgba(220,38,38,.92) !important; border-color: rgba(255,255,255,.25) !important; }
+#cameraTopBar #cameraMenuPendingDot { width: 14px; height: 14px; top: -4px; right: -4px; }
+/* หัวข้อหมวดในหน้าเมนู */
+.slts-menu-label { font-size: 13px; font-weight: 800; color: var(--slts-muted); letter-spacing: .3px; margin: 10px 4px 0; text-align: left; }
+.slts-menu-label:first-child { margin-top: 0; }

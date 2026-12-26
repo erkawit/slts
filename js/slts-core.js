@@ -44,18 +44,42 @@
   // ------------------------------------------------------------------
   // ลิงก์รูปภาพ: รองรับทั้งภาพใน Neon (fileId = db-<id>-<sig>) และภาพเดิมใน Google Drive
   // ------------------------------------------------------------------
-  const isNeonPhoto = (id) => /^db-\d+-/.test(String(id || '').trim());
+  // v2.19: ทุกภาพ (Neon / Drive เข้ารหัส gd- / Drive เดิม) เปิดผ่าน /api/photo ของระบบเท่านั้น + แนบบัตรผ่านดูภาพ (k=)
+  const isNeonPhoto = (id) => /^(db-\d+-|gd-[A-Za-z0-9_-]+-[A-Za-z0-9]{16}$)/.test(String(id || '').trim());
+  const isDriveId = (id) => /^[A-Za-z0-9_-]{20,120}$/.test(String(id || '').trim());
+  const photoBase = () => (SLTS.apiBase() || location.origin) + '/api/photo?f=';
   window.sltsImgUrl = function (fileId, size) {
     const id = String(fileId || '').trim();
     if (!id) return '';
-    if (isNeonPhoto(id)) return SLTS.apiBase() + '/api/photo?f=' + encodeURIComponent(id);
-    return `https://lh3.googleusercontent.com/d/${id}=w${size || 1600}`;
+    // ลิงก์รูปแบบเดิม (sig 16 ตัว) เคยแคชถาวรในเบราว์เซอร์ และเลขซ้ำกันได้เมื่อสลับฐานข้อมูล → เติม v=2 เพื่อไม่ใช้แคชเก่า
+    // ต้องเป็นลิงก์เต็ม (https://…) เสมอ — หลายจุดในแอปตรวจว่าลิงก์ขึ้นต้นด้วย http ก่อนแสดงปุ่มดูภาพ
+    if (isNeonPhoto(id)) return SLTS.photo.url(photoBase() + encodeURIComponent(id) + (/^db-\d+-[A-Za-z0-9]{16}$/.test(id) ? '&v=2' : ''));
+    if (isDriveId(id)) return SLTS.photo.url(photoBase() + encodeURIComponent(id));
+    return '';
+  };
+  /**
+   * ลิงก์ภาพที่บันทึกไว้ในแถวข้อมูล อาจชี้ไปที่โดเมนของ deployment อื่น (ซึ่งต่อฐานข้อมูลคนละชุด → ภาพคนละคดี)
+   * ภาพ Neon จึงสร้างลิงก์ใหม่จาก fileId กับเซิร์ฟเวอร์ที่ใช้งานอยู่เสมอ
+   */
+  window.sltsFixPhotoUrl = function (url, fileId, size) {
+    const fid = String(fileId || '').trim();
+    if (isNeonPhoto(fid)) return window.sltsImgUrl(fid, size);
+    const m = String(url || '').match(/\/api\/photo\?(?:[^#]*&)?f=([^&#]+)/);
+    if (m) {
+      let id = m[1];
+      try { id = decodeURIComponent(id); } catch (_) {}
+      if (isNeonPhoto(id) || isDriveId(id)) return window.sltsImgUrl(id, size);
+    }
+    // ลิงก์ Google Drive เดิม → เปิดผ่านระบบแทน (ไฟล์ใน Drive ไม่เปิดแชร์สาธารณะแล้ว)
+    const d = String(url || '').match(/(?:drive\.google\.com\/(?:file\/d\/|thumbnail\?id=|uc\?(?:[^#]*&)?id=|open\?id=)|lh3\.googleusercontent\.com\/d\/)([A-Za-z0-9_-]{20,120})/);
+    if (d) return window.sltsImgUrl(d[1], size);
+    if (fid && isDriveId(fid)) return window.sltsImgUrl(fid, size);
+    return url || '';
   };
   window.sltsThumbUrl = function (fileId, size) {
     const id = String(fileId || '').trim();
     if (!id) return '';
-    if (isNeonPhoto(id)) return window.sltsImgUrl(id, size);
-    return `https://drive.google.com/thumbnail?id=${id}&sz=w${size || 800}`;
+    return window.sltsImgUrl(id, size);
   };
 
   // ------------------------------------------------------------------
@@ -125,7 +149,9 @@
 
   window.fetch = function (input, init) {
     const url = typeof input === 'string' ? input : (input && input.url) || String(input || '');
+    if (/\/api\/photo\?/.test(url) && typeof input === 'string' && SLTS.photo) return nativeFetch(SLTS.photo.url(url), init); // v2.19: แนบบัตรผ่านดูภาพ
     if (!isApiRequest(url)) return nativeFetch(input, init);
+    const wantsTicket = typeof (init && init.body) === 'string' && /"action"\s*:\s*"(login|google_login|photo_ticket)"/.test(init.body);
     let search = '';
     try { search = new URL(url, location.href).search; } catch (_) {}
     const opts = Object.assign({}, init || {});
@@ -141,6 +167,7 @@
         res.clone().json().then((j) => { if (j && j.code === 'AUTH_REQUIRED') SLTS.auth.onExpired(); }).catch(() => {});
       }
       if (res.ok) SLTS.net && SLTS.net._markOnline();
+      if (res.ok && wantsTicket) res.clone().json().then((j) => { if (j && j.photoTicket) SLTS.photo.set(j.photoTicket, j.photoTicketExp); }).catch(() => {});
       return res;
     });
   };
@@ -165,6 +192,73 @@
       clearTimeout(t);
     }
   };
+
+  // ------------------------------------------------------------------
+  // v2.19: บัตรผ่านดูภาพ — ภาพทุกภาพต้องเปิดผ่านระบบโดยผู้ที่เข้าสู่ระบบแล้วเท่านั้น
+  //  - เว็บ: เซิร์ฟเวอร์ตั้งคุกกี้ HttpOnly ให้อัตโนมัติ · แอป (คนละโดเมน): แนบ k=<บัตรผ่าน> ท้ายลิงก์ภาพ
+  //  - บัตรผ่านอายุ 7 วัน ต่ออายุเองเมื่อเหลือน้อยกว่า 2 วัน · ออกจากระบบ = ลบทิ้ง
+  // ------------------------------------------------------------------
+  const PT_KEY = 'slts_photo_ticket';
+  const PHOTO_PATH_RE = /\/api\/photo\?/;
+  let ptInflight = null;
+  SLTS.photo = {
+    get() {
+      try { const j = JSON.parse(safeGet(PT_KEY) || 'null'); if (j && j.t && j.exp * 1000 > Date.now() + 60000) return j; } catch (_) {}
+      return null;
+    },
+    set(t, exp) { if (t && exp) safeSet(PT_KEY, JSON.stringify({ t, exp })); },
+    clear() { safeDel(PT_KEY); },
+    /** ลิงก์ภาพของระบบ + k= (ถ้ามีบัตรผ่าน) */
+    url(u) {
+      const s = String(u || '');
+      if (!PHOTO_PATH_RE.test(s)) return s;
+      const p = SLTS.photo.get();
+      if (!p) return s;
+      if (/[?&]k=/.test(s)) return s.replace(/([?&])k=[^&#]*/, '$1k=' + encodeURIComponent(p.t));
+      return s + (s.includes('?') ? '&' : '?') + 'k=' + encodeURIComponent(p.t);
+    },
+    /** ขอ/ต่ออายุบัตรผ่าน (ครั้งเดียวพร้อมกัน) */
+    ensure(force) {
+      const cur = SLTS.photo.get();
+      if (!force && cur && cur.exp * 1000 - Date.now() > 2 * 86400000) return Promise.resolve(cur);
+      if (!SLTS.auth.getToken()) return Promise.resolve(null);
+      if (ptInflight) return ptInflight;
+      ptInflight = SLTS.api('photo_ticket', {}, { timeoutMs: 15000 }).then((r) => {
+        if (r && r.photoTicket) { SLTS.photo.set(r.photoTicket, r.photoTicketExp); return SLTS.photo.get(); }
+        return cur;
+      }).catch(() => cur).finally(() => { ptInflight = null; });
+      return ptInflight;
+    },
+  };
+  // ออกจากระบบ / token หมดอายุ → ลบบัตรผ่านดูภาพด้วย
+  const authClear = SLTS.auth.clear; const authSet = SLTS.auth.setToken;
+  const dropPhotoCache = () => { try { if (window.caches) caches.delete('slts-photos'); } catch (_) {} };
+  SLTS.auth.clear = function () { SLTS.photo.clear(); dropPhotoCache(); return authClear.apply(this, arguments); };
+  SLTS.auth.setToken = function (t) { if (!t) { SLTS.photo.clear(); dropPhotoCache(); } return authSet.apply(this, arguments); };
+
+  // ภาพที่โหลดไม่ขึ้นเพราะยังไม่มีบัตรผ่าน (ภาพที่แสดงก่อนได้บัตรผ่าน / ลิงก์เก่าที่ไม่มี k=) → ขอบัตรแล้วลองใหม่ 1 ครั้ง
+  document.addEventListener('error', (ev) => {
+    const img = ev.target;
+    if (!img || img.tagName !== 'IMG' || img.dataset.sltsPtRetry) return;
+    const src = img.getAttribute('src') || '';
+    if (!PHOTO_PATH_RE.test(src)) return;
+    img.dataset.sltsPtRetry = '1';
+    SLTS.photo.ensure(!SLTS.photo.get()).then((p) => { if (p) img.src = SLTS.photo.url(src); });
+  }, true);
+  // แอป (คนละโดเมน ส่งคุกกี้ไม่ได้): เติม k= ให้ <img> ที่เพิ่งใส่ลงหน้า ก่อนเบราว์เซอร์เริ่มโหลด
+  if (SLTS.isNative || (SLTS.apiBase() && (() => { try { return new URL(SLTS.apiBase()).origin !== location.origin; } catch (_) { return false; } })())) {
+    const fix = (img) => { const s = img.getAttribute && img.getAttribute('src'); if (s && PHOTO_PATH_RE.test(s) && !/[?&]k=/.test(s) && SLTS.photo.get()) img.setAttribute('src', SLTS.photo.url(s)); };
+    try {
+      new MutationObserver((muts) => {
+        for (const m of muts) {
+          if (m.type === 'attributes') { fix(m.target); continue; }
+          m.addedNodes.forEach((n) => { if (n.nodeType !== 1) return; if (n.tagName === 'IMG') fix(n); else if (n.querySelectorAll) n.querySelectorAll('img').forEach(fix); });
+        }
+      }).observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['src'] });
+    } catch (_) {}
+  }
+  // ขอ/ต่ออายุบัตรผ่านตอนเปิดแอป (ไม่บล็อกการทำงาน)
+  setTimeout(() => { SLTS.photo.ensure(); }, 300);
 
   // ------------------------------------------------------------------
   // ตรวจสัญญาณอินเทอร์เน็ตจริง
@@ -388,7 +482,13 @@
       const devName = String(rec.fileName || 'photo.jpg').replace(/\.jpg$/i, '') +
         `_${stamp.getFullYear()}${p(stamp.getMonth() + 1)}${p(stamp.getDate())}-${p(stamp.getHours())}${p(stamp.getMinutes())}${p(stamp.getSeconds())}.jpg`;
       const plugins = (window.Capacitor && window.Capacitor.Plugins) || {};
-      if (SLTS.isNative && plugins.Filesystem) {
+      let savedUri = '';
+      if (SLTS.isNative && plugins.SltsNative) {
+        // แอป Android: บันทึกลงคลังภาพของโทรศัพท์ (Pictures/SLTS) — เปิดดูได้จากแอปแกลเลอรี
+        const b64 = (await blobToDataUrl(rec.blob)).split(',')[1];
+        const r = await plugins.SltsNative.saveImage({ base64: b64, fileName: devName });
+        savedUri = (r && r.uri) || 'saved';
+      } else if (SLTS.isNative && plugins.Filesystem) {
         const b64 = (await blobToDataUrl(rec.blob)).split(',')[1];
         await plugins.Filesystem.writeFile({ path: 'SLTS/' + devName, data: b64, directory: 'DOCUMENTS', recursive: true });
       } else if (force && navigator.canShare && SLTS.platform === 'ios-web') {
@@ -401,8 +501,8 @@
         document.body.appendChild(a); a.click(); a.remove();
         setTimeout(() => URL.revokeObjectURL(url), 10000);
       }
-      await SLTS.vault.setStatus(id, rec.status, { savedToDevice: true });
-      return true;
+      await SLTS.vault.setStatus(id, rec.status, { savedToDevice: true, galleryUri: savedUri || undefined });
+      return savedUri || true;
     },
     /**
      * กู้คืนงานที่ภาพยังอยู่ในคลังแต่หายจากคิว (เช่น ปิดแอปตอนกำลังบันทึกคิว)

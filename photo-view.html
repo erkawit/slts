@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' blob:; style-src 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src 'self'">
+<title>ภาพส่งหมาย — SLTS</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #0b1220; color: #e2e8f0; font-family: 'Sarabun', system-ui, sans-serif; }
+  .wrap { min-height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: 16px; box-sizing: border-box; text-align: center; }
+  img { max-width: 100%; max-height: calc(100vh - 90px); border-radius: 10px; box-shadow: 0 10px 40px rgba(0,0,0,.5); }
+  a.btn { display: inline-block; background: #2563eb; color: #fff; text-decoration: none; padding: 10px 20px; border-radius: 10px; font-weight: 700; }
+  .muted { color: #94a3b8; font-size: 14px; }
+</style>
+</head>
+<body>
+<div class="wrap" id="box"><div class="muted">กำลังเปิดภาพ...</div></div>
+<script>
+(function () {
+  var box = document.getElementById('box');
+  var f = new URLSearchParams(location.search).get('f') || '';
+  function msg(html) { box.innerHTML = html; }
+  var token = '';
+  try { token = localStorage.getItem('slts_auth_token') || ''; } catch (e) {}
+  if (!f) return msg('<div>ไม่พบรหัสภาพ</div>');
+  if (!token) {
+    return msg('<div style="font-size:18px;font-weight:700">ภาพนี้เปิดดูได้เฉพาะผู้ที่เข้าสู่ระบบ SLTS</div>' +
+      '<div class="muted">ภาพส่งหมายทุกภาพเข้ารหัสและเปิดดูผ่านระบบเท่านั้น</div><a class="btn" href="/">เข้าสู่ระบบ</a>');
+  }
+  fetch('/api/photo?f=' + encodeURIComponent(f), { headers: { Authorization: 'Bearer ' + token }, cache: 'no-store' })
+    .then(function (r) {
+      if (r.status === 401) throw new Error('auth');
+      if (!r.ok) throw new Error('http');
+      return r.blob();
+    })
+    .then(function (b) {
+      var img = new Image(); img.alt = 'ภาพส่งหมาย'; img.src = URL.createObjectURL(b);
+      box.innerHTML = ''; box.appendChild(img);
+    })
+    .catch(function (e) {
+      msg(e.message === 'auth'
+        ? '<div style="font-size:18px;font-weight:700">เซสชันหมดอายุ</div><a class="btn" href="/">เข้าสู่ระบบใหม่</a>'
+        : '<div>ไม่พบภาพ หรือเปิดภาพไม่ได้</div>');
+    });
+})();
+</script>
+</body>
+</html>

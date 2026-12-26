@@ -20,10 +20,36 @@ const STATIC_ASSETS = [
   'version.json',
   'css/style.css',
   'css/simple-view.css',
+  'css/official.css',
+  'css/pc-theme.css',
+  'css/manual.css',
+  'css/app-v27.css',
   'js/config.js',
   'js/slts-core.js',
   'js/slts-geo.js',
   'js/slts-features.js',
+  'js/slts-issued-route.js',
+  'js/slts-manual-pin.js',
+  'js/slts-camzoom.js',
+  'js/slts-field-report.js',
+  'js/slts-web-parity.js',
+  'js/slts-route-screen.js',
+  'js/slts-photo-audit.js',
+  'js/slts-fullscreen.js',
+  'js/slts-dialog.js',
+  'js/slts-permissions.js',
+  'js/slts-lifecycle.js',
+  'js/slts-ios.js',
+  'js/report-logic.js',
+  'js/report-receipt.js',
+  'js/report-docx.js',
+  'js/report-xlsx.js',
+  'js/report-exports.js',
+  'js/slts-report.js',
+  'js/pc-sidebar.js',
+  'js/slts-apk-download.js',
+  'js/slts-manual.js',
+  'manual/manual.json',
   'js/app.js',
   'js/data.js',
   'js/watermark.js',
@@ -31,12 +57,15 @@ const STATIC_ASSETS = [
   'js/map.js',
   'js/vendor/qrcode.js',
   'js/vendor/jsQR.js',
-  'img/logo.png'
+  'img/logo.png',
+  'img/favicon-32.png',
+  'img/icon-192.png',
+  'favicon.ico'
 ];
 
 const CDN_HOSTS = [
   'cdn.tailwindcss.com', 'code.jquery.com', 'cdn.datatables.net', 'cdnjs.cloudflare.com',
-  'cdn.jsdelivr.net', 'unpkg.com'
+  'cdn.jsdelivr.net', 'unpkg.com', 'cdn.sheetjs.com'
 ];
 
 self.addEventListener('install', (event) => {
@@ -52,7 +81,7 @@ self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches.keys().then((names) => Promise.all(
       names.map((name) => {
-        if (name !== CACHE_NAME && name !== CDN_CACHE && name !== 'slts-offline-backup') {
+        if (name !== CACHE_NAME && name !== CDN_CACHE && name !== 'slts-offline-backup' && name !== 'slts-photos') {
           return caches.delete(name);
         }
         return null;
@@ -61,10 +90,31 @@ self.addEventListener('activate', (event) => {
   );
 });
 
+const PHOTO_CACHE = 'slts-photos';
+const PHOTO_CACHE_MAX = 400; // จำนวนภาพสูงสุดในเครื่อง (เก่าสุดถูกลบก่อน)
+async function trimPhotoCache(cache) {
+  const keys = await cache.keys();
+  for (let i = 0; i < keys.length - PHOTO_CACHE_MAX; i++) await cache.delete(keys[i]);
+}
+
 self.addEventListener('fetch', (event) => {
   const req = event.request;
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
+
+  // v2.19: ภาพส่งหมาย (/api/photo) — แคชในเครื่องตามรหัสภาพ (ไม่รวมบัตรผ่าน k=) เปิดซ้ำได้ทันที/ดูออฟไลน์ได้
+  //        ล้างทิ้งเมื่อออกจากระบบ (หน้าเว็บสั่ง caches.delete('slts-photos'))
+  if (url.origin === self.location.origin && url.pathname === '/api/photo' && url.searchParams.get('f') && !url.searchParams.get('download')) {
+    const key = new Request(self.location.origin + '/api/photo?f=' + encodeURIComponent(url.searchParams.get('f')));
+    event.respondWith(caches.open(PHOTO_CACHE).then(async (cache) => {
+      const hit = await cache.match(key);
+      if (hit) return hit;
+      const res = await fetch(req);
+      if (res && res.status === 200 && /^image\//.test(res.headers.get('content-type') || '')) cache.put(key, res.clone()).then(() => trimPhotoCache(cache)).catch(() => {});
+      return res;
+    }));
+    return;
+  }
 
   // ไม่ยุ่งกับ API ของระบบ, Apps Script และไฟล์ภาพจาก Google
   if (url.pathname.startsWith('/api/') || url.hostname.includes('script.google.com') ||
