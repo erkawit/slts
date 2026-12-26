@@ -11,3 +11,6 @@ public/
 .vercel
 .env*
 .agents/
+
+*.jks
+*.jks.base64.txt

@@ -8,7 +8,8 @@
     "size": 10352089,
     "minAndroid": "7.0",
     "url": "https://raw.githubusercontent.com/erkawit/slts/apk-release/SLTS-v2.20.0.apk",
-    "certSha1": "67fc11f7f082d5e6e8063f8452c2c2b813d1a70b"
+    "certSha1": "0e08be4ce1be753ece67423a6969ebd19dd08e2b",
+    "reinstallBefore": "2.20.1"
   },
   "releases": [
     {

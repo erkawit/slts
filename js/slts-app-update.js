@@ -164,20 +164,21 @@
     if (closed && cmpVer(apk.version, closed) <= 0) return;
 
     const phone = SLTS.platform === 'android-web';
+    const reinstall = window.SltsApk.needsReinstall(apk); // ต้องถอนแอปเดิม → เปิดหน้าขั้นตอนก่อน ไม่ให้ดาวน์โหลดทันที
     const box = document.createElement('div');
     box.id = 'sltsApkNotice';
     box.className = 'slts-apk-notice';
     box.setAttribute('role', 'status');
     box.innerHTML = `<i class="fa-brands fa-android" aria-hidden="true"></i>
-      <div class="slts-apk-notice-t"><b>แอป Android รุ่นใหม่ v${esc(apk.version)}</b><small>ติดตั้งทับของเดิมได้ ข้อมูลไม่หาย</small></div>
-      ${phone ? `<a href="${esc(apk.url)}" download rel="noopener">ดาวน์โหลด</a>` : '<button type="button" data-open>ดาวน์โหลด</button>'}
+      <div class="slts-apk-notice-t"><b>แอป Android รุ่นใหม่ v${esc(apk.version)}</b><small>${reinstall ? `แอปก่อน v${esc(apk.reinstallBefore)}: ส่งภาพให้ครบ แล้วถอนแอปเดิมก่อน` : 'ติดตั้งทับของเดิมได้ ข้อมูลไม่หาย'}</small></div>
+      ${phone && !reinstall ? `<a href="${esc(apk.url)}" download rel="noopener">ดาวน์โหลด</a>` : '<button type="button" data-open>ดาวน์โหลด</button>'}
       <button type="button" class="x" data-x aria-label="ปิดการแจ้งเตือน">&times;</button>`;
     const dismiss = () => { try { localStorage.setItem(NOTICE_KEY, apk.version); } catch (_) {} box.remove(); };
     box.querySelector('[data-x]').addEventListener('click', dismiss);
     const link = box.querySelector('a');
     if (link) link.addEventListener('click', () => setTimeout(dismiss, 500));
     const open = box.querySelector('[data-open]');
-    if (open) open.addEventListener('click', () => { dismiss(); window.SltsApk.open(); }); // คอม: หน้าดาวน์โหลดมี QR ให้โทรศัพท์สแกน
+    if (open) open.addEventListener('click', () => { dismiss(); window.SltsApk.open(); }); // หน้าดาวน์โหลด: ขั้นตอนติดตั้ง + QR ให้โทรศัพท์สแกน
     document.body.appendChild(box);
   }
 
