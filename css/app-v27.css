@@ -562,6 +562,7 @@ body.hardware-landscape .slts-zoombar { position: fixed; left: 50%; top: max(8px
 
 /* v2.20.1: แจ้ง APK รุ่นใหม่บนเว็บ + แถบความคืบหน้าดาวน์โหลดในแอป */
 .slts-apk-notice { position: fixed; top: calc(10px + env(safe-area-inset-top, 0px)); left: 50%; transform: translateX(-50%); z-index: 9000000; width: min(94vw, 460px); box-sizing: border-box; display: flex; align-items: center; gap: 10px; padding: 10px 8px 10px 14px; background: #fff; color: #0f172a; border: 1px solid #cbd5e1; border-left: 4px solid #15803d; border-radius: 10px; box-shadow: 0 8px 24px rgba(15,23,42,.22); font-family: 'Sarabun', system-ui, sans-serif; }
+@media (min-width: 769px) { .slts-apk-notice { top: auto; bottom: 20px; z-index: 1000; } } /* คอม: ใต้หน้าต่าง SweetAlert (1060) ไม่บังแถบบน */
 .slts-apk-notice > i { font-size: 24px; color: #15803d; }
 .slts-apk-notice-t { flex: 1; min-width: 0; line-height: 1.35; }
 .slts-apk-notice-t b { display: block; font-size: 14px; }
