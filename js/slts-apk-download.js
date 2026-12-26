@@ -50,6 +50,9 @@
     } catch (_) { return ''; }
   }
 
+  // เปลี่ยนกุญแจลงนามใน v2.20.1: แอปรุ่นก่อน apk.reinstallBefore ติดตั้งทับไม่ได้ ต้องถอนก่อน
+  const needsReinstall = (apk) => Boolean(apk.reinstallBefore && cmpVer(apk.version, apk.reinstallBefore) >= 0);
+
   function apkCard(apk) {
     if (!apk || !apk.url) {
       return `<div class="apk-card apk-card-empty"><i class="fa-solid fa-circle-info"></i> ยังไม่มีไฟล์ APK ให้ดาวน์โหลด — ติดต่อผู้ดูแลระบบ</div>`;
@@ -70,7 +73,9 @@
         <ol class="apk-steps">
           <li>ดาวน์โหลดไฟล์ลงโทรศัพท์ (สแกน QR ด้านขวา) หรือดาวน์โหลดลงเครื่องนี้แล้วส่งต่อให้ผู้ใช้</li>
           <li>แตะไฟล์เพื่อติดตั้ง — ถ้าเครื่องถาม ให้อนุญาต "ติดตั้งแอปที่ไม่รู้จัก" สำหรับแอปที่เปิดไฟล์</li>
-          <li>มีแอปอยู่แล้ว ติดตั้งทับได้เลย ข้อมูลและภาพในเครื่องไม่หาย (ไม่ต้องถอนแอปเดิม)</li>
+          ${needsReinstall(apk)
+    ? `<li><b>ใช้แอปรุ่นก่อน v${esc(apk.reinstallBefore)} อยู่:</b> ส่งภาพที่ "รอส่ง" ให้ครบก่อน แล้วถอนแอปเดิมจึงติดตั้งรุ่นนี้ (ทำครั้งเดียว) — ถอนแอปแล้วภาพที่ยังไม่ส่งและการตั้งค่าในแอปจะหาย</li>`
+    : '<li>มีแอปอยู่แล้ว ติดตั้งทับได้เลย ข้อมูลและภาพในเครื่องไม่หาย (ไม่ต้องถอนแอปเดิม)</li>'}
         </ol>
       </div>
       ${qr ? `<div class="apk-qr">${qr}<small>สแกนด้วยโทรศัพท์<br>เพื่อดาวน์โหลด</small></div>` : ''}
@@ -168,6 +173,6 @@
     }
   }
 
-  window.SltsApk = { open, available: () => !isNative() && !isIOS(), _cmpVer: cmpVer, _kindOf: kindOf, _thDate: thDate };
+  window.SltsApk = { open, needsReinstall, available: () => !isNative() && !isIOS(), _cmpVer: cmpVer, _kindOf: kindOf, _thDate: thDate };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();
 })();
