@@ -180,6 +180,7 @@ html body .swal2-container.slts-fs-c.slts-fs-c-sheet { padding: 0 !important; al
 .slts-ct-body i { width: 14px; text-align: center; opacity: .8; margin-right: 3px; }
 .slts-ct-warn { color: #fcd34d; font-size: 11.5px; }
 .slts-ct-next { margin-top: 4px; border: 0; border-radius: 10px; background: #059669; color: #fff; font-weight: 700; padding: 8px 10px; text-align: left; }
+.slts-ct-same { display: block; margin-left: 20px; font-size: 11px; font-weight: 600; opacity: .9; }
 .slts-ct.min .slts-ct-body { display: none; }
 .slts-ct.min .slts-ct-ic[data-ct="min"] i { transform: rotate(180deg); }
 #cameraModal.has-ct #liveCompassWrapper, #cameraModal.has-ct #btnCameraGpsMini { margin-top: var(--ct-h, 0px); transition: margin-top .15s; }

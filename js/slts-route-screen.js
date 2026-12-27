@@ -304,10 +304,18 @@
   function camStops() { const S = APP() || {}; return S.currentRouteStops || []; }
   function findStopIdx(id) { return camStops().findIndex((s) => s && s.id === id); }
   const isDone = (s) => s && (s.deliveryStatus === 'uploaded' || s.deliveryStatus === 'captured_offline');
+  const samePlace = (a, b) => Boolean(window.sltsSamePersonHouse && window.sltsSamePersonHouse(a, b));
+  /** หมายถัดไปที่ยังไม่ถ่าย: ผู้รับชื่อเดียวกันและบ้านเดียวกัน 100% ก่อน ถ้าไม่มีใช้ลำดับเส้นทาง */
   function nextPending(fromIdx) {
-    const st = camStops();
-    for (let k = 1; k <= st.length; k++) { const i = (fromIdx + k) % st.length; const s = st[i]; if (s && s.caseNumber && !s.isStart && !isDone(s)) return i; }
-    return -1;
+    const st = camStops(); const cur = st[fromIdx];
+    let first = -1;
+    for (let k = 1; k <= st.length; k++) {
+      const i = (fromIdx + k) % st.length; const s = st[i];
+      if (!s || !s.caseNumber || s.isStart || isDone(s)) continue;
+      if (samePlace(cur, s)) return i;
+      if (first < 0) first = i;
+    }
+    return first;
   }
   function camVisible() { const m = document.getElementById('cameraModal'); return !!(m && !m.classList.contains('hidden')); }
   function renderCamTarget() {
@@ -359,7 +367,7 @@
         ${s.recipient ? `<div class="slts-ct-recip"><i class="fa-solid fa-user"></i> ผู้รับหมาย: <b>${escH(s.recipient)}</b></div>` : ''}
         <div><i class="fa-solid fa-location-dot"></i> ${escH(s.locationText || '-')}</div>
         ${s.lat ? '' : '<div class="slts-ct-warn"><i class="fa-solid fa-circle-exclamation"></i> ยังไม่มีหมุด — ถ่ายแล้วระบบปักหมุดจากตำแหน่งที่ถ่าย</div>'}
-        ${nx ? `<button type="button" class="slts-ct-next" data-ct="next"><i class="fa-solid fa-forward"></i> หมายถัดไป: ${escH(nx.caseNumber)}</button>` : ''}
+        ${nx ? `<button type="button" class="slts-ct-next" data-ct="next"><i class="fa-solid fa-forward"></i> หมายถัดไป: ${escH(nx.caseNumber)}${samePlace(s, nx) ? '<small class="slts-ct-same">ผู้รับและบ้านเดียวกัน</small>' : ''}</button>` : ''}
       </div>`;
   }
   function showCamTarget(stopIndex) {

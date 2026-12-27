@@ -736,6 +736,25 @@ function sltsNameOf(v) {
   return t.trim() || String(v || '');
 }
 window.sltsRoleOf = sltsRoleOf; window.sltsNameOf = sltsNameOf;
+/** บ้านเดียวกัน 100%: บ้านเลขที่ (รวมทับ/ตัวอักษรต่อท้าย) หมู่ ตำบล อำเภอ จังหวัด ต้องมีและตรงกันทุกค่า — ข้อมูลไม่ครบถือว่าไม่ตรง */
+function sltsHouseExact(a, b) {
+  const key = (s) => {
+    const t = String((s && s.locationText) || '').replace(/[๐-๙]/g, (d) => String('๐๑๒๓๔๕๖๗๘๙'.indexOf(d))).replace(/^\s*(บ้านเลขที่|เลขที่)\s*/, '').trim();
+    const pick = (re) => (t.match(re) || [])[1] || '';
+    const bare = (v) => String(v || '').replace(/^\s*(ตำบล|แขวง|อำเภอ|เขต|จังหวัด|[ตอจ]\.)\s*/, '').trim();
+    const house = pick(/^(\d+(?:\s*[/-]\s*\d+)*(?:\s*[ก-ฮA-Za-z](?=\s|$))?)/).replace(/\s+/g, '').replace(/-/g, '/');
+    const moo = pick(/(?:^|\s)(?:ม\.|หมู่(?:ที่)?)\s*(\d+)/);
+    return [house, moo && String(Number(moo)), bare(s && s.subdistrict) || pick(/(?:ต\.|ตำบล|แขวง)\s*(\S+)/), bare(s && s.district) || pick(/(?:อ\.|อำเภอ|เขต)\s*(\S+)/), bare(s && s.province) || pick(/(?:จ\.|จังหวัด)\s*(\S+)/)];
+  };
+  const A = key(a), B = key(b);
+  return A.every((v, i) => v && v === B[i]);
+}
+/** ผู้รับหมายคนเดียวกัน (เทียบชื่อ ไม่รวมฐานะ เช่น "จำเลยที่ 3") และบ้านเดียวกัน 100% */
+function sltsSamePersonHouse(a, b) {
+  const x = sltsRecipKey(sltsNameOf(a && a.recipient)), y = sltsRecipKey(sltsNameOf(b && b.recipient));
+  return Boolean(x) && x === y && sltsHouseExact(a, b);
+}
+window.sltsSamePersonHouse = sltsSamePersonHouse;
 window.sltsActiveStop = sltsActiveStop;
 
 // v2.9.5: ภาพที่ผู้ใช้ "เอาออกจากหมายนี้" แล้ว — ไม่ให้ระบบจับคู่ภาพนั้นกลับมาใส่หมายนี้อีก
@@ -16203,6 +16222,8 @@ window.openLastCapturedPhoto = async function (e) {
   const plug = sltsNativePlugin();
   const uri = (state.lastCapturedPhoto && state.lastCapturedPhoto.uri) || localStorage.getItem('slts_last_photo_uri') || '';
   if (plug) {
+    // ยังไม่ได้สิทธิ์คลังภาพ → ขอก่อนเปิด (ไม่อนุญาตก็ยังเปิดดูด้วยแอปแกลเลอรีของเครื่องได้)
+    try { const st = await plug.permissionStatus(); if (st && st.photos === false) await plug.requestAppPermissions(); } catch (_) {}
     try { await plug.openGallery({ uri }); return; } catch (err) { console.warn('[Gallery] open failed', err); }
   }
   if (window.SLTSUI && typeof SLTSUI.openVault === 'function') return SLTSUI.openVault();
