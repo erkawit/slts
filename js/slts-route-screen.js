@@ -344,18 +344,18 @@
     card.dataset.sig = sig;
     const pos = camStops().filter((x) => x && x.caseNumber && !x.isStart);
     const order = pos.indexOf(s) + 1;
+    const role = s.recipient && window.sltsRoleOf ? sltsRoleOf(s.recipient) : '';
     card.classList.toggle('done', done);
     card.innerHTML = `
       <div class="slts-ct-top">
         <span class="slts-ct-no">${order > 0 ? order : '•'}</span>
         <b class="slts-ct-case">${escH(s.caseNumber)}</b>
-        ${s.recipient && window.sltsRoleOf && sltsRoleOf(s.recipient) ? `<span class="slts-ct-role">${escH(sltsRoleOf(s.recipient))}</span>` : ''}
-        ${s.summonType ? `<span class="slts-ct-tag">${escH(s.summonType)}</span>` : ''}
         ${done ? '<span class="slts-ct-ok"><i class="fa-solid fa-circle-check"></i> ถ่ายแล้ว</span>' : ''}
         <button type="button" class="slts-ct-ic" data-ct="map" aria-label="กลับแผนที่"><i class="fa-solid fa-map-location-dot"></i></button>
         <button type="button" class="slts-ct-ic" data-ct="min" aria-label="ย่อ/ขยาย"><i class="fa-solid fa-chevron-up"></i></button>
       </div>
       <div class="slts-ct-body">
+        ${role || s.summonType ? `<div class="slts-ct-sub">${role ? `<span class="slts-ct-role">${escH(role)}</span>` : ''}${s.summonType ? `<span class="slts-ct-tag">${escH(s.summonType)}</span>` : ''}</div>` : ''}
         ${s.recipient ? `<div class="slts-ct-recip"><i class="fa-solid fa-user"></i> ผู้รับหมาย: <b>${escH(s.recipient)}</b></div>` : ''}
         <div><i class="fa-solid fa-location-dot"></i> ${escH(s.locationText || '-')}</div>
         ${s.lat ? '' : '<div class="slts-ct-warn"><i class="fa-solid fa-circle-exclamation"></i> ยังไม่มีหมุด — ถ่ายแล้วระบบปักหมุดจากตำแหน่งที่ถ่าย</div>'}
