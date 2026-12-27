@@ -169,9 +169,11 @@ html body .swal2-container.slts-fs-c.slts-fs-c-sheet { padding: 0 !important; al
 .slts-ct.done { border-color: rgba(16,185,129,.7); }
 .slts-ct-top { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .slts-ct-no { flex: none; min-width: 22px; height: 22px; padding: 0 5px; border-radius: 11px; background: #2563eb; font-weight: 800; font-size: 11px; display: grid; place-items: center; }
-.slts-ct-case { font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.slts-ct-tag { flex: none; font-size: 10px; padding: 1px 6px; border-radius: 8px; background: rgba(255,255,255,.16); }
-.slts-ct-ok { flex: none; font-size: 11px; color: #6ee7b7; font-weight: 700; }
+.slts-ct-case { min-width: 0; font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* ประเภทหมายอยู่แถวของตัวเอง ยาวเกินจอให้ตัดด้วย … (เดิมอยู่แถวบน ดันปุ่มย่อ/ขยายล้นขวาและบีบเลขคดีจนหาย) */
+.slts-ct-sub { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.slts-ct-tag { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10px; padding: 1px 6px; border-radius: 8px; background: rgba(255,255,255,.16); }
+.slts-ct-ok { flex: none; white-space: nowrap; font-size: 11px; color: #6ee7b7; font-weight: 700; }
 .slts-ct-ic { margin-left: auto; flex: none; width: 32px; height: 30px; border-radius: 9px; border: 0; background: rgba(255,255,255,.14); color: #fff; }
 .slts-ct-ic + .slts-ct-ic { margin-left: 4px; }
 .slts-ct-body { margin-top: 6px; display: flex; flex-direction: column; gap: 3px; line-height: 1.35; }
@@ -400,7 +402,6 @@ html.slts-need-login, html.slts-need-login body { overflow: hidden !important; }
 .slts-mrecip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
 .slts-mrecip .slts-role, .slts-ct-role { flex: none; background: #1e40af; color: #fff; border-radius: 6px; padding: 0 6px; font-size: 10.5px; font-weight: 700; line-height: 1.6; }
 .slts-mrecip .slts-mstype { flex: none; font-style: normal; color: #64748b; font-size: 10px; margin-left: auto; }
-.slts-ct-role { margin-left: 4px; }
 .slts-ct-recip b { color: #fde68a; }
 .slts-ct-role { background: #f59e0b; color: #111827; }
 
