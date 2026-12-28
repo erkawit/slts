@@ -64,9 +64,11 @@ function buildSite() {
     DOCXSIZE: mb(fs.statSync(path.join(root, manual.files.docx)).size),
   };
   // apk.reinstallBefore: แอปรุ่นก่อนหน้านี้ใช้กุญแจลงนามคนละชุด ติดตั้งทับไม่ได้
+  const verNum = (v) => String(v).split('.').reduce((n, p) => n * 1000 + (parseInt(p, 10) || 0), 0);
+  const needsReinstall = apk && apk.reinstallBefore && verNum(apk.version) >= verNum(apk.reinstallBefore); // เงื่อนไขเดียวกับ js/slts-apk-download.js
   const apkLink = apk && apk.url
     ? `<a href="${esc(apk.url)}">ดาวน์โหลดแอป v${esc(apk.version)}</a><small>${apk.size ? `${mb(apk.size)} · ` : ''}Android ${esc(apk.minAndroid || '7.0')} ขึ้นไป${
-      apk.reinstallBefore ? `<br>ถ้าใช้แอปรุ่นก่อน v${esc(apk.reinstallBefore)} ให้ส่งภาพที่ "รอส่ง" จนครบ แล้วถอนแอปเดิมก่อนติดตั้ง` : ''}</small>`
+      needsReinstall ? `<br>ถ้าใช้แอปรุ่นก่อน v${esc(apk.reinstallBefore)} ให้ส่งภาพที่ "รอส่ง" จนครบ แล้วถอนแอปเดิมก่อนติดตั้ง` : ''}</small>`
     : '<a href="/guide?view=android">อ่านคู่มือแอป</a>';
 
   fs.mkdirSync(path.join(publicDir, 'site'), { recursive: true });
