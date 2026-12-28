@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<script>
+/* หน้านี้แทนที่หน้าโปรแกรมเดิมที่ "/" — ลิงก์และทางเข้าเดิมต้องไปถึงโปรแกรม (/app) เหมือนเดิม:
+   ไอคอนที่ติดตั้งบนหน้าจอหลัก, ลิงก์/QR แชร์เส้นทาง, ลิงก์ที่เปิดจาก LINE, แท็บโปรแกรมที่ค้างไว้แล้วรีเฟรช */
+(function () {
+  var q = location.search, h = location.hash, s = history.state || {}, m;
+  var installed = navigator.standalone === true || (window.matchMedia && matchMedia('(display-mode: standalone)').matches);
+  if (installed || s.sltsGuard || s.sltsRouteScreen || /[?&](share|openExternalBrowser|forceTablet)=/.test(q) || /share=/.test(h)) location.replace('/app' + q + h);
+  else if ((m = /^#manual(?:\/(ch[\d-]+))?$/.exec(h))) location.replace('/guide' + (m[1] ? '#' + m[1] : ''));
+})();
+</script>
+<title>SLTS ระบบจัดเก็บพิกัดและรายงานผลการส่งหมาย</title>
+<meta name="description" content="ถ่ายภาพส่งหมายพร้อมพิกัด วางเส้นทาง รายงานผล และออกเอกสารเบิกจ่ายในระบบเดียว สำหรับเจ้าหน้าที่ส่งหมาย ศาลจังหวัดอุดรธานี">
+<meta name="theme-color" content="#0f766e">
+<link rel="icon" href="favicon.ico" sizes="any">
+<link rel="icon" type="image/png" sizes="32x32" href="img/favicon-32.png">
+<link rel="apple-touch-icon" href="img/apple-touch-icon.png">
+<link rel="preload" href="site/fonts/Anuphan-Regular.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="site/site.css?v=__APP_VERSION__">
+</head>
+<body>
+<a class="skip" href="#main">ข้ามไปเนื้อหา</a>
+<header class="bar">
+  <a class="brand" href="/"><img src="img/icon-192.png" width="36" height="36" alt=""><b>SLTS</b></a>
+  <nav aria-label="เมนูหลัก">
+    <a href="#work">ขั้นตอนงาน</a>
+    <a href="#devices">อุปกรณ์</a>
+    <a class="keep" href="/guide">คู่มือ</a>
+  </nav>
+  <a class="btn small" href="/app">เข้าใช้งานระบบ</a>
+</header>
+
+<main id="main">
+<section class="hero">
+  <div class="intro">
+    <p class="org">ศาลจังหวัดอุดรธานี</p>
+    <h1><span>ส่งหมายและรายงานผล</span> <span class="hl">จบในระบบเดียว</span></h1>
+    <p class="lead">SLTS เก็บภาพส่งหมายพร้อมพิกัด พาไปตามเส้นทาง แล้วนำข้อมูลชุดเดียวกันไปออกแบบรายงานและเอกสารเบิกจ่าย</p>
+    <div class="acts">
+      <a class="btn" href="/app">เข้าใช้งานระบบ</a>
+      <a class="btn quiet" href="/guide">อ่านคู่มือ</a>
+    </div>
+  </div>
+  <div class="feats" role="group" aria-label="ดูตัวอย่างการทำงาน">
+    <button type="button" data-scene="0" aria-pressed="true"><svg><use href="#i-cam"/></svg><span><b>ถ่ายภาพพร้อมพิกัด</b><small>วันเวลา สถานที่ และเลขคดีอยู่บนภาพทันที</small></span></button>
+    <button type="button" data-scene="1" aria-pressed="false"><svg><use href="#i-map"/></svg><span><b>เส้นทางส่งหมาย</b><small>เห็นทุกจุดบนแผนที่ กดนำทางต่อได้เลย</small></span></button>
+    <button type="button" data-scene="2" aria-pressed="false"><svg><use href="#i-off"/></svg><span><b>ไม่มีสัญญาณก็ถ่ายได้</b><small>ภาพรอในเครื่อง แล้วส่งเองเมื่อออนไลน์</small></span></button>
+    <button type="button" data-scene="3" aria-pressed="false"><svg><use href="#i-doc"/></svg><span><b>ตรวจก่อนออกเอกสาร</b><small>ระบบชี้จุดที่ต้องแก้ พร้อมปุ่มไปแก้ทันที</small></span></button>
+  </div>
+  <div class="stage" aria-hidden="true">
+    <div class="win">
+      <div class="win-bar"><img src="img/icon-192.png" width="18" height="18" alt=""><span id="sceneName">ถ่ายภาพพร้อมพิกัด</span></div>
+      <div class="scenes">
+
+        <div class="scene on s-cam">
+          <svg viewBox="0 0 400 270" preserveAspectRatio="xMidYMid slice">
+            <rect width="400" height="270" fill="#bfe6f2"/><circle cx="318" cy="52" r="20" fill="#fff3c4"/>
+            <path d="M0 150Q90 112 190 142T400 126V270H0Z" fill="#8fc3a4"/><path d="M0 196Q160 172 400 192V270H0Z" fill="#6fa98c"/>
+            <path d="M168 270Q196 224 206 198H226Q240 224 272 270Z" fill="#f0ddb2"/>
+            <path d="M140 122H286V200H140Z" fill="#fffaf0"/><path d="M126 126 213 72 300 126Z" fill="#c96f5a"/>
+            <path d="M200 150H232V200H200Z" fill="#8a5a3b"/><path d="M156 146H184V172H156ZM248 146H274V172H248Z" fill="#7fb8cf"/>
+            <rect x="203" y="132" width="26" height="13" rx="2" fill="#0f766e"/><text x="216" y="142" text-anchor="middle" font-size="9.5" fill="#fff" font-weight="600">99</text>
+            <path d="M40 200V152" stroke="#7a5a3a" stroke-width="7"/><circle cx="40" cy="136" r="27" fill="#3f8a63"/><path d="M356 200V160" stroke="#7a5a3a" stroke-width="6"/><circle cx="356" cy="146" r="22" fill="#3f8a63"/>
+          </svg>
+          <div class="compass"><svg viewBox="0 0 60 60"><circle cx="30" cy="30" r="28" fill="#0009" stroke="#fff" stroke-width="1.5"/><path class="needle" d="M30 8 36 32 30 28 24 32Z" fill="#5eead4"/><text x="30" y="54" text-anchor="middle" font-size="8" fill="#fff">N</text></svg></div>
+          <div class="mini"><svg viewBox="0 0 90 66"><rect width="90" height="66" fill="#e8ecea"/><path d="M-4 40 94 30M34-4 42 70" stroke="#fff" stroke-width="6"/><path d="M45 44c-8-9-10-12-10-17a10 10 0 0 1 20 0c0 5-2 8-10 17Z" fill="#d64545"/><circle cx="45" cy="27" r="3.6" fill="#fff"/></svg></div>
+          <div class="mark"><i>28 ธ.ค. 2569 10:24</i><i>17.4100°N 102.7800°E</i><i>99 ม.1 ต.ตัวอย่าง</i><i>คดี ผบ0000/2569</i></div>
+          <div class="flash"></div>
+        </div>
+
+        <div class="scene s-map">
+          <svg viewBox="0 0 400 270" preserveAspectRatio="xMidYMid slice">
+            <rect width="400" height="270" class="land"/><path d="M-10 214Q90 178 160 226T410 200V280H-10Z" class="water"/>
+            <g class="roads"><path d="M-10 74 410 40M-10 160 410 128M96-10 120 280M286-10 304 280M200-10 206 200"/></g>
+            <path class="route" pathLength="1" d="M58 157 111 153 104 67 203 57 206 143 295 137 290 49 352 45"/>
+            <g class="pin p1"><path d="M111 153c-11-13-14-17-14-24a14 14 0 0 1 28 0c0 7-3 11-14 24Z"/><circle cx="111" cy="129" r="5"/><path class="ok" d="m105 129 4 4 8-8"/></g>
+            <g class="pin p2"><path d="M203 57c-11-13-14-17-14-24a14 14 0 0 1 28 0c0 7-3 11-14 24Z"/><circle cx="203" cy="33" r="5"/><path class="ok" d="m197 33 4 4 8-8"/></g>
+            <g class="pin p3"><path d="M295 137c-11-13-14-17-14-24a14 14 0 0 1 28 0c0 7-3 11-14 24Z"/><circle cx="295" cy="113" r="5"/><path class="ok" d="m289 113 4 4 8-8"/></g>
+            <g class="pin p4"><path d="M352 45c-11-13-14-17-14-24a14 14 0 0 1 28 0c0 7-3 11-14 24Z"/><circle cx="352" cy="21" r="5"/></g>
+            <circle cx="58" cy="157" r="8" class="me"/>
+          </svg>
+          <div class="next"><svg><use href="#i-pin"/></svg><span><b>จุดถัดไป</b><small>99 ม.1 ต.ตัวอย่าง</small></span><em>นำทาง</em></div>
+        </div>
+
+        <div class="scene s-off">
+          <div class="net"><span class="off">ไม่มีสัญญาณ</span><span class="onl">ออนไลน์แล้ว</span></div>
+          <div class="row"><svg><use href="#i-img"/></svg><b>ภาพส่งหมาย 1</b><span class="st"><i>รอส่ง</i><i>ส่งแล้ว</i></span></div>
+          <div class="row"><svg><use href="#i-img"/></svg><b>ภาพส่งหมาย 2</b><span class="st"><i>รอส่ง</i><i>ส่งแล้ว</i></span></div>
+          <div class="row"><svg><use href="#i-img"/></svg><b>ภาพส่งหมาย 3</b><span class="st"><i>รอส่ง</i><i>ส่งแล้ว</i></span></div>
+          <div class="up"><i></i></div>
+        </div>
+
+        <div class="scene s-chk">
+          <div class="steps"><span>นำเข้า</span><span>รายงานผล</span><span>ตรวจ</span><span>ออกเอกสาร</span></div>
+          <div class="row"><b>วันที่ส่งตรงกับภาพ</b><span class="tick"><svg><use href="#i-ok"/></svg></span></div>
+          <div class="row fix"><b>เลขใบเสร็จหมายเงิน</b><em>ใส่ใบเสร็จ</em><span class="tick"><svg><use href="#i-ok"/></svg></span></div>
+          <div class="row"><b>ยอดเบิกตรงกับรายงาน</b><span class="tick"><svg><use href="#i-ok"/></svg></span></div>
+          <div class="done"><svg><use href="#i-doc"/></svg>พร้อมออกเอกสาร</div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="wrap" id="work">
+  <h2>จากบัญชีจ่ายหมาย ถึงบันทึกข้อความ</h2>
+  <p class="sub">ข้อมูลที่กรอกหรือถ่ายไว้ครั้งแรก ใช้ต่อได้จนถึงเอกสารฉบับสุดท้าย</p>
+  <ol class="flow">
+    <li><b>นำเข้าบัญชีจ่ายหมาย</b><p>เลือกไฟล์ Excel ของรอบ ระบบรวมไฟล์ที่ช่วงวันซ้อนกันและไม่สร้างรายการซ้ำ</p></li>
+    <li><b>ออกส่งหมาย</b><p>เปิดเส้นทางบนมือถือ ถ่ายภาพพร้อมพิกัด หรือบันทึกผลเมื่อไม่มีภาพ</p></li>
+    <li><b>รายงานผลและตรวจ</b><p>ภาพจับคู่กับหมายให้เอง ระบบตรวจวันที่ ใบเสร็จ และยอดเบิก</p></li>
+    <li><b>ออกเอกสาร</b><p>ได้แบบรายงาน บันทึกข้อความ ใบสำคัญรับเงิน และบัญชีเบิก</p></li>
+  </ol>
+  <figure class="shot"><img src="manual/img/pc_home.jpg" width="2160" height="1290" loading="lazy" alt="หน้ารายงานหมายบนคอมพิวเตอร์ แสดงแถบขั้นตอน 4 ขั้น รอบรายงานหมาย และจำนวนหมายที่มีภาพแล้ว"><figcaption>หน้ารายงานหมายบนคอมพิวเตอร์ (ปิดชื่อเจ้าหน้าที่ไว้)</figcaption></figure>
+</section>
+
+<section class="band" id="devices">
+  <div class="wrap">
+    <h2>ใช้เครื่องไหน ทำงานส่วนไหน</h2>
+    <div class="dev">
+      <div><svg><use href="#i-pc"/></svg><h3>คอมพิวเตอร์</h3><p>นำเข้าบัญชีจ่ายหมาย รายงานผล ตรวจความถูกต้อง ออกเอกสาร และจัดการผู้ใช้</p><a href="/app">เปิดบนเว็บ</a></div>
+      <div><svg><use href="#i-phone"/></svg><h3>แอป Android</h3><p>กล้อง แผนที่ และเส้นทางแบบเต็มจอ เก็บสำเนาภาพลงแกลเลอรีของเครื่อง</p><!--APK--></div>
+      <div><svg><use href="#i-globe"/></svg><h3>เว็บบนมือถือ</h3><p>ใช้ได้ทั้ง Android และ iPhone โดยไม่ต้องติดตั้งไฟล์ เพิ่มไอคอนไว้ที่หน้าจอหลักได้</p><a href="/guide#ch5-1">ดูวิธีเพิ่มไอคอน</a></div>
+    </div>
+    <p class="safe"><svg><use href="#i-lock"/></svg><span><b>ภาพส่งหมายเปิดได้เฉพาะผู้ที่เข้าสู่ระบบ</b> ทุกภาพเข้ารหัสก่อนบันทึก ลิงก์ภาพที่หลุดออกไปจึงเปิดไม่ได้</span></p>
+  </div>
+</section>
+
+<section class="wrap" id="manual">
+  <h2>คู่มือการใช้งาน</h2>
+  <p class="sub">เลือกอ่านเฉพาะส่วนของคุณ หรือดาวน์โหลดฉบับรวมทุกบทบาทไปเก็บไว้</p>
+  <div class="man">
+    <ul class="roles">
+      <li><a href="/guide?view=user"><b>ผู้ส่งหมาย ใช้คอมพิวเตอร์</b><small>รายงานหมาย 4 ขั้นและออกเอกสาร</small></a></li>
+      <li><a href="/guide?view=android"><b>ผู้ส่งหมาย ใช้แอป Android</b><small>ติดตั้ง ถ่ายภาพ เส้นทาง และคิวภาพ</small></a></li>
+      <li><a href="/guide?view=mweb"><b>ผู้ส่งหมาย ใช้เว็บบนมือถือ</b><small>เพิ่มไอคอน อนุญาตกล้องและตำแหน่ง</small></a></li>
+      <li><a href="/guide?view=court"><b>แอดมินของศาล</b><small>ผู้ใช้ในศาล โซนจ่ายหมาย และรอบรายงาน</small></a></li>
+      <li><a href="/guide?view=admin"><b>แอดมินกลาง</b><small>ผู้ใช้ทุกศาล ผู้ลงนาม และอัตราค่านำหมาย</small></a></li>
+    </ul>
+    <div class="files">
+      <img src="img/logo.png" width="76" height="76" alt="">
+      <h3>ฉบับรวมทุกบทบาท</h3>
+      <a class="btn" href="manual/files/SLTS-manual.pdf" download>ดาวน์โหลด PDF <small><!--PDFSIZE--></small></a>
+      <a class="btn quiet" href="manual/files/SLTS-manual.docx" download>ดาวน์โหลด Word <small><!--DOCXSIZE--></small></a>
+    </div>
+  </div>
+</section>
+</main>
+
+<footer class="foot"><div class="wrap">
+  <p><b>SLTS</b> ระบบจัดเก็บพิกัดและรายงานผลการส่งหมาย<br>ศาลจังหวัดอุดรธานี · เวอร์ชัน __APP_VERSION__</p>
+  <p><a href="/guide">คู่มือ</a><a href="/app">เข้าใช้งานระบบ</a></p>
+</div></footer>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+<g id="i-cam"><path d="M4 8h3l2-3h6l2 3h3v11H4Z"/><circle cx="12" cy="13" r="3.5"/></g>
+<g id="i-map"><path d="m3 6 6-2 6 2 6-2v14l-6 2-6-2-6 2ZM9 4v14M15 6v14"/></g>
+<g id="i-off"><path d="M7 18a4 4 0 0 1-.6-8A6 6 0 0 1 18 11a3.5 3.5 0 0 1 0 7M12 20v-7m-3 3 3-3 3 3"/></g>
+<g id="i-doc"><path d="M6 3h8l4 4v14H6ZM14 3v4h4M9 14l2 2 4-4"/></g>
+<g id="i-img"><path d="M4 5h16v14H4ZM4 16l5-5 4 4 2-2 5 5"/><circle cx="15.5" cy="9" r="1.3"/></g>
+<g id="i-pin"><path d="M12 21c-5-6-7-8.5-7-12a7 7 0 0 1 14 0c0 3.5-2 6-7 12Z"/><circle cx="12" cy="9" r="2.5"/></g>
+<g id="i-ok"><path d="m5 12.5 4.5 4.5L19 7.5"/></g>
+<g id="i-pc"><path d="M3 5h18v11H3ZM9 20h6M12 16v4"/></g>
+<g id="i-phone"><path d="M7 3h10v18H7ZM11 18h2"/></g>
+<g id="i-globe"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3.5 3 3.5 15 0 18M12 3c-3.5 3-3.5 15 0 18"/></g>
+<g id="i-lock"><path d="M5 11h14v9H5ZM8 11V8a4 4 0 0 1 8 0v3"/></g>
+</defs></svg>
+<script src="site/site.js?v=__APP_VERSION__"></script>
+</body>
+</html>
