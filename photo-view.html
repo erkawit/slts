@@ -26,7 +26,7 @@
   if (!f) return msg('<div>ไม่พบรหัสภาพ</div>');
   if (!token) {
     return msg('<div style="font-size:18px;font-weight:700">ภาพนี้เปิดดูได้เฉพาะผู้ที่เข้าสู่ระบบ SLTS</div>' +
-      '<div class="muted">ภาพส่งหมายทุกภาพเข้ารหัสและเปิดดูผ่านระบบเท่านั้น</div><a class="btn" href="/">เข้าสู่ระบบ</a>');
+      '<div class="muted">ภาพส่งหมายทุกภาพเข้ารหัสและเปิดดูผ่านระบบเท่านั้น</div><a class="btn" href="/app">เข้าสู่ระบบ</a>');
   }
   fetch('/api/photo?f=' + encodeURIComponent(f), { headers: { Authorization: 'Bearer ' + token }, cache: 'no-store' })
     .then(function (r) {
@@ -40,7 +40,7 @@
     })
     .catch(function (e) {
       msg(e.message === 'auth'
-        ? '<div style="font-size:18px;font-weight:700">เซสชันหมดอายุ</div><a class="btn" href="/">เข้าสู่ระบบใหม่</a>'
+        ? '<div style="font-size:18px;font-weight:700">เซสชันหมดอายุ</div><a class="btn" href="/app">เข้าสู่ระบบใหม่</a>'
         : '<div>ไม่พบภาพ หรือเปิดภาพไม่ได้</div>');
     });
 })();

@@ -15,7 +15,14 @@ const CDN_CACHE = 'slts-cdn-cache-v1';
 
 const STATIC_ASSETS = [
   './',
-  'index.html',
+  'app',
+  'guide',
+  'site/site.css',
+  'site/site.js',
+  'site/guide.js',
+  'site/fonts/Anuphan-Regular.woff2',
+  'site/fonts/Anuphan-SemiBold.woff2',
+  'site/fonts/Anuphan-Bold.woff2',
   'manifest.json',
   'version.json',
   'css/style.css',
@@ -151,7 +158,7 @@ self.addEventListener('fetch', (event) => {
       return res;
     }).catch(() => caches.match(req, { ignoreSearch: true }).then((cached) => {
       if (cached) return cached;
-      if (req.mode === 'navigate') return caches.match('index.html');
+      if (req.mode === 'navigate') return caches.match('app');
       return undefined;
     }))
   );

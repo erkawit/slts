@@ -37,7 +37,7 @@
   SLTS.apiUrl = function () { return SLTS.apiBase() + '/api/slts'; };
   SLTS.healthUrl = function () { return SLTS.apiBase() + '/api/health'; };
   SLTS.publicWebUrl = function () {
-    const u = (CFG.PUBLIC_WEB_URL || '').trim() || (SLTS.isNative ? SLTS.apiBase() : (location.origin + location.pathname.replace(/index\.html$/, '')));
+    const u = (CFG.PUBLIC_WEB_URL || '').trim() || (SLTS.isNative ? SLTS.apiBase() : (location.origin + location.pathname.replace(/(index\.html|app(\.html)?\/?)$/, '')));
     return u.replace(/\/+$/, '');
   };
 

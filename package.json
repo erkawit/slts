@@ -12,11 +12,11 @@
     "migrate:sheet": "node scripts/migrate-from-sheet.js",
     "schema:export": "node -e \"const s=require('./lib/schema').SCHEMA_SQL;require('fs').writeFileSync('scripts/schema.sql','-- SLTS v2 schema\\n'+s.trim()+'\\n')\"",
     "version:bump": "node scripts/bump-version.js",
-    "cap:sync": "node build-public.js && npx cap sync",
-    "cap:android": "node build-public.js && npx cap sync android && npx cap open android",
-    "cap:ios": "node build-public.js && npx cap sync ios && npx cap open ios",
-    "build:apk": "node build-public.js && npx cap sync android && cd android && ./gradlew assembleDebug",
-    "build:apk:win": "node build-public.js && npx cap sync android && cd android && gradlew.bat assembleDebug"
+    "cap:sync": "node build-public.js --native && npx cap sync",
+    "cap:android": "node build-public.js --native && npx cap sync android && npx cap open android",
+    "cap:ios": "node build-public.js --native && npx cap sync ios && npx cap open ios",
+    "build:apk": "node build-public.js --native && npx cap sync android && cd android && ./gradlew assembleDebug",
+    "build:apk:win": "node build-public.js --native && npx cap sync android && cd android && gradlew.bat assembleDebug"
   },
   "repository": {
     "type": "git",
