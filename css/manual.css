@@ -1,0 +1,106 @@
+/* =====================================================================
+   manual.css — v2.17.0 หน้า "คู่มือการใช้งาน" (wiki) — js/slts-manual.js
+   PC: แสดงในพื้นที่เนื้อหา (ใต้แถบหัว ข้างเมนูซ้าย) · มือถือ/แอป: เต็มจอ
+   ===================================================================== */
+.mw { display: none; position: fixed; inset: 0; z-index: 1300; overflow-y: auto; overscroll-behavior: contain;
+  background: #f4f6fa; color: #1e293b; font-family: 'Sarabun', system-ui, sans-serif; -webkit-overflow-scrolling: touch; }
+.mw.open { display: block; }
+.mw.mw-inset { left: var(--sb-w, 264px); right: 0; bottom: 0; z-index: 25; }
+html.pc-sidebar-collapsed .mw.mw-inset { left: var(--sb-w-mini, 68px); }
+.mw * { box-sizing: border-box; }
+
+.mw-mobilebar { position: sticky; top: 0; z-index: 3; display: flex; align-items: center; gap: 10px; padding: 10px 12px;
+  padding-top: calc(10px + env(safe-area-inset-top, 0px)); background: #0b2a5e; color: #fff; font-size: 17px; }
+.mw-mobilebar .mw-back { width: 38px; height: 38px; border-radius: 50%; border: 0; background: rgba(255,255,255,.12); color: #fff; font-size: 16px; cursor: pointer; }
+.mw.mw-inset .mw-mobilebar { display: none; }
+
+.mw-toolbar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 16px 24px 4px; max-width: 1400px; margin: 0 auto; }
+.mw-btn { display: inline-flex; align-items: center; gap: 8px; height: 38px; padding: 0 16px; border-radius: 8px; border: 1px solid #c9d5e8;
+  background: #fff; color: #0b2a5e !important; font-size: 14px; font-weight: 600; text-decoration: none !important; white-space: nowrap; }
+.mw-btn:hover { background: #eef2f8; }
+.mw-btn.mw-primary { background: #0b2a5e; border-color: #0b2a5e; color: #fff !important; }
+.mw-btn.mw-primary:hover { background: #14397a; }
+.mw-spacer { flex: 1; }
+.mw-search { display: flex; align-items: center; gap: 8px; height: 38px; padding: 0 12px; border: 1px solid #c9d5e8; border-radius: 8px; background: #fff; min-width: 240px; }
+.mw-search i { color: #94a3b8; font-size: 13px; }
+.mw-search input { border: 0; outline: 0; background: transparent; font-size: 14px; width: 100%; color: #1e293b; }
+.mw-search:focus-within { border-color: #0b2a5e; box-shadow: 0 0 0 3px rgba(11,42,94,.12); }
+.mw-filter { display: flex; align-items: center; gap: 8px; font-size: 13.5px; color: #475569; }
+.mw-filter select { height: 38px; border: 1px solid #c9d5e8; border-radius: 8px; padding: 0 30px 0 12px; font-size: 14px; color: #0b2a5e; background: #fff; font-weight: 600; }
+
+.mw-body { display: grid; grid-template-columns: 300px minmax(0, 1fr); gap: 20px; align-items: start; padding: 12px 24px 40px; max-width: 1400px; margin: 0 auto; }
+.mw-toc { position: sticky; top: 12px; max-height: calc(100vh - 140px); overflow-y: auto; background: #fff; border: 1px solid #e1e6ef; border-radius: 10px; padding: 14px 12px 14px 16px; }
+.mw-toc-h { font-weight: 700; color: #0b2a5e; font-size: 15px; padding-bottom: 8px; margin-bottom: 8px; border-bottom: 1px solid #e1e6ef; }
+.mw-toc-ch { margin-bottom: 10px; }
+.mw-toc a { display: block; text-decoration: none !important; color: #475569; font-size: 13.5px; line-height: 1.4; padding: 3px 8px; border-radius: 6px; }
+.mw-toc a:hover { background: #eef2f8; color: #0b2a5e; }
+.mw-toc a.mw-toc-cht { color: #0b2a5e; font-weight: 700; font-size: 14px; padding-left: 0; }
+.mw-toc a.mw-toc-cht span { color: #b8862b; }
+.mw-toc a[data-sec] { padding-left: 14px; }
+.mw-toc a.active { background: #fbf6ec; color: #0b2a5e; font-weight: 700; box-shadow: inset 3px 0 0 #b8862b; }
+
+.mw-content { min-width: 0; }
+.mw-ch { background: #fff; border: 1px solid #e1e6ef; border-radius: 10px; overflow: hidden; margin-bottom: 20px; }
+.mw-banner { background: linear-gradient(90deg, #0b2a5e, #14397a); color: #fff; padding: 16px 24px 14px; border-bottom: 4px solid #b8862b; }
+.mw-banner span { display: block; color: #e9c46a; font-size: 13px; font-weight: 700; letter-spacing: .03em; }
+.mw-banner h2 { margin: 2px 0 0; font-size: 24px; font-weight: 700; line-height: 1.3; color: #fff; display: flex; align-items: center; gap: 12px; }
+.mw-banner h2 i { font-size: 20px; color: #e9c46a; }
+.mw-ch-body { padding: 8px 28px 24px; font-size: 15.5px; line-height: 1.75; }
+.mw-intro { margin-top: 14px; }
+.mw-sec { padding-top: 10px; scroll-margin-top: 12px; }
+.mw-sec h3 { font-size: 19px; color: #0b2a5e; font-weight: 700; margin: 18px 0 10px; padding-bottom: 6px; border-bottom: 2px solid #e9dcc0; display: inline-block; }
+.mw-sec h3 span { color: #b8862b; margin-right: 4px; }
+.mw-sec h4 { font-size: 16.5px; color: #8a6420; font-weight: 700; margin: 16px 0 6px; }
+.mw-ch-body p { margin: 8px 0; }
+.mw-ch-body ul, .mw-ch-body ol { margin: 8px 0 12px; padding-left: 26px; }
+.mw-ch-body ul { list-style: none; padding-left: 4px; }
+.mw-ch-body ul li { position: relative; padding-left: 22px; margin: 4px 0; }
+.mw-ch-body ul li::before { content: ''; position: absolute; left: 6px; top: .7em; width: 7px; height: 7px; border-radius: 50%; background: #b8862b; }
+.mw-ch-body ol { list-style: decimal; }
+.mw-ch-body ol li { margin: 4px 0; padding-left: 4px; }
+.mw-ch-body ol li::marker { color: #0b2a5e; font-weight: 700; }
+.mw-table { overflow-x: auto; margin: 12px 0 16px; border: 1px solid #e1e6ef; border-radius: 8px; }
+.mw-table table { width: 100%; border-collapse: collapse; font-size: 14.5px; }
+.mw-table th { background: #0b2a5e; color: #fff; text-align: left; font-weight: 600; padding: 9px 12px; border-bottom: 3px solid #b8862b; white-space: nowrap; }
+.mw-table td { padding: 8px 12px; border-top: 1px solid #eef2f6; vertical-align: top; line-height: 1.55; }
+.mw-table tbody tr:nth-child(even) td { background: #f7f9fc; }
+.mw-tip { display: flex; gap: 12px; align-items: flex-start; background: #fbf6ec; border: 1px solid #ead7b0; border-left: 4px solid #b8862b; border-radius: 8px; padding: 10px 14px; margin: 12px 0; }
+.mw-tip i { color: #b8862b; margin-top: 6px; }
+.mw-tip p { margin: 0 !important; }
+.mw-fig { margin: 16px 0 20px; text-align: center; }
+.mw-fig-imgs { display: flex; gap: 16px; justify-content: center; flex-wrap: wrap; }
+.mw-fig img { max-width: 100%; border: 1px solid #e1e6ef; border-radius: 8px; box-shadow: 0 2px 8px rgba(15,23,42,.08); cursor: zoom-in; background: #fff; }
+.mw-fig-phone img { width: 240px; }
+.mw-fig figcaption { margin-top: 8px; font-size: 13.5px; color: #64748b; }
+.mw-fig figcaption b { color: #0b2a5e; margin-right: 4px; }
+.mw-searchnote { background: #eaf0f8; color: #0b2a5e; border-radius: 8px; padding: 8px 14px; font-weight: 600; margin: 0 0 14px; }
+.mw-hide { display: none !important; }
+.mw-foot { text-align: center; color: #94a3b8; font-size: 13px; margin: 8px 0 0; }
+
+/* เมนู: ขณะเปิดคู่มือ ปุ่มของหน้าเดิมไม่แสดงเป็นปุ่มที่เลือก */
+html.slts-manual-open.pc-sidebar #pcSidebar .tab-nav-btn.active { background: transparent !important; color: #0b2a5e !important; font-weight: 600; }
+html.slts-manual-open.pc-sidebar #pcSidebar .tab-nav-btn.active i { color: #0b2a5e !important; }
+html.slts-manual-open #pcSidebar .sb-sub { display: none; }
+
+@media (max-width: 900px) {
+  .mw-body { grid-template-columns: 1fr; padding: 10px 12px 32px; }
+  .mw-toc { position: static; max-height: none; }
+  .mw-toolbar { padding: 12px 12px 2px; }
+  .mw-search { min-width: 0; flex: 1 1 100%; order: 5; }
+  .mw-ch-body { padding: 4px 16px 18px; font-size: 15px; }
+  .mw-banner { padding: 14px 16px 12px; }
+  .mw-banner h2 { font-size: 20px; }
+  .mw-btn span { display: inline; }
+}
+
+/* v2.17.2: ใช้พื้นที่เต็มความกว้างเหมือนหน้าอื่น (ไม่จำกัด 1400px) + สารบัญสูงพอดีจอ แถบเลื่อนบาง */
+.mw-toolbar, .mw-body { max-width: none; margin: 0; }
+.mw-toolbar { padding: 18px 28px 6px; }
+.mw-body { grid-template-columns: 320px minmax(0, 1fr); gap: 24px; padding: 12px 28px 40px; }
+.mw.mw-inset .mw-toc { top: 16px; max-height: calc(100vh - var(--mw-top, 72px) - 32px); }
+.mw-toc { scrollbar-width: thin; scrollbar-color: #c9d5e8 transparent; }
+.mw-toc::-webkit-scrollbar { width: 6px; }
+.mw-toc::-webkit-scrollbar-thumb { background: #c9d5e8; border-radius: 3px; }
+.mw-ch-body { padding: 10px 36px 28px; font-size: 16px; }
+.mw-fig img { max-height: 560px; object-fit: contain; }
+@media (min-width: 1700px) { .mw-body { grid-template-columns: 340px minmax(0, 1fr); } }

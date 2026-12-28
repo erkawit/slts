@@ -2,10 +2,10 @@
   "name": "ระบบจัดเก็บข้อมูลพิกัดส่งหมาย - ศาลจังหวัดอุดรธานี",
   "short_name": "ส่งหมาย อุดร",
   "description": "ระบบบันทึกพิกัดและภาพถ่ายส่งหมาย ศาลจังหวัดอุดรธานี",
-  "start_url": "./",
+  "start_url": "./app",
   "display": "standalone",
   "background_color": "#ffffff",
-  "theme_color": "#1d4ed8",
+  "theme_color": "#1e3a5f",
   "orientation": "any",
   "icons": [
     {
@@ -19,7 +19,14 @@
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "any"
+    },
+    {
+      "src": "img/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
     }
   ],
-  "id": "./"
+  "id": "./",
+  "scope": "./"
 }

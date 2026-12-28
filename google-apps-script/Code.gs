@@ -50,16 +50,38 @@ function doPost(e) {
     // ==========================================
     // v2.0 ACTION: DRIVE_UPLOAD / DRIVE_TRASH (สะพานเก็บไฟล์ภาพสำหรับ API บน Vercel + Neon)
     // ==========================================
+    // ==========================================
+    // v3 (SLTS v2.19): ไฟล์ภาพเข้ารหัส + ไฟล์ส่วนตัวเท่านั้น
+    //  - bridge_info : แจ้งรุ่นของสะพาน (เซิร์ฟเวอร์จะเข้ารหัสภาพเมื่อ version >= 3)
+    //  - drive_get   : อ่านไฟล์ (เฉพาะไฟล์ในโฟลเดอร์ภาพของระบบ) ส่งกลับเป็น base64 ให้เซิร์ฟเวอร์ถอดรหัส
+    //  - drive_lockdown : ยกเลิกการแชร์ "ทุกคนที่มีลิงก์" ของไฟล์ในโฟลเดอร์ (ทำทีละชุด)
+    // ==========================================
+    if (data.action === "bridge_info") {
+      return ContentService.createTextOutput(JSON.stringify({ status: "success", version: 3 })).setMimeType(ContentService.MimeType.JSON);
+    }
+    if (data.action === "drive_get") {
+      const f = DriveApp.getFileById(String(data.fileId || ""));
+      if (!isInPhotoFolder_(f, folder)) throw new Error("file is not in the SLTS photo folder");
+      const bytes = f.getBlob().getBytes();
+      if (bytes.length > 8 * 1024 * 1024) throw new Error("file too large");
+      return ContentService.createTextOutput(JSON.stringify({ status: "success", base64: Utilities.base64Encode(bytes), size: bytes.length }))
+        .setMimeType(ContentService.MimeType.JSON);
+    }
+    if (data.action === "drive_lockdown") {
+      const r = lockdownPhotoFolder_(folder, Number(data.limit) || 400);
+      return ContentService.createTextOutput(JSON.stringify(Object.assign({ status: "success" }, r))).setMimeType(ContentService.MimeType.JSON);
+    }
+
     if (data.action === "drive_upload") {
       if (!data.imageBase64 || !data.fileName) throw new Error("imageBase64 and fileName are required");
       let b64 = String(data.imageBase64);
       if (b64.indexOf("base64,") !== -1) b64 = b64.split("base64,")[1];
       const safeName = String(data.fileName).replace(/[\\\/:*?"<>|]/g, "_").slice(0, 180);
-      const blob = Utilities.newBlob(Utilities.base64Decode(b64), "image/jpeg", safeName);
+      const mime = data.mimeType === "application/octet-stream" ? "application/octet-stream" : "image/jpeg";
+      const blob = Utilities.newBlob(Utilities.base64Decode(b64), mime, safeName);
       const created = folder.createFile(blob);
-      if (data.publicLink) {
-        try { created.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW); } catch (se) {}
-      }
+      // v3: ไม่เปิดแชร์สาธารณะอีกต่อไป — ทุกภาพเปิดดูผ่านเว็บของระบบ (/api/photo) เท่านั้น
+      try { created.setSharing(DriveApp.Access.PRIVATE, DriveApp.Permission.NONE); } catch (se) {}
       return ContentService.createTextOutput(JSON.stringify({
         status: "success",
         fileId: created.getId(),
@@ -833,7 +855,7 @@ function doPost(e) {
         
         // กำหนดสิทธิ์ให้เปิดดูผ่านลิงก์ได้สำหรับแสดงผลบนมือถือ
         try {
-          createdFile.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+          createdFile.setSharing(DriveApp.Access.PRIVATE, DriveApp.Permission.NONE); // v3: ไม่แชร์สาธารณะ
         } catch (shareErr) {
           console.warn("Set sharing error:", shareErr);
         }
@@ -1016,6 +1038,44 @@ function doPost(e) {
   } finally {
     lock.releaseLock();
   }
+}
+
+/** v3: ไฟล์อยู่ในโฟลเดอร์ภาพของระบบ (หรือโฟลเดอร์ย่อย 1 ชั้น) หรือไม่ */
+function isInPhotoFolder_(file, folder) {
+  const target = folder.getId();
+  const parents = file.getParents();
+  while (parents.hasNext()) {
+    const p = parents.next();
+    if (p.getId() === target) return true;
+    const gp = p.getParents();
+    while (gp.hasNext()) { if (gp.next().getId() === target) return true; }
+  }
+  return false;
+}
+
+/** v3: ยกเลิกการแชร์สาธารณะของไฟล์ในโฟลเดอร์ภาพ — ทำได้สูงสุด limit ไฟล์ต่อครั้ง (เรียกซ้ำจนกว่า remaining = 0) */
+function lockdownPhotoFolder_(folder, limit) {
+  let changed = 0; let checked = 0; let more = false;
+  const it = folder.getFiles();
+  while (it.hasNext()) {
+    const f = it.next();
+    let access;
+    try { access = f.getSharingAccess(); } catch (e) { continue; }
+    if (access === DriveApp.Access.PRIVATE) continue;
+    if (/\.(gsheet|xlsx?)$/i.test(f.getName()) || f.getMimeType() === MimeType.GOOGLE_SHEETS) continue; // ไม่แตะไฟล์ชีต
+    checked++;
+    try { f.setSharing(DriveApp.Access.PRIVATE, DriveApp.Permission.NONE); changed++; } catch (e) {}
+    if (checked >= limit) { more = true; break; }
+  }
+  return { changed: changed, more: more };
+}
+
+/** รันเองจากหน้า Apps Script (เลือกฟังก์ชันนี้แล้วกด Run) — ยกเลิกแชร์สาธารณะของภาพทั้งหมดในครั้งเดียว */
+function lockdownAllPhotos() {
+  const folder = DriveApp.getFolderById(FOLDER_ID);
+  let total = 0; let r;
+  do { r = lockdownPhotoFolder_(folder, 400); total += r.changed; } while (r.more && total < 20000);
+  Logger.log('ยกเลิกการแชร์สาธารณะแล้ว ' + total + ' ไฟล์');
 }
 
 /**

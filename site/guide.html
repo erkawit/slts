@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>คู่มือการใช้งาน SLTS</title>
+<meta name="description" content="คู่มือการใช้งานระบบ SLTS สำหรับผู้ส่งหมาย แอดมินของศาล และแอดมินกลาง อ่านบนเว็บหรือดาวน์โหลด PDF และ Word">
+<meta name="theme-color" content="#0f766e">
+<link rel="icon" href="favicon.ico" sizes="any">
+<link rel="icon" type="image/png" sizes="32x32" href="img/favicon-32.png">
+<link rel="apple-touch-icon" href="img/apple-touch-icon.png">
+<link rel="stylesheet" href="site/site.css?v=__APP_VERSION__">
+</head>
+<body class="g">
+<a class="skip" href="#content">ข้ามไปเนื้อหา</a>
+<header class="bar">
+  <a class="brand" href="/"><img src="img/icon-192.png" width="36" height="36" alt=""><b>SLTS</b></a>
+  <nav aria-label="เมนูหลัก"><a class="keep" href="/">หน้าแรก</a></nav>
+  <a class="btn small" href="/app">เข้าใช้งานระบบ</a>
+</header>
+<main class="gwrap">
+  <div class="ghead">
+    <h1>คู่มือการใช้งาน</h1>
+    <div class="acts">
+      <a class="btn" href="manual/files/SLTS-manual.pdf" download>ดาวน์โหลด PDF <small><!--PDFSIZE--></small></a>
+      <a class="btn quiet" href="manual/files/SLTS-manual.docx" download>ดาวน์โหลด Word <small><!--DOCXSIZE--></small></a>
+    </div>
+    <div class="gtools" hidden>
+      <label>แสดงเฉพาะ <select id="view"><!--VIEWS--></select></label>
+      <label class="find"><span class="vh">ค้นหาในคู่มือ</span><input id="find" type="search" placeholder="ค้นหาในคู่มือ" autocomplete="off"></label>
+      <p id="found" role="status"></p>
+    </div>
+  </div>
+  <div class="gbody">
+    <details class="toc" open><summary>สารบัญ</summary><nav aria-label="สารบัญ"><!--TOC--></nav></details>
+    <div id="content"><!--CONTENT--></div>
+  </div>
+</main>
+<script src="site/guide.js?v=__APP_VERSION__"></script>
+</body>
+</html>

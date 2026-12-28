@@ -1,22 +1,22 @@
 {
   "name": "slts",
-  "version": "2.3.5",
+  "version": "2.20.1",
   "description": "ระบบจัดเก็บข้อมูลพิกัดส่งหมาย (SLTS) — ศาลจังหวัดอุดรธานี",
   "private": true,
   "scripts": {
     "build": "node build-public.js",
     "start": "node scripts/dev-server.js",
     "dev": "node build-public.js && node scripts/dev-server.js",
-    "test": "node --test tests/",
+    "test": "node --test tests/*.test.js",
     "test:api": "node --test tests/api.test.js",
     "migrate:sheet": "node scripts/migrate-from-sheet.js",
     "schema:export": "node -e \"const s=require('./lib/schema').SCHEMA_SQL;require('fs').writeFileSync('scripts/schema.sql','-- SLTS v2 schema\\n'+s.trim()+'\\n')\"",
     "version:bump": "node scripts/bump-version.js",
-    "cap:sync": "node build-public.js && npx cap sync",
-    "cap:android": "node build-public.js && npx cap sync android && npx cap open android",
-    "cap:ios": "node build-public.js && npx cap sync ios && npx cap open ios",
-    "build:apk": "node build-public.js && npx cap sync android && cd android && ./gradlew assembleDebug",
-    "build:apk:win": "node build-public.js && npx cap sync android && cd android && gradlew.bat assembleDebug"
+    "cap:sync": "node build-public.js --native && npx cap sync",
+    "cap:android": "node build-public.js --native && npx cap sync android && npx cap open android",
+    "cap:ios": "node build-public.js --native && npx cap sync ios && npx cap open ios",
+    "build:apk": "node build-public.js --native && npx cap sync android && cd android && ./gradlew assembleDebug",
+    "build:apk:win": "node build-public.js --native && npx cap sync android && cd android && gradlew.bat assembleDebug"
   },
   "repository": {
     "type": "git",
