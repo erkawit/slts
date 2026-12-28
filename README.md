@@ -27,6 +27,18 @@ scripts/               dev-server, migrate-from-sheet, bump-version, schema.sql
 tests/api.test.js      ทดสอบ API กับ Postgres จริง (npm run test:api)
 ```
 
+**หน้าเว็บ** (`build-public.js` ประกอบให้)
+
+| ที่อยู่ | หน้า | แหล่ง |
+|---|---|---|
+| `/` | หน้าแนะนำผลิตภัณฑ์ | `site/index.html` |
+| `/app` | โปรแกรม | `index.html` |
+| `/guide` | คู่มือสาธารณะ (ไม่ต้องเข้าสู่ระบบ) | `site/guide.html` + `manual/manual.json` |
+
+- ลิงก์เดิมที่ `/` (`?share=`, ไอคอนบนหน้าจอหลัก ฯลฯ) ถูกส่งต่อไป `/app` โดยสคริปต์ต้นไฟล์ `site/index.html`
+- แอป Android/iOS ไม่มีหน้าแนะนำ: build ด้วย `SLTS_API_BASE` หรือ `--native` แล้ว `index.html` คือโปรแกรม
+- `/guide` เปิดสาธารณะ: ภาพใน `manual/img` และไฟล์ใน `manual/files` ต้องไม่มีชื่อ ที่อยู่ หรือเลขคดีจริง
+
 **คำสั่งที่ใช้บ่อย**
 
 ```bash
