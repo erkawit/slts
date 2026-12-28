@@ -880,6 +880,7 @@
       ...(SLTS.webParity && SLTS.webParity.canInstall() ? [{ id: 'install', icon: 'fa-mobile-screen-button', color: '#1d4ed8', title: 'ติดตั้งเป็นแอปบนหน้าจอหลัก', sub: 'เปิดเต็มจอเหมือนแอป Android' }] : []),
       { id: 'manual', icon: 'fa-book-open', color: '#0b2a5e', title: 'คู่มือการใช้งาน', sub: 'คู่มือทุกบทบาท · ค้นหาได้ · ดาวน์โหลด PDF/Word' },
       ...(window.SltsApk && window.SltsApk.available() ? [{ id: 'apk', icon: 'fa-download', color: '#15803d', title: 'ดาวน์โหลดแอป Android', sub: 'ไฟล์ APK รุ่นล่าสุด • ประวัติการอัปเดตทั้งหมด' }] : []),
+      ...(SLTS.update && SLTS.update.available() ? [{ id: 'appupdate', icon: 'fa-cloud-arrow-down', color: '#15803d', title: 'ตรวจสอบอัปเดตแอป', sub: `รุ่นที่ใช้อยู่ v${SLTS.version}` }] : []),
       { id: 'about', icon: 'fa-circle-info', color: '#64748b', title: `เวอร์ชัน ${SLTS.version}`, sub: 'ประวัติการอัปเดตระบบ' },
     ];
     { const k = items.findIndex((i) => i.id === 'simple'); if (field.length && k > 0) items.splice(k, 0, { label: 'ตั้งค่าและอื่น ๆ' }); }
@@ -911,6 +912,7 @@
       case 'wm': return UI.openWatermarkSettings();
       case 'devcheck': return SLTS.webParity && SLTS.webParity.openPermCheck();
       case 'install': return SLTS.webParity && SLTS.webParity.install();
+      case 'appupdate': return SLTS.update.checkNow();
       case 'about': return UI.openAbout();
       case 'apk': return window.SltsApk && window.SltsApk.open();
       case 'manual': return window.SltsManual && window.SltsManual.open();
@@ -976,7 +978,7 @@
     const releases = (info && info.releases) || [];
     Swal.fire({
       title: `SLTS เวอร์ชัน ${esc(SLTS.version)}`,
-      html: `${info && semverGt(info.version, SLTS.version) ? `<p class="slts-warn">มีเวอร์ชันใหม่ ${esc(info.version)} — <a href="#" onclick="location.reload();return false;">โหลดใหม่</a></p>` : ''}
+      html: `${!SLTS.isNative && info && semverGt(info.version, SLTS.version) ? `<p class="slts-warn">มีเวอร์ชันใหม่ ${esc(info.version)} — <a href="#" onclick="location.reload();return false;">โหลดใหม่</a></p>` : ''}
         <div class="slts-releases">${releases.map((r) => `
           <section><h4>v${esc(r.version)} <small>${esc(r.date)}</small></h4><p><b>${esc(r.title || '')}</b></p>
           <ul>${(r.notes || []).map((n) => `<li>${esc(n)}</li>`).join('')}</ul></section>`).join('') || '<p class="slts-muted">โหลดประวัติไม่ได้ (ออฟไลน์)</p>'}</div>`,
@@ -986,6 +988,7 @@
 
   // ตรวจเวอร์ชันใหม่: เว็บ → โหลดใหม่, แอป → แจ้งให้อัปเดต
   async function checkForUpdate() {
+    if (SLTS.update && SLTS.update.available()) return; // แอป Android: js/slts-app-update.js ตรวจและติดตั้งให้
     try {
       const info = await fetchVersionInfo();
       if (!info || !semverGt(info.version, SLTS.version)) return;

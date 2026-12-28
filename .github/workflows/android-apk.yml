@@ -12,6 +12,10 @@ on:
         description: 'ส่งไฟล์ APK ขึ้น branch apk-builds ด้วย (สำหรับดึงไปลงนามนอก CI)'
         type: boolean
         default: false
+      publish_release:
+        description: 'ส่ง APK ที่ลงนามแล้วขึ้น branch apk-release (ให้เว็บและแอปดาวน์โหลด)'
+        type: boolean
+        default: false
       build_aab:
         description: 'สร้างไฟล์ AAB สำหรับอัปโหลดขึ้น Google Play ด้วย'
         type: boolean
@@ -99,6 +103,27 @@ jobs:
           name: slts-android-apk
           path: out/
           retention-days: 30
+
+      # ตรวจว่าลงนามด้วยกุญแจเดิม (ตรงกับ version.json → apk.certSha1) มิฉะนั้นผู้ใช้ติดตั้งทับไม่ได้
+      - name: Publish signed APK to apk-release branch
+        if: ${{ inputs.publish_release }}
+        run: |
+          VER=$(node -p "require('./version.json').version")
+          CERT=$(node -p "require('./version.json').apk.certSha1")
+          APK="$PWD/out/SLTS-v${VER}.apk"
+          [ -f "$APK" ] || { echo "::error::APK ยังไม่ได้ลงนาม — ตั้ง Secrets SLTS_KEYSTORE_* ก่อน"; exit 1; }
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          "$BT/apksigner" verify --print-certs "$APK" | tee certs.txt
+          grep -qi "SHA-1 digest: $CERT" certs.txt || { echo "::error::ลงนามด้วยกุญแจอื่น ไม่ตรงกับแอปเดิม"; exit 1; }
+          sha256sum "$APK"
+          git fetch -q --depth=1 origin apk-release
+          git worktree add -q "$RUNNER_TEMP/rel" FETCH_HEAD
+          cp "$APK" "$RUNNER_TEMP/rel/"
+          cd "$RUNNER_TEMP/rel"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A && git commit -q -m "APK v${VER} (signed)"
+          git push -q origin HEAD:apk-release
 
       - name: Publish to apk-builds branch
         if: ${{ inputs.publish_branch }}
