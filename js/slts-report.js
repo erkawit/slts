@@ -286,7 +286,7 @@
   function loadScript(src) {
     return new Promise((resolve, reject) => {
       if ($$('script').some((s) => s.src === src)) return resolve();
-      const s = document.createElement('script'); s.src = src; s.onload = resolve; s.onerror = () => reject(new Error('โหลดไลบรารีไม่สำเร็จ: ' + src));
+      const s = document.createElement('script'); s.src = src; s.onload = resolve; s.onerror = () => { s.remove(); reject(new Error('โหลดไลบรารีไม่สำเร็จ: ' + src)); }; // ลบออกเพื่อให้กดลองใหม่ได้
       document.head.appendChild(s);
     });
   }
@@ -298,7 +298,9 @@
   function pickFiles(accept, multiple) {
     return new Promise((resolve) => {
       const inp = document.createElement('input'); inp.type = 'file'; inp.accept = accept; inp.multiple = !!multiple;
-      inp.onchange = () => resolve(Array.from(inp.files || [])); inp.click();
+      inp.onchange = () => resolve(Array.from(inp.files || []));
+      inp.addEventListener('cancel', () => resolve([]));
+      inp.click();
     });
   }
 
@@ -1132,8 +1134,14 @@
     return nOk();
   }
 
-  async function importExcelFlow() {
-    const files = await pickFiles('.xls,.xlsx,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', true);
+  /**
+   * opt.review(issued, acc) → Promise<boolean>  (มือถือ: js/slts-mobile-import.js) แสดงรายการในไฟล์ให้ยืนยันก่อนบันทึก
+   *   และไม่แสดงหน้าสรุปแบบ PC — ผู้เรียกแสดงผลเอง · ไม่ส่ง opt.review = ทำงานแบบเดิมทุกอย่าง
+   */
+  async function importExcelFlow(opt) {
+    const review = opt && typeof opt.review === 'function' ? opt.review : null;
+    // แอป Android: ไฟล์ที่รับจาก LINE/อีเมลมักไม่ระบุชนิดเป็น Excel ถ้ากรองชนิดไฟล์จะกดเลือกไม่ได้ → ให้เลือกได้ทุกไฟล์แล้วตรวจจากเนื้อหา
+    const files = await pickFiles(review || SLTS.isNative ? '' : '.xls,.xlsx,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', true);
     if (!files.length) return null;
     busy('กำลังอ่านไฟล์ Excel...');
     try {
@@ -1154,11 +1162,18 @@
       }
       const issued = parsed.filter((p) => p.kind === 'issued');
       const acc = parsed.filter((p) => p.kind === 'accexpense');
+      // มือถือไม่ได้เปิดหน้ารายงานหมาย จึงยังไม่เคยโหลดบัญชีเดิม
+      if (review && !issued.length && !R.loadedIssued) await loadIssued();
       if (!issued.length && !R.issued.length) {
         done();
         return Swal.fire({ icon: 'warning', title: 'ต้องนำเข้าบัญชีจ่ายหมายก่อน', html: 'ไฟล์ที่เลือกเป็นบัญชีใบเสร็จ — กรุณานำเข้าไฟล์ <b>"บัญชีจ่ายหมาย พนักงานศาลนี้ส่ง"</b> ก่อน (เลือกพร้อมกันทั้ง 2 ไฟล์ได้)' });
       }
-      const msgs = []; const results = []; let lastPeriod = '';
+      if (review) {
+        done();
+        if (!(await review(issued, acc))) return null;
+        busy('กำลังบันทึกรายการจ่ายหมาย...');
+      }
+      const msgs = []; const results = []; const receipts = []; let lastPeriod = '';
       FL.newIds = new Set();
       for (const p of issued) {
         // เติมใบเสร็จจากไฟล์ accexpense ที่เลือกมาพร้อมกัน
@@ -1175,6 +1190,7 @@
       }
       for (const a of acc) {
         const r = await api('sr_receipts_import', { receipts: a.items });
+        receipts.push(r);
         msgs.push(`${esc(a.file)}: ${esc(r.message)}${r.unmatched && r.unmatched.length ? `<div class="sr-muted" style="text-align:left">ไม่พบในบัญชีจ่ายหมาย: ${r.unmatched.map(esc).join(', ')}</div>` : ''}`);
       }
       await loadIssued();
@@ -1184,8 +1200,8 @@
       done();
       renderSub(); refreshStats();
       const IR = window.SLTS && SLTS.issuedRoute; if (IR && IR.invalidate) IR.invalidate();
-      await Swal.fire({ icon: 'success', title: 'นำเข้าเรียบร้อย', width: 760, html: msgs.join('<hr style="margin:10px 0">') });
-      return { inserted: results.reduce((n, r) => n + (r.inserted || 0), 0), results };
+      if (!review) await Swal.fire({ icon: 'success', title: 'นำเข้าเรียบร้อย', width: 760, html: msgs.join('<hr style="margin:10px 0">') });
+      return { inserted: results.reduce((n, r) => n + (r.inserted || 0), 0), results, receipts };
     } catch (e) { done(); fail(e); return null; }
   }
 

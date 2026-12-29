@@ -112,7 +112,7 @@
       const sig = listSig();
       if (box && !(opts && opts.force) && !listDirty && sig === lastListSig && box.childElementCount) { updateHeader(); return; }
       const out = origRender.apply(this, arguments);
-      lastListSig = listSig(); listDirty = false;
+      if (box) { lastListSig = listSig(); listDirty = false; } // ยังไม่มีหน้ารายการ = ยังไม่ได้วาดจริง (เดิมเปิดครั้งแรกแล้วค้างที่ "กำลังโหลด")
       updateHeader();
       return out;
     };
@@ -253,7 +253,7 @@
     let el = document.getElementById('sltsIssuedSyncLine');
     if (!el) { el = document.createElement('div'); el.id = 'sltsIssuedSyncLine'; el.className = 'slts-sync-line'; box.parentNode.insertBefore(el, box); }
     const si = IR.syncInfo(); const t = si.at ? new Date(si.at).toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' }) : '-';
-    el.innerHTML = `<i class="fa-solid fa-arrows-rotate"></i> ซิงค์รายการจ่ายหมายล่าสุด ${t} น. · ในบัญชี ${si.count} · ยังไม่ส่ง ${si.pending}<button type="button" onclick="window.sltsSyncIssuedNow()">ซิงค์ตอนนี้</button>`;
+    el.innerHTML = `<i class="fa-solid fa-arrows-rotate"></i> ซิงค์รายการจ่ายหมายล่าสุด ${t} น. · ในบัญชี ${si.count} · ยังไม่ส่ง ${si.pending}<span class="slts-sync-btns"><button type="button" class="xls" onclick="window.sltsImportIssuedExcel()" aria-label="อัปเดตรายการจ่ายหมายจากไฟล์ Excel"><i class="fa-solid fa-file-excel"></i> Excel</button><button type="button" onclick="window.sltsSyncIssuedNow()">ซิงค์ตอนนี้</button></span>`;
   }
   window.sltsSyncIssuedNow = () => syncIssued(true);
   function startSyncLoop() {
@@ -382,7 +382,7 @@
   window.sltsShowCameraTarget = showCamTarget;
   // ลบจุด / แก้ไขจุด → วาดใหม่ทันที
   const origRefreshView = window.sltsRefreshMobileRouteView;
-  window.sltsRefreshMobileRouteView = function () { if (visible) refresh(true); else { listDirty = true; mapDirty = true; scheduleIdleRender(); } if (!screen && origRefreshView) origRefreshView(); };
+  window.sltsRefreshMobileRouteView = function () { if (visible) { refresh(true); updateSyncLine(); } else { listDirty = true; mapDirty = true; scheduleIdleRender(); } if (!screen && origRefreshView) origRefreshView(); };
 
   /**
    * ปุ่มย้อนกลับของเครื่อง (เรียกจาก MainActivity) — ปิดทีละชั้น: แผ่นอัปโหลด → หน้าต่าง → หน้าแผนที่

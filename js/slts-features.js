@@ -857,9 +857,11 @@
     const stops = (state.currentRouteStops || []).length;
     // v2.18.0: ปุ่มที่ย้ายออกจากแถบบนหน้ากล้อง → หมวด "งานส่งหมาย" บนสุดของเมนู
     const bgq = typeof getBackgroundQueue === 'function' ? (getBackgroundQueue() || []).length : 0;
+    const isLoggedInUser = Boolean(me() && me().username && me().role !== 'guest');
     const field = mobileLogic() ? [
       { label: 'งานส่งหมาย' },
       { id: 'routemap', icon: 'fa-map-location-dot', color: '#0d9488', title: 'แผนที่และเส้นทาง', sub: stops ? `${stops} จุดส่งหมาย · นำทาง` : 'ยังไม่มีเส้นทาง — สแกน QR รับเส้นทาง' },
+      ...(isLoggedInUser ? [{ id: 'issuedxls', icon: 'fa-file-excel', color: '#15803d', title: 'อัปเดตรายการจ่ายหมาย (Excel)', sub: 'เลือกไฟล์บัญชีจ่ายหมายจากเครื่องนี้' }] : []),
       { id: 'form', icon: 'fa-file-pen', color: '#2563eb', title: 'ฟอร์มข้อมูลส่งหมาย', sub: 'เลขคดี • ผู้รับ • ที่อยู่ สำหรับภาพถัดไป' },
       { id: 'search', icon: 'fa-magnifying-glass', color: '#4f46e5', title: 'ค้นหาข้อมูลส่งหมาย', sub: 'ค้นจากเลขคดี / ชื่อผู้รับ / ที่อยู่' },
       { id: 'bgqueue', icon: 'fa-cloud-arrow-up', color: bgq ? '#ea580c' : '#64748b', title: 'คิวอัปโหลดภาพ', sub: bgq ? `${bgq} รายการกำลังรอส่งขึ้นระบบ` : 'ไม่มีรายการรออัปโหลด', badge: bgq, disabled: !bgq },
@@ -898,6 +900,7 @@
     });
     switch (r.value) {
       case 'routemap': return typeof window.showMobileRouteMapModal === 'function' ? window.showMobileRouteMapModal() : null;
+      case 'issuedxls': return window.sltsImportIssuedExcel();
       case 'form': return typeof window.showMobileSummonsFormModal === 'function' ? window.showMobileSummonsFormModal(true) : null;
       case 'search': return typeof window.openMobileCaseSearchModal === 'function' ? window.openMobileCaseSearchModal() : null;
       case 'bgqueue': return typeof window.openBackgroundQueueModal === 'function' ? window.openBackgroundQueueModal() : null;

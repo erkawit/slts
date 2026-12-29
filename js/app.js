@@ -20348,6 +20348,8 @@ window.sltsImportIssuedExcel = async function() {
   const UI = window.SltsReportUI;
   if (!UI || typeof UI.importExcel !== 'function') return Swal.fire({ icon: 'error', title: 'ยังโหลดระบบรายงานหมายไม่เสร็จ', text: 'ลองใหม่อีกครั้ง' });
   if (!navigator.onLine) return Swal.fire({ icon: 'warning', title: 'ต้องเชื่อมต่ออินเทอร์เน็ต', text: 'การนำเข้าบัญชีจ่ายหมายต้องออนไลน์' });
+  // v2.21.0: มือถือ/แอป — แสดงรายการในไฟล์ให้ตรวจก่อนบันทึก (js/slts-mobile-import.js)
+  if (sltsMobileLogic() && window.SLTS && SLTS.mobileImport) return SLTS.mobileImport.run();
   const res = await UI.importExcel();
   if (!res) return null;
   const IR = window.SLTS && SLTS.issuedRoute; if (IR && IR.invalidate) IR.invalidate();
