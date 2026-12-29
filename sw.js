@@ -53,6 +53,7 @@ const STATIC_ASSETS = [
   'js/report-xlsx.js',
   'js/report-exports.js',
   'js/slts-report.js',
+  'js/slts-mobile-import.js',
   'js/pc-sidebar.js',
   'js/slts-apk-download.js',
   'js/slts-app-update.js',
